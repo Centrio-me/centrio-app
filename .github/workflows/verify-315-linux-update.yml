@@ -1,0 +1,42 @@
+name: Centrio 3.15.0 Linux upgrade rehearsal
+
+on:
+  push:
+    branches:
+      - verify/3.15.0-linux
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: centrio-315-linux-rehearsal
+  cancel-in-progress: false
+
+jobs:
+  upgrade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 46861401152
+          name: centrio-3.15.0-linux-x64
+          path: candidate
+      - name: Install runtime dependencies for the desktop smoke
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends \
+            libgtk-3-0t64 libnotify4 libnss3 libxss1 libasound2t64 libxtst6 \
+            libfuse2t64 python3 xvfb xauth
+      - name: Verify the exact candidate and rehearse the AppImage upgrade
+        run: |
+          (cd candidate && sha256sum --check SHA256SUMS-linux.txt)
+          xvfb-run -a bash .github/scripts/verify-appimage-update.sh candidate
