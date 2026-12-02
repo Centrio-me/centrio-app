@@ -113,8 +113,8 @@ binary="$(find "$temp/deb/opt" -type f -name messengerapp -perm -111 -print -qui
 test -n "$binary"
 resources="$(dirname "$binary")/resources"
 test "$(cat "$resources/package-type")" = deb
-"$resources/engines/sing-box" version
-"$resources/engines/xray" version
+"$resources/engines/singbox/sing-box" version
+"$resources/engines/xray/xray" version
 setsid "$binary" --no-sandbox --disable-gpu --remote-debugging-port=18763 >"$temp/deb.log" 2>&1 &
 active_pid=$!
 if ! node "$cdp" 18763 ready 3.15.0; then
