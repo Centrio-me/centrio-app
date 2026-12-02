@@ -127,3 +127,7 @@ if ! node "$cdp" 18763 ready 3.15.0; then
   tail -n 50 "$temp/deb.log" >&2
   exit 1
 fi
+
+sudo apt-get install -y --no-install-recommends "$deb"
+test "$(dpkg-query -W -f='${Version}' messengerapp)" = 3.15.0
+printf '%s\n' 'The .deb installed successfully through the system package manager.'

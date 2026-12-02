@@ -66,7 +66,7 @@ async function waitForRenderer(version, requireMounted) {
         };
       })()`);
       if (lastState.version === version && (!requireMounted ||
-          (lastState.rendererLoaded && lastState.platform && lastState.shell && !lastState.startupError))) {
+          (lastState.ready && lastState.rendererLoaded && lastState.shell && !lastState.startupError))) {
         return lastState;
       }
     } catch (error) {
