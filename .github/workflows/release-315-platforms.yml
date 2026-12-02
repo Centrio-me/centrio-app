@@ -47,12 +47,26 @@ jobs:
           trap 'hdiutil detach "$mountpoint" || true' EXIT
           hdiutil attach -nobrowse -readonly -mountpoint "$mountpoint" "$dmg"
           app="$mountpoint/Centrio.app/Contents"
-          lipo -verify_arch x86_64 "$app/MacOS/Centrio"
-          for engine in sing-box xray; do
+          version="$(plutil -extract CFBundleShortVersionString raw -o - "$app/Info.plist")"
+          test "$version" = 3.15.0
+          printf 'Centrio version: %s\n' "$version"
+          lipo "$app/MacOS/Centrio" -verify_arch x86_64
+          file "$app/MacOS/Centrio"
+          for engine in singbox/sing-box xray/xray; do
             binary="$app/Resources/engines/$engine"
-            lipo -verify_arch x86_64 "$binary"
+            lipo "$binary" -verify_arch x86_64
             "$binary" version
           done
+          if codesign -dv --verbose=4 "$mountpoint/Centrio.app"; then
+            printf '%s\n' 'Recorded bundle signing metadata.'
+          else
+            printf '%s\n' 'Centrio.app has no usable code signature.'
+          fi
+          if spctl --assess --type execute --verbose=4 "$mountpoint/Centrio.app"; then
+            printf '%s\n' 'Gatekeeper assessment accepted the local bundle.'
+          else
+            printf '%s\n' 'Gatekeeper assessment did not accept the unsigned bundle.'
+          fi
           cd dist
           shasum -a 256 Centrio-3.15.0.dmg | tee SHA256SUMS-mac.txt
       - uses: actions/upload-artifact@v4
