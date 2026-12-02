@@ -1,0 +1,54 @@
+name: Centrio 3.15.0 macOS package details
+
+on:
+  push:
+    branches:
+      - verify/3.15.0-mac
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  verify:
+    runs-on: macos-15-intel
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 46862222571
+          name: centrio-3.15.0-mac-manual-x64
+          path: candidate
+      - name: Read the verified DMG metadata and observe local launch
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd candidate && shasum -a 256 -c SHA256SUMS-mac.txt)
+          dmg="$PWD/candidate/Centrio-3.15.0.dmg"
+          printf 'DMG: %s bytes\n' "$(stat -f %z "$dmg")"
+          work="$(mktemp -d)"
+          mkdir -p "$work/mount"
+          trap 'hdiutil detach "$work/mount" || true' EXIT
+          hdiutil attach -nobrowse -readonly -mountpoint "$work/mount" "$dmg"
+          app="$work/mount/Centrio.app"
+          plist="$app/Contents/Info.plist"
+          printf 'Version: %s\n' "$(plutil -extract CFBundleShortVersionString raw -o - "$plist")"
+          if minimum="$(plutil -extract LSMinimumSystemVersion raw -o - "$plist")"; then
+            printf 'LSMinimumSystemVersion: %s\n' "$minimum"
+          else
+            vtool -show-build "$app/Contents/MacOS/Centrio"
+          fi
+          lipo -archs "$app/Contents/MacOS/Centrio"
+          ditto "$app" "$work/Centrio.app"
+          if open -n "$work/Centrio.app" --args --user-data-dir="$work/profile" --remote-debugging-port=18768; then
+            for ((i = 0; i < 30; i++)); do
+              if curl --noproxy '*' -fsS --max-time 1 http://127.0.0.1:18768/json/list 2>/dev/null |
+                grep -Eq '"url"[[:space:]]*:[[:space:]]*"file://[^"]*/index\.html'; then
+                printf '%s\n' 'Opened the unchanged Centrio app window on the Intel runner.'
+                exit 0
+              fi
+              sleep 1
+            done
+          fi
+          printf '%s\n' 'No local app window was observed on the Intel runner.'
