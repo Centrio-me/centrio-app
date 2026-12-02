@@ -352,7 +352,7 @@ module.exports = {
         vpnDeleteBtn:     'Delete',
         vpnNoConfigs:     'No saved configs',
         vpnSelectHint:    'Select a config to connect',
-        vpnPinging:       '...',
+        vpnPinging:       'Measuring latency',
         vpnPingMs:        '{ms} ms',
         vpnPingFail:      '—',
         vpnPingUnavailable: 'Latency measurement unavailable',

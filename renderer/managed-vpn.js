@@ -15,7 +15,7 @@ const MANAGED_ERROR_KEYS = {
     VPN_NOT_INSTALLED: 'network.vpnErrNotInstalled',
 }
 
-function bindManagedVpn({ document, authorizedInvoke, invokeIpc, tGet, onLayout, autoStart = false, getAccountId, getLanguage,
+function bindManagedVpn({ document, authorizedInvoke, invokeIpc, tGet, onLayout, onPingBusy, autoStart = false, getAccountId, getLanguage,
     now = Date.now, schedule = setTimeout, cancel = clearTimeout, scheduleCatalog = setTimeout, cancelCatalog = clearTimeout,
     schedulePing = setTimeout, cancelPing = clearTimeout }) {
     const controls = document.getElementById('vpnManagedControls')
@@ -27,6 +27,11 @@ function bindManagedVpn({ document, authorizedInvoke, invokeIpc, tGet, onLayout,
     const headerStatusText = document.getElementById('vpnPanelStatusText')
     const pingButton = document.getElementById('vpnRefreshPing')
     if (!controls || !picker || !list || !action || !message) return null
+    const setPingBusy = onPingBusy ?? (active => {
+        if (!pingButton) return
+        pingButton.disabled = active
+        pingButton.setAttribute('aria-busy', String(active))
+    })
 
     let activeServerId = null
     let activeSource = null
@@ -45,8 +50,10 @@ function bindManagedVpn({ document, authorizedInvoke, invokeIpc, tGet, onLayout,
     let catalogTimer = null
     let catalogScope = null
     let catalogRead = null
+    let catalogRevision = 0
     let pingRead = null
     let pingRequestId = 0
+    let pingRevision = 0
     let lastPingAttemptAt = null
 
     function render(messageKey = statusMessageKey) {
@@ -146,10 +153,9 @@ function bindManagedVpn({ document, authorizedInvoke, invokeIpc, tGet, onLayout,
         return { id, element, input, name, countryCode, locale, latency }
     }
 
-    function setServers(servers, preserveProgress = false) {
+    function setServers(servers, seenPingRevision = pingRevision) {
         const next = new Map()
         const locale = getLanguage?.() || 'en'
-        const received = preserveProgress && pingRead && isCurrentPing(pingRead) ? pingRead.received : null
         for (const server of servers) {
             if (typeof server?.id !== 'string' || typeof server?.name !== 'string' || next.has(server.id)) continue
             const name = server.name.trim() || tGet('network.vpnManagedServer')
@@ -158,7 +164,10 @@ function bindManagedVpn({ document, authorizedInvoke, invokeIpc, tGet, onLayout,
             const previous = rows.get(server.id)
             const row = previous?.name === name && previous.countryCode === countryCode && previous.locale === locale
                 ? previous : createRow(server.id, name, countryCode, locale)
-            applyPing(row, received?.get(server.id) ?? server)
+            // A connection or catalog reply can carry the latency from before the current scan.
+            const newerPing = previous?.pingRevision > seenPingRevision ? previous : null
+            row.pingRevision = newerPing?.pingRevision ?? 0
+            applyPing(row, newerPing ?? server)
             next.set(server.id, row)
         }
         orderServers(next)
@@ -178,15 +187,17 @@ function bindManagedVpn({ document, authorizedInvoke, invokeIpc, tGet, onLayout,
         else if (!rows.has(selectedServerId)) selectedServerId = rows.keys().next().value ?? null
     }
 
-    function applySnapshot(snapshot, preserveProgress) {
+    function applySnapshot(snapshot, seenPingRevision) {
+        catalogRevision++
         activeServerId = snapshot.activeServerId
         activeSource = snapshot.activeSource
-        setServers(snapshot.servers, preserveProgress)
+        setServers(snapshot.servers, seenPingRevision)
     }
 
     async function request(run, operation = 'list') {
         const listRequest = operation === 'list'
         const requestGeneration = ++generation
+        const seenPingRevision = pingRead?.startRevision ?? pingRevision
         busy = true
         switching = operation === 'switch'
         phase = switching || operation === 'disconnect' ? 'disconnecting' : (operation === 'connect' ? 'connecting' : null)
@@ -200,7 +211,7 @@ function bindManagedVpn({ document, authorizedInvoke, invokeIpc, tGet, onLayout,
         switching = false
         const snapshot = result?.data
         const hasSnapshot = Array.isArray(snapshot?.servers)
-        if (hasSnapshot) applySnapshot(snapshot)
+        if (hasSnapshot) applySnapshot(snapshot, seenPingRevision)
         if (!result?.success || !hasSnapshot) {
             if (listRequest && !hasSnapshot) {
                 activeServerId = null
@@ -225,13 +236,13 @@ function bindManagedVpn({ document, authorizedInvoke, invokeIpc, tGet, onLayout,
 
     async function refreshCatalog() {
         if (controls.hidden || busy || catalogRead) return
-        const read = { generation }
+        const read = { generation, seenPingRevision: pingRead?.startRevision ?? pingRevision }
         catalogRead = read
         try {
             const result = await authorizedInvoke('vpn-managed-servers', source)
             if (catalogRead !== read || read.generation !== generation || controls.hidden ||
                 !result?.success || !Array.isArray(result.data?.servers)) return
-            applySnapshot(result.data, true)
+            applySnapshot(result.data, read.seenPingRevision)
             const available = Boolean(rows.size || activeServerId)
             const messageKey = !available ? 'network.vpnManagedUnavailable'
                 : statusMessageKey === 'network.vpnManagedUnavailable' ? null : statusMessageKey
@@ -243,12 +254,12 @@ function bindManagedVpn({ document, authorizedInvoke, invokeIpc, tGet, onLayout,
 
     function renderLatency(row) {
         const measured = typeof row.pingMs === 'number'
-        const checking = pingRead && !pingRead.received.has(row.id)
-        row.latency.textContent = measured ? (row.pingStale ? '≈' : '') + tGet('network.vpnPingMs', { ms: row.pingMs })
-            : checking ? tGet('network.vpnPinging') : ''
-        row.latency.title = row.pingStale ? tGet('network.vpnPingLastMeasured')
-            : measured ? tGet('network.vpnPingThroughTunnel')
-                : checking ? '' : tGet('network.vpnPingUnavailable')
+        const checking = pingRead?.targets.has(row.id) && !pingRead.received.has(row.id)
+        row.latency.classList.toggle('vpn-ping-pending', Boolean(checking))
+        row.latency.textContent = checking ? tGet('network.vpnPinging')
+            : measured ? (row.pingStale ? '≈' : '') + tGet('network.vpnPingMs', { ms: row.pingMs }) : ''
+        row.latency.title = checking ? '' : row.pingStale ? tGet('network.vpnPingLastMeasured')
+            : measured ? tGet('network.vpnPingThroughTunnel') : tGet('network.vpnPingUnavailable')
     }
 
     function isMeasuredPing(value) {
@@ -262,8 +273,16 @@ function bindManagedVpn({ document, authorizedInvoke, invokeIpc, tGet, onLayout,
     }
 
     function isCurrentPing(read) {
-        return pingRead === read && read.generation === generation && read.owner === owner &&
-            read.source === source && !controls.hidden
+        return pingRead === read && read.owner === owner && read.source === source && !controls.hidden
+    }
+
+    function receivePing(read, sample) {
+        const row = rows.get(sample?.id)
+        if (!row || (sample.pingMs !== null && !isMeasuredPing(sample.pingMs))) return false
+        read.received.add(row.id)
+        row.pingRevision = ++pingRevision
+        applyPing(row, sample)
+        return true
     }
 
     function pingProgress(update) {
@@ -271,14 +290,7 @@ function bindManagedVpn({ document, authorizedInvoke, invokeIpc, tGet, onLayout,
         const read = pingRead
         if (!read || requestId !== read.id || !Array.isArray(samples) || !isCurrentPing(read)) return
         let changed = false
-        for (const sample of samples) {
-            const row = rows.get(sample?.id)
-            if (!row || (sample.pingMs !== null && !isMeasuredPing(sample.pingMs))) continue
-            const ping = { pingMs: sample.pingMs, pingStale: sample.pingStale === true }
-            read.received.set(row.id, ping)
-            applyPing(row, ping)
-            changed = true
-        }
+        for (const sample of samples) if (receivePing(read, sample)) changed = true
         if (!changed || read.sortTimer !== null) return
         read.sortTimer = schedulePing(() => {
             read.sortTimer = null
@@ -295,18 +307,24 @@ function bindManagedVpn({ document, authorizedInvoke, invokeIpc, tGet, onLayout,
 
     async function refreshLatency(missingOnly = false) {
         if (controls.hidden || busy || pingRead || !rows.size) return
-        const read = { generation, owner, source, id: ++pingRequestId, received: new Map(), sortTimer: null }
+        const targets = new Set([...rows.values()]
+            .filter(row => !missingOnly || row.pingMs == null || row.pingStale).map(row => row.id))
+        const read = { owner, source, generation, catalogRevision, id: ++pingRequestId, startRevision: pingRevision,
+            targets, received: new Set(), sortTimer: null }
         pingRead = read
         lastPingAttemptAt = now()
-        if (pingButton) {
-            pingButton.disabled = true
-            pingButton.setAttribute('aria-busy', 'true')
-        }
+        setPingBusy(true)
         for (const row of rows.values()) renderLatency(row)
         try {
             const result = await authorizedInvoke('vpn-managed-ping', source, missingOnly === true, read.id)
             if (isCurrentPing(read) && result?.success && Array.isArray(result.data?.servers)) {
-                applySnapshot(result.data)
+                for (const sample of result.data.servers) {
+                    if (read.targets.has(sample?.id) && !read.received.has(sample.id)) receivePing(read, sample)
+                }
+                // Reauthorization can change the catalog. Keep any newer route or catalog request authoritative.
+                if (read.generation === generation && read.catalogRevision === catalogRevision && !catalogRead) {
+                    applySnapshot(result.data, read.startRevision)
+                } else orderServers()
                 render()
             }
         } catch { /* Leave the last successful measurements visible. */ }
@@ -319,10 +337,7 @@ function bindManagedVpn({ document, authorizedInvoke, invokeIpc, tGet, onLayout,
         if (pingRead?.sortTimer != null) cancelPing(pingRead.sortTimer)
         pingRead = null
         for (const row of rows.values()) renderLatency(row)
-        if (pingButton) {
-            pingButton.disabled = false
-            pingButton.setAttribute('aria-busy', 'false')
-        }
+        setPingBusy(false)
     }
 
     function resetCatalogSchedule() {

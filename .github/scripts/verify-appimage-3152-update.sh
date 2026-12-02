@@ -23,15 +23,15 @@ export XDG_CONFIG_HOME="$temp/config"
 export XDG_CACHE_HOME="$temp/cache"
 export APPIMAGE_EXTRACT_AND_RUN=1
 
-new_image="$new_dir/Centrio-3.15.1.AppImage"
-deb="$new_dir/messengerapp_3.15.1_amd64.deb"
+new_image="$new_dir/Centrio-3.15.2.AppImage"
+deb="$new_dir/messengerapp_3.15.2_amd64.deb"
 new_image_digest="$(sha512sum "$new_image" | cut -d' ' -f1)"
 
 mkdir -p "$temp/old"
 old_image="$temp/old/Centrio.AppImage"
 curl -fsS --retry 3 --max-time 180 \
-  https://download.centrio.me/linux/Centrio-3.15.0.AppImage -o "$old_image"
-old_digest='uOoBQsUpPMb1F35UHJAgGEIIF07dVydNd8SXqetBsgesbNuyyvbhdRw/bGdUTvHJcu/FKetAyu+E6JEU2wosLg=='
+  https://download.centrio.me/linux/Centrio-3.15.1.AppImage -o "$old_image"
+old_digest='AjW4tB4/4LOhptOO+hpQJUtALYibCgHmkDIIz2p/m55ny+F8S+nEoMHGNaYaeDbGx1a2UiH+Z7XNiqLXu9rXfw=='
 test "$(openssl dgst -sha512 -binary "$old_image" | openssl base64 -A)" = "$old_digest"
 chmod +x "$old_image"
 (cd "$temp/old" && "$old_image" --appimage-extract >/dev/null)
@@ -56,7 +56,7 @@ curl --noproxy '*' -fsS http://127.0.0.1:18765/latest-linux.yml >/dev/null
 APPIMAGE="$old_image" setsid "$old_app/AppRun" --no-sandbox --disable-gpu \
   --remote-debugging-port=18764 >"$temp/old.log" 2>&1 &
 active_pid=$!
-if ! node "$cdp" 18764 api 3.15.0; then
+if ! node "$cdp" 18764 api 3.15.1; then
   tail -n 50 "$temp/old.log" >&2
   exit 1
 fi
@@ -76,16 +76,16 @@ fi
 cached_image="$(find "$XDG_CACHE_HOME" -type f -name '*.AppImage' -print -quit)"
 test -n "$cached_image"
 test "$(sha512sum "$cached_image" | cut -d' ' -f1)" = "$new_image_digest"
-printf '%s\n' 'The packaged 3.15.0 updater downloaded and verified the exact 3.15.1 AppImage.'
+printf '%s\n' 'The packaged 3.15.1 updater downloaded and verified the exact 3.15.2 AppImage.'
 
 node "$cdp" 18764 install
 for ((i = 0; i < 90; i++)); do
-  if grep -rFq 'app version = 3.15.1' "$XDG_CONFIG_HOME"/*/logs 2>/dev/null; then
+  if grep -rFq 'app version = 3.15.2' "$XDG_CONFIG_HOME"/*/logs 2>/dev/null; then
     break
   fi
   sleep 1
 done
-if ! grep -rFq 'app version = 3.15.1' "$XDG_CONFIG_HOME"/*/logs 2>/dev/null; then
+if ! grep -rFq 'app version = 3.15.2' "$XDG_CONFIG_HOME"/*/logs 2>/dev/null; then
   tail -n 55 "$temp/old.log" >&2
   printf '%s\n' 'The native installer did not relaunch the upgraded application.' >&2
   exit 1
@@ -93,13 +93,13 @@ fi
 test "$(sha512sum "$old_image" | cut -d' ' -f1)" = "$new_image_digest"
 settings_file="$(find "$XDG_CONFIG_HOME" -maxdepth 2 -name config.json -print -quit)"
 node -e 'if (require(process.argv[1]).sidebarBarExpanded !== true) process.exitCode = 1' "$settings_file"
-printf '%s\n' 'The native updater replaced the AppImage, relaunched 3.15.1 and kept the 3.15.0 profile.'
+printf '%s\n' 'The native updater replaced the AppImage, relaunched 3.15.2 and kept the 3.15.1 profile.'
 
 export XDG_CONFIG_HOME="$temp/appimage-config"
 export XDG_CACHE_HOME="$temp/appimage-cache"
 setsid "$old_image" --no-sandbox --disable-gpu --remote-debugging-port=18766 >"$temp/updated.log" 2>&1 &
 active_pid=$!
-if ! node "$cdp" 18766 ready 3.15.1; then
+if ! node "$cdp" 18766 ready 3.15.2; then
   tail -n 50 "$temp/updated.log" >&2
   exit 1
 fi
@@ -123,11 +123,11 @@ for executable in "$binary" "$resources/engines/singbox/sing-box" "$resources/en
 done
 setsid "$binary" --no-sandbox --disable-gpu --remote-debugging-port=18763 >"$temp/deb.log" 2>&1 &
 active_pid=$!
-if ! node "$cdp" 18763 ready 3.15.1; then
+if ! node "$cdp" 18763 ready 3.15.2; then
   tail -n 50 "$temp/deb.log" >&2
   exit 1
 fi
 
 sudo apt-get install -y --no-install-recommends "$deb"
-test "$(dpkg-query -W -f='${Version}' messengerapp)" = 3.15.1
+test "$(dpkg-query -W -f='${Version}' messengerapp)" = 3.15.2
 printf '%s\n' 'The .deb installed successfully through the system package manager.'

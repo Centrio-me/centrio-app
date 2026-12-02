@@ -23,6 +23,8 @@
 #vpnPanel .vpn-panel-ping svg { width: 14px; height: 14px; padding: 0; background: transparent; color: inherit; }
 #vpnPanel .vpn-panel-ping:hover { background: var(--bg-active); color: var(--text-primary); }
 #vpnPanel .vpn-panel-ping:focus-visible { outline: 2px solid var(--accent-hover); outline-offset: -2px; }
+#vpnPanel .vpn-panel-ping[aria-busy="true"] { background: var(--accent-dim); color: var(--accent); cursor: wait; }
+#vpnPanel .vpn-panel-ping[aria-busy="true"] svg { animation: vpn-ping-turn .85s linear infinite; }
 #vpnPanel:not(:has(#vpnManagedControls:not([hidden]) .vpn-managed-choice, .vpn-configs-list .vpn-config-item)) .vpn-panel-ping { display: none; }
 .vpn-panel-body { flex: none; padding: 0; gap: 8px; overflow: visible; }
 .vpn-signup-trial { flex: none; margin: 8px 10px 0; padding: 7px 9px; border: 1px solid var(--border); border-radius: 9px; background: var(--bg-tertiary); }
@@ -101,6 +103,19 @@
 .vpn-config-name { font-size: 13.5px; font-weight: 500; color: var(--text-primary); line-height: 1.3; overflow-wrap: anywhere; white-space: normal; }
 .vpn-config-right { gap: 6px; flex: none; }
 .vpn-ping { padding: 3px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 700; font-variant-numeric: tabular-nums; }
+#vpnPanel .vpn-config-right > .vpn-ping { box-sizing: border-box; inline-size: 62px; line-height: 15px; padding-inline: 5px; text-align: right; white-space: nowrap; }
+#vpnPanel .vpn-ping-pending { position: relative; font-size: 0; background: transparent; }
+#vpnPanel .vpn-ping-pending::before {
+    content: ''; position: absolute; inset-block: 0; inset-inline-end: 0; margin-block: auto;
+    box-sizing: border-box; width: 12px; height: 12px; border-radius: 50%;
+    border: 2px solid color-mix(in srgb, var(--accent) 25%, transparent); border-inline-end-color: var(--accent);
+    animation: vpn-ping-turn .85s linear infinite;
+}
+#vpnPanel .vpn-config-right > .vpn-ping-pending::before { inset-inline-end: 5px; }
+@keyframes vpn-ping-turn { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) {
+    #vpnPanel .vpn-panel-ping[aria-busy="true"] svg, #vpnPanel .vpn-ping-pending::before { animation: none; }
+}
 .vpn-cfg-delete, .vpn-cfg-repingbtn { width: 26px; height: 26px; border-radius: 8px; }
 .vpn-cfg-repingbtn { color: var(--text-secondary) !important; }
 

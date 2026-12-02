@@ -36,8 +36,19 @@ function bindVpnUi ({
   const trialCard = document.getElementById('vpnSignupTrial')
   const trialStatus = document.getElementById('vpnSignupTrialStatus')
   const pingButton = document.getElementById('vpnRefreshPing')
+  let manualPingCount = 0
+  let managedPingBusy = false
+  function updatePingButton () {
+    if (!pingButton) return
+    const busy = manualPingCount > 0 || managedPingBusy
+    pingButton.disabled = busy
+    pingButton.setAttribute('aria-busy', String(busy))
+  }
   const autoStart = window.electronAPI?.managedVpnAutostart === true
-  const managed = bindManagedVpn({ document, authorizedInvoke, invokeIpc, tGet, autoStart, getAccountId, getLanguage, onLayout: () => requestAnimationFrame(positionPanel) })
+  const managed = bindManagedVpn({ document, authorizedInvoke, invokeIpc, tGet, autoStart, getAccountId, getLanguage,
+    onPingBusy: active => { managedPingBusy = active; updatePingButton() },
+    onLayout: () => requestAnimationFrame(positionPanel)
+  })
   const trial = trialCard && trialStatus && bindSignupVpnTrialStatus({
     card: trialCard,
     status: trialStatus,
@@ -117,7 +128,7 @@ function bindVpnUi ({
       const cls = p < 100 ? 'good' : p < 250 ? 'ok' : 'bad'
       return `<span class="vpn-ping vpn-ping-${cls}">${esc(tGet('network.vpnPingMs', { ms: p }))}</span>`
     }
-    return ''
+    return '<span class="vpn-ping" aria-hidden="true"></span>'
   }
 
   // ── Пересортировка строк по пингу ────────────────────────────────
@@ -183,11 +194,7 @@ function bindVpnUi ({
   }
 
   // ── Репинг одного конфига ─────────────────────────────────────────
-  function repingOne (id) {
-    const conf = (status.configs || []).find(c => c.id === id)
-    if (!conf) return
-    pings[id] = 'pending'
-    // Обновить бейдж сразу (показать "pinging")
+  function renderPingBadge (id) {
     const row = panel.querySelector(`.vpn-config-item[data-id="${id}"]`)
     if (row) {
       const existing = row.querySelector('[class^="vpn-ping"]')
@@ -197,15 +204,27 @@ function bindVpnUi ({
         if (right) right.insertAdjacentHTML('afterbegin', pingBadge(id))
       }
     }
-    invokeIpc('vpn-ping', conf.link).then(res => {
-      pings[id] = (res && res.ms !== undefined) ? res.ms : null
-      const r2 = panel.querySelector(`.vpn-config-item[data-id="${id}"]`)
-      if (r2) {
-        const b = r2.querySelector('[class^="vpn-ping"]')
-        if (b) b.outerHTML = pingBadge(id)
-      }
-      reorderConfigRows()
-    }).catch(() => { pings[id] = null; reorderConfigRows() })
+  }
+
+  async function repingOne (id) {
+    const conf = findConfig(id)
+    if (!conf || pings[id] === 'pending') return
+    pings[id] = 'pending'
+    manualPingCount++
+    updatePingButton()
+    let ms = null
+    try {
+      renderPingBadge(id)
+      ms = (await invokeIpc('vpn-ping', conf.link))?.ms ?? null
+    } catch { /* An unsuccessful measurement is shown without a value. */ }
+    finally {
+      manualPingCount--
+      updatePingButton()
+    }
+    if (findConfig(id)?.link !== conf.link) return
+    pings[id] = ms
+    renderPingBadge(id)
+    reorderConfigRows()
   }
 
   // ── Репинг всех сохранённых конфигов сразу (кнопка "Обновить пинг") ──
@@ -215,6 +234,7 @@ function bindVpnUi ({
 
   pingButton?.addEventListener('click', event => {
     event.stopPropagation()
+    if (pingButton.disabled) return
     void managed?.refreshLatency?.()
     repingAll()
   })
@@ -426,21 +446,7 @@ function bindVpnUi ({
     if (!configs || !configs.length) return
     for (const c of configs) {
       if (pings[c.id] !== undefined) continue   // уже pinging/пинговали
-      pings[c.id] = 'pending'
-      invokeIpc('vpn-ping', c.link).then(res => {
-        pings[c.id] = (res && res.ms !== undefined) ? res.ms : null
-        // Обновляем только строку конфига (не весь рендер)
-        const row = panel.querySelector(`.vpn-config-item[data-id="${c.id}"]`)
-        if (row) {
-          const badge = row.querySelector('.vpn-ping, [class*="vpn-ping"]')
-          if (badge) badge.outerHTML = pingBadge(c.id)
-          else {
-            const right = row.querySelector('.vpn-config-right')
-            if (right) right.insertAdjacentHTML('afterbegin', pingBadge(c.id))
-          }
-        }
-        reorderConfigRows()
-      }).catch(() => { pings[c.id] = null; reorderConfigRows() })
+      void repingOne(c.id)
     }
   }
 

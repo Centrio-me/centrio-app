@@ -279,7 +279,7 @@ module.exports = {
         vpnConnect: '连接',
         vpnNoConfigs: '没有保存的配置',
         vpnSelectHint: '选择配置以连接',
-        vpnPinging: '...',
+        vpnPinging: '正在测量延迟',
         vpnPingMs: '{ms} 毫秒',
         vpnPingThroughTunnel: '通过此服务器的 HTTPS 请求耗时',
         vpnPingFail: '—',

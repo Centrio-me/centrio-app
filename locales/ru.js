@@ -370,7 +370,7 @@ module.exports = {
         vpnDeleteBtn:     'Удалить',
         vpnNoConfigs:     'Нет сохранённых конфигов',
         vpnSelectHint:    'Выберите конфиг для подключения',
-        vpnPinging:       '...',
+        vpnPinging:       'Измеряем задержку',
         vpnPingMs:        '{ms} мс',
         vpnPingFail:      '—',
         vpnPingUnavailable: 'Замер задержки не получен',

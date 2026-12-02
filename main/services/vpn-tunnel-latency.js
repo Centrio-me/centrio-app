@@ -8,7 +8,8 @@ const { normalizeHostname, publicEndpoint, publicDnsCandidates } = require('./ma
 const LOOPBACK = '127.0.0.1'
 const PROFILES_PER_BATCH = 32
 const MAX_NETWORK_WORKERS = 8
-const PROBE_TIMEOUT_MS = 1800
+const MAX_STARTUP_RETRIES = 12
+const PROBE_TIMEOUT_MS = 2800
 const PREPARE_TIMEOUT_MS = 850
 const STARTUP_TIMEOUT_MS = 3500
 const PROTOCOLS = new Set(['vless', 'vmess', 'trojan', 'shadowsocks', 'hysteria2'])
@@ -25,25 +26,24 @@ function abortable(promise, signal) {
     })
 }
 
-async function pinOutbound(parsed, resolve) {
+async function pinOutbounds(parsed, resolve) {
     const outbound = parsed?.outbound
     const port = outbound?.server_port
     const host = outbound?.server
     if (!PROTOCOLS.has(outbound?.type) || typeof host !== 'string' || host.length > 253 ||
         !Number.isInteger(port) || port < 1 || port > 65535 ||
-        (outbound.tls?.insecure !== undefined && outbound.tls.insecure !== false)) return null
+        (outbound.tls?.insecure !== undefined && outbound.tls.insecure !== false)) return []
 
     // XHTTP can use another endpoint for downloads. Keep every automatic probe on its pinned address.
     const extra = outbound.transport?.type === 'xhttp' ? outbound.transport.extra : undefined
     if (extra != null && (typeof extra !== 'object' || Array.isArray(extra) ||
-        Object.keys(extra).some(name => !/^[a-z][a-z0-9_]*$/i.test(name) || name.toLowerCase() === 'downloadsettings'))) return null
+        Object.keys(extra).some(name => !/^[a-z][a-z0-9_]*$/i.test(name) || name.toLowerCase() === 'downloadsettings'))) return []
 
     const literal = publicEndpoint(host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host)
-    if (literal) return { ...outbound, server: literal.host }
+    if (literal) return [{ ...outbound, server: literal.host }]
     const hostname = normalizeHostname(host)
-    if (!hostname) return null
-    const endpoint = await resolve(hostname)
-    if (!endpoint) return null
+    if (!hostname) return []
+    const endpoints = await resolve(hostname)
 
     const tls = outbound.tls?.enabled && !outbound.tls.server_name
         ? { ...outbound.tls, server_name: hostname } : outbound.tls
@@ -54,7 +54,7 @@ async function pinOutbound(parsed, resolve) {
     } else if (['xhttp', 'httpupgrade'].includes(transport?.type) && !transport.host && !tls?.enabled) {
         transport = { ...transport, host: hostname }
     }
-    return { ...outbound, server: endpoint.host, tls, transport }
+    return endpoints.map(endpoint => ({ ...outbound, server: endpoint.host, tls, transport }))
 }
 
 function reservePort() {
@@ -94,16 +94,16 @@ function manageChild(child, engine, config) {
     const pattern = engine === 'xray' ? /\bXray\s+\S+\s+started\b/i : /\bsing-box started\b/i
     const exit = new AbortController()
     const completion = new Promise(resolve => {
-        const ended = () => { exit.abort(); resolve(false) }
-        child.once('error', ended)
-        child.once('exit', ended)
+        const ended = reason => { exit.abort(); resolve(reason) }
+        child.once('error', () => ended('unavailable'))
+        child.once('exit', code => ended(Number.isInteger(code) && code !== 0 ? 'rejected' : 'unavailable'))
     })
     const reported = new Promise(resolve => {
         for (const stream of [child.stdout, child.stderr]) {
             let tail = ''
             stream.on('data', chunk => {
                 tail = (tail + chunk.toString('utf8')).slice(-1024)
-                if (pattern.test(tail)) resolve(true)
+                if (pattern.test(tail)) resolve('ready')
             })
         }
     })
@@ -158,37 +158,81 @@ function createVpnTunnelLatency({ getEnginePath, probeUrl, session, lookup = sys
         }
     }
 
-    async function checkEngine(engine, entries, slots, signal, report) {
+    async function checkEngine(engine, executable, entries, slots, signal, report) {
         let owned
+        const prepared = (await Promise.all(entries.map(async entry => {
+            try {
+                const reservation = await reservePort()
+                return { ...entry, port: reservation.port, reservation }
+            } catch { return null }
+        }))).filter(Boolean)
         try {
-            const executable = getEnginePath(engine)
-            if (!executable) return
+            if (!prepared.length || signal.aborted) return false
+            let config
+            try { config = JSON.stringify(buildBatchConfig(engine, prepared)) }
+            catch { return true }
             // Reservation releases are immediately followed by spawn. Only our child's readiness enables a request.
-            await Promise.all(entries.map(entry => entry.reservation.close()))
-            if (signal.aborted) return
-            const config = JSON.stringify(buildBatchConfig(engine, entries))
+            await Promise.all(prepared.map(entry => entry.reservation.close()))
+            if (signal.aborted) return false
             owned = manageChild(spawnProcess(executable, ['run', '-c', engine === 'xray' ? 'stdin:' : 'stdin'], {
                 windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
             }), engine, config)
             ownedChildren.add(owned)
             signal.addEventListener('abort', owned.kill, { once: true })
-            if (!await abortable(owned.ready, AbortSignal.any([signal, AbortSignal.timeout(STARTUP_TIMEOUT_MS)]))) return
+            const startup = await abortable(owned.ready, AbortSignal.any([signal, AbortSignal.timeout(STARTUP_TIMEOUT_MS)]))
+            if (startup !== 'ready') return startup === 'rejected'
             const probeSignal = AbortSignal.any([signal, owned.signal])
-            const pending = entries.values()
+            const pending = prepared.values()
             await Promise.all(slots.map(async slot => {
                 for (const entry of pending) {
                     if (probeSignal.aborted) break
                     report(entry.id, await probe(slot, entry.port, probeSignal))
                 }
             }))
+            return false
         } catch { /* The unmeasured profiles are reported below. */ }
         finally {
             if (owned) signal.removeEventListener('abort', owned.kill)
             await owned?.stop()
             ownedChildren.delete(owned)
-            await Promise.all(entries.map(entry => entry.reservation.close()))
-            for (const entry of entries) report(entry.id, null)
+            await Promise.all(prepared.map(entry => entry.reservation.close()))
         }
+        return false
+    }
+
+    async function checkGroup(engine, entries, slots, signal, report) {
+        const executable = getEnginePath(engine)
+        const cohorts = [entries]
+        for (const cohort of cohorts) {
+            if (signal.aborted) return
+            const rejected = executable && await checkEngine(engine, executable, cohort, slots, signal, report)
+            // A malformed profile can reject the entire config. Retry with smaller disjoint cohorts.
+            if (rejected && cohort.length > 1 && cohorts.length + 2 <= MAX_STARTUP_RETRIES + 1) {
+                const middle = Math.ceil(cohort.length / 2)
+                cohorts.push(cohort.slice(0, middle), cohort.slice(middle))
+            } else {
+                for (const entry of cohort) report(entry.id, null)
+            }
+        }
+    }
+
+    async function measureCohort(entries, signal, report) {
+        const groups = new Map()
+        for (const entry of entries) {
+            const engine = engineForOutbound(entry.outbound)
+            if (!groups.has(engine)) groups.set(engine, [])
+            groups.get(engine).push(entry)
+        }
+        let usedSlots = 0
+        await Promise.all([...groups].map(([engine, group], index) => {
+            const available = groups.size > 1 && index === 0
+                ? Math.min(MAX_NETWORK_WORKERS - 1, Math.max(1, Math.round(group.length / entries.length * MAX_NETWORK_WORKERS)))
+                : MAX_NETWORK_WORKERS - usedSlots
+            const count = Math.min(group.length, available)
+            const slots = Array.from({ length: count }, (_, position) => usedSlots + position)
+            usedSlots += count
+            return checkGroup(engine, group, slots, signal, report)
+        }))
     }
 
     async function measureBatch(profiles, signal, onResult) {
@@ -203,34 +247,40 @@ function createVpnTunnelLatency({ getEnginePath, probeUrl, session, lookup = sys
             if (!resolvedHosts.has(hostname)) {
                 const preparation = AbortSignal.any([signal, AbortSignal.timeout(PREPARE_TIMEOUT_MS)])
                 const result = abortable(lookup(hostname, { all: true, order: 'ipv4first' }), preparation)
-                    .then(records => publicDnsCandidates(records)[0], () => null)
+                    .then(records => publicDnsCandidates(records).filter(Boolean), () => [])
                 resolvedHosts.set(hostname, result)
             }
             return resolvedHosts.get(hostname)
         }
+        const alternates = new Map()
         for (let offset = 0; offset < profiles.length && !signal.aborted; offset += PROFILES_PER_BATCH) {
-            const groups = new Map()
-            await Promise.all(profiles.slice(offset, offset + PROFILES_PER_BATCH).map(async ({ id, parsed }) => {
+            const prepared = await Promise.all(profiles.slice(offset, offset + PROFILES_PER_BATCH).map(async ({ id, parsed }) => {
                 try {
-                    const outbound = await pinOutbound(parsed, resolve)
-                    if (!outbound || signal.aborted) return report(id, null)
-                    const reservation = await reservePort()
-                    const engine = engineForOutbound(outbound)
-                    if (!groups.has(engine)) groups.set(engine, [])
-                    groups.get(engine).push({ id, outbound, port: reservation.port, reservation })
-                } catch { report(id, null) }
+                    return { id, outbounds: await pinOutbounds(parsed, resolve) }
+                } catch { return { id, outbounds: [] } }
             }))
-            const profileCount = [...groups.values()].reduce((sum, entries) => sum + entries.length, 0)
-            let usedSlots = 0
-            await Promise.all([...groups].map(([engine, entries], index) => {
-                const available = groups.size > 1 && index === 0
-                    ? Math.min(MAX_NETWORK_WORKERS - 1, Math.max(1, Math.round(entries.length / profileCount * MAX_NETWORK_WORKERS)))
-                    : MAX_NETWORK_WORKERS - usedSlots
-                const count = Math.min(entries.length, available)
-                const slots = Array.from({ length: count }, (_, position) => usedSlots + position)
-                usedSlots += count
-                return checkEngine(engine, entries, slots, signal, report)
-            }))
+            const entries = []
+            const nextAddress = new Map()
+            for (const { id, outbounds } of prepared) {
+                const [outbound, alternate] = outbounds
+                if (!outbound || signal.aborted) {
+                    report(id, null)
+                    continue
+                }
+                entries.push({ id, outbound })
+                if (alternate) nextAddress.set(id, alternate)
+            }
+            await measureCohort(entries, signal, (id, value) => {
+                if (signal.aborted || reported.has(id) || alternates.has(id)) return
+                const outbound = nextAddress.get(id)
+                if (value === null && outbound) alternates.set(id, { id, outbound })
+                else report(id, value)
+            })
+        }
+        // A retry must not take a worker from a profile that has not had a first attempt.
+        const pending = [...alternates.values()]
+        for (let offset = 0; offset < pending.length && !signal.aborted; offset += PROFILES_PER_BATCH) {
+            await measureCohort(pending.slice(offset, offset + PROFILES_PER_BATCH), signal, report)
         }
     }
 

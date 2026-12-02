@@ -279,7 +279,7 @@ module.exports = {
         vpnConnect: 'Connetti',
         vpnNoConfigs: 'Nessuna configurazione salvata',
         vpnSelectHint: 'Seleziona una configurazione per connetterti',
-        vpnPinging: '...',
+        vpnPinging: 'Misurazione della latenza',
         vpnPingMs: '{ms} ms',
         vpnPingThroughTunnel: 'Tempo di risposta HTTPS tramite questo server',
         vpnPingFail: '—',

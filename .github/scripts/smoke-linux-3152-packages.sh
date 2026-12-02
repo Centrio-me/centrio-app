@@ -38,12 +38,12 @@ smoke() {
   return 1
 }
 
-appimage="$PWD/dist/Centrio-3.15.1.AppImage"
+appimage="$PWD/dist/Centrio-3.15.2.AppImage"
 chmod +x "$appimage"
 smoke AppImage 18761 env APPIMAGE_EXTRACT_AND_RUN=1 "$appimage"
 
-deb=dist/messengerapp_3.15.1_amd64.deb
-test "$(dpkg-deb -f "$deb" Version)" = 3.15.1
+deb=dist/messengerapp_3.15.2_amd64.deb
+test "$(dpkg-deb -f "$deb" Version)" = 3.15.2
 test "$(dpkg-deb -f "$deb" Architecture)" = amd64
 dpkg-deb -x "$deb" "$temp/deb"
 binary="$(find "$temp/deb/opt" -type f -name messengerapp -perm -111 -print -quit)"
