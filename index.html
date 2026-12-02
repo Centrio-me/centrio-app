@@ -1240,6 +1240,14 @@
         <section class="cl-main" id="clMain" tabindex="-1"></section>
     </div>
     <div class="changelog-popup-body changelog-source" hidden aria-hidden="true">
+        <div class="changelog-entry" data-hl="shield|Пробный PRO Ultra|Три дня после подтверждения первой регистрации; zap|VPN Centrio|Понятный статус подготовки серверов; user|Профиль|PRO Ultra и дата окончания триала">
+            <div class="changelog-version">v3.15.1</div>
+            <ul class="changelog-list">
+                <li>Исправлено: после первой подтверждённой регистрации автоматически применяется Ultra3. Пробный PRO Ultra действует три дня.</li>
+                <li>Улучшено: экран регистрации показывает срок доступа и статус подготовки VPN. В профиле отображается PRO Ultra и его дата окончания.</li>
+                <li>Исправлено: вход в существующий аккаунт больше не активирует старый промокод. PRO7 можно ввести вручную.</li>
+            </ul>
+        </div>
         <div class="changelog-entry" data-hl="shield|PRO Ultra|Сетевое подключение для мессенджеров в Centrio; zap|Серверы и пинг|Автовыбор, флаги стран и быстрый переход между серверами; messages|Подсказка Telegram|Откройте панель VPN прямо из вкладки">
             <div class="changelog-version">v3.15.0</div>
             <ul class="changelog-list">
@@ -4252,18 +4260,19 @@
     </button>
     <div class="onb-trial-body">
         <h1 class="onb-services-title">
-            <span data-i18n="onb.trialTitle1">Всё разблокировано.</span><br>
-            <span id="onbTrialExpiry">Пробный доступ.</span>
+            <span id="onbTrialTitle" data-i18n="onb.ultraTrialTitle">PRO Ultra бесплатно на 3 дня</span><br>
+            <span id="onbTrialExpiry"></span>
         </h1>
-        <p class="onb-services-sub" data-i18n="onb.trialSub">Вот что доступно с Pro.</p>
+        <p class="onb-services-sub" id="onbTrialVpnStatus" role="status"></p>
 
         <div class="onb-trial-card">
-            <div class="onb-trial-badge" data-i18n="onb.trialBadge">ПРО · АКТИВЕН</div>
+            <div class="onb-trial-badge" data-i18n="onb.ultraTrialBadge">Что входит в PRO Ultra</div>
             <ul class="onb-trial-list">
                 <li data-i18n="onb.trialF1">Неограниченное количество сервисов</li>
-                <li data-i18n="onb.trialF2">Встроенный VPN на каждый мессенджер</li>
+                <li data-i18n="onb.ultraTrialVpnIncluded">VPN Centrio для мессенджеров на одном устройстве</li>
                 <li data-i18n="onb.trialF3">Сплит-экран и расширения</li>
-                <li data-i18n="onb.trialF4">Карта не нужна — просто пользуйся</li>
+                <li data-i18n="onb.ultraTrialCloud">Папки и синхронизация настроек</li>
+                <li data-i18n="onb.ultraTrialNoCard">Карта не нужна. Платная подписка подключается отдельно.</li>
             </ul>
         </div>
 

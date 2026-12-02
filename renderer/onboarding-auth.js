@@ -1,7 +1,7 @@
 const { showTelegramWait, clearTelegramWait } = require('./telegram-wait')
 // Экран первого запуска. Сначала польза, аккаунт потом:
 //  1) выбор сервисов и язык (ссылка «У меня уже есть аккаунт» ведёт на вход)
-//  2) подтверждение пробного доступа Pro
+//  2) подтверждение пробного доступа PRO Ultra
 //  3) «Готово — запустить Centrio», там же можно создать аккаунт
 //
 // Показывается один раз — до тех пор пока store.get('onboardingAuthSeen')
@@ -11,8 +11,8 @@ const { showTelegramWait, clearTelegramWait } = require('./telegram-wait')
 const { requireConsent } = require('./consent-ui')
 const { track } = require('./stats')
 const { stepAfterServices, stepAfterLogin, proTrialTitle } = require('./onboarding-flow')
+const { activeProUltraExpiry, visibleSignupVpnTrial } = require('../shared/vpn-default')
 const RECOMMENDED_COUNT = 11
-const FRESH_TRIAL_MS = 30 * 60 * 1000
 
 function bindOnboardingScreen({
     store,
@@ -27,7 +27,9 @@ function bindOnboardingScreen({
     popularMessengers,
     addMessenger,
     updateTrialStatusBar,
-    onFinished
+    onFinished,
+    getSignupVpnTrial = () => cloudStore.getUser()?.signupVpnTrial,
+    onSignupVpnTrialStatus = () => {}
 }) {
     const screen1 = document.getElementById('onboardingScreen')
     if (!screen1) return
@@ -477,68 +479,53 @@ function bindOnboardingScreen({
 
     document.getElementById('onbServicesSkipBtn')?.addEventListener('click', () => proceedFromServices())
 
-    // ── Шаг 3: пробный доступ Pro ────────────────────────────────
-    // Раньше выдавался только зарегистрированным (через промокод PRO14 на
-    // аккаунт). Теперь — всем, включая тех кто нажал «Пропустить»: без
-    // аккаунта триал привязывается к железу через
-    // api-device-trial-redeem (см. main/ipc/api.js), с тем же
-    // ограничением «один раз», просто по hardwareId вместо userId.
-    // 2026-11-05: the "Pro enabled for 14 days" screen used to be shown even
-    // when the server refused the grant (409: this device or account already
-    // used the trial), so people believed they had Pro while staying on Free.
-    // Now the screen appears only after a successful grant; otherwise the
-    // onboarding goes straight to the final step.
+    // ── Шаг 3: пробный доступ PRO Ultra ──────────────────────────
+    function renderTrial(trial) {
+        const title = document.getElementById('onbTrialTitle')
+        if (title) title.textContent = tGet('onb.ultraTrialTitle')
+        const expiry = document.getElementById('onbTrialExpiry')
+        if (expiry) {
+            expiry.textContent = proTrialTitle(trial.expiresAt, getCurrentLanguage(), tGet)
+            expiry.hidden = !expiry.textContent
+        }
+        const vpnStatus = document.getElementById('onbTrialVpnStatus')
+        if (vpnStatus) {
+            const autoStart = window.electronAPI?.managedVpnAutostart === true
+            const pendingKey = autoStart ? 'onb.ultraTrialVpnPending' : 'network.vpnTrialPending'
+            const readyKey = autoStart ? 'onb.ultraTrialVpnReady' : 'onb.ultraTrialVpnReadyManual'
+            vpnStatus.textContent = tGet(trial.status === 'pending' ? pendingKey : readyKey)
+        }
+    }
+
     async function goToTrial(afterGrant) {
         if (grantingTrial) return
         grantingTrial = true
-        let granted = false
-        let expiresAt
+        let trial = null
+        const startingStep = navHistory.at(-1)
+        const user = cloudStore.getUser()
+        const owner = cloudStore.isLoggedIn() ? user?.id : null
         try {
-            if (cloudStore.isLoggedIn()) {
-                // The server grants the trial when the account is created.
-                // Fresh grant = the plan started a few minutes ago; a returning paid customer is not told about a
-                // gift they did not get. Accounts made before that still redeem the code here.
-                const user = (await cloudApi.refreshUser()) || cloudStore.getUser()
-                const startedAt = user?.planStartedAt ? new Date(user.planStartedAt).getTime() : 0
-                if (!user?.proUltra && user?.plan === 'PRO' && Date.now() - startedAt < FRESH_TRIAL_MS) {
-                    granted = true
-                    expiresAt = user.planExpiresAt
-                } else if (!user?.proUltra && user?.plan !== 'PRO') {
-                    const result = await cloudApi.redeemPromo('PRO14')
-                    granted = !!(result && result.success)
-                    if (granted) expiresAt = result.data?.data?.planExpiresAt ?? cloudStore.getUser()?.planExpiresAt
+            if (owner && !activeProUltraExpiry(user.proUltra)) {
+                trial = visibleSignupVpnTrial(getSignupVpnTrial())
+                if (!trial) {
+                    const result = await cloudApi.authorizedInvoke('api-signup-vpn-trial')
+                    if (!cloudStore.isLoggedIn() || cloudStore.getUser()?.id !== owner) return
+                    if (result?.success) {
+                        onSignupVpnTrialStatus(result.data?.trial ?? null, owner)
+                        trial = visibleSignupVpnTrial(getSignupVpnTrial()) || visibleSignupVpnTrial(result.data?.trial)
+                    }
                 }
-            } else if (window.electronAPI?.invoke) {
-                // No account to attach the grant to server-side. The expiry is
-                // persisted by main itself — see main/ipc/api.js's
-                // api-device-trial-redeem handler + main/services/entitlement.js
-                // — NOT by the renderer: `localProTrialExpiresAt` is a
-                // main-process-owned key (SECURITY, see PROTECTED_SET_KEYS in
-                // main.js) precisely so a compromised/DevTools'd renderer can't
-                // grant itself an unlimited "trial" by writing an arbitrary
-                // future date to it directly. By the time this call resolves,
-                // main has already written it if the server granted the trial —
-                // requirePro()/addMessenger() in renderer.js will see it on
-                // their next store.get('localProTrialExpiresAt') read. A device
-                // only ever gets one successful grant (server enforces
-                // uniqueness by hardwareId), so a repeat onboarding run just
-                // fails softly here and any existing expiry is left untouched.
-                const result = await window.electronAPI.invoke('api-device-trial-redeem')
-                granted = !!(result && result.success)
-                const ipcExpiry = result?.data?.expiresAt
-                expiresAt = ipcExpiry ?? result?.data?.data?.expiresAt
-                // The window keeps its own copy of this key from startup and may not write it, so it is told here.
-                if (typeof ipcExpiry === 'string') store.setLocal?.('localProTrialExpiresAt', ipcExpiry)
             }
         } catch (e) {
-            console.error('onboarding trial grant failed:', e)
+            console.error('onboarding trial lookup failed:', e)
+        } finally {
+            grantingTrial = false
         }
+        if (navHistory.at(-1) !== startingStep || (owner && (!cloudStore.isLoggedIn() || cloudStore.getUser()?.id !== owner))) return
         updateTrialStatusBar?.()
         afterGrant?.()
-        grantingTrial = false
-        if (granted) {
-            const title = document.getElementById('onbTrialExpiry')
-            if (title) title.textContent = proTrialTitle(expiresAt, getCurrentLanguage(), tGet)
+        if (trial) {
+            renderTrial(trial)
             goTo('trial')
         } else goToReady()
     }
@@ -575,6 +562,13 @@ function bindOnboardingScreen({
     const langRow = document.querySelector('#onboardingScreen .onb-lang-row')
     if (langRow && screen2) screen2.append(langRow)
     showScreen('services')
+
+    return () => {
+        if (screen3?.style.display !== 'flex') return
+        const trial = visibleSignupVpnTrial(getSignupVpnTrial())
+        if (trial) renderTrial(trial)
+        else goToReady()
+    }
 }
 
 module.exports = { bindOnboardingScreen }

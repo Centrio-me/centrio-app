@@ -1,0 +1,189 @@
+name: Centrio 3.15.1 macOS and Linux packages
+
+on:
+  push:
+    branches:
+      - release/3.15.1-mac-linux
+
+permissions:
+  contents: read
+
+concurrency:
+  group: centrio-3151-mac-linux
+  cancel-in-progress: false
+
+jobs:
+  mac:
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Prepare app icon and VPN engines
+        run: |
+          sips -z 512 512 assets/icon.png --out assets/icon.png
+          node scripts/download-engines.js
+      - name: Build unsigned Intel DMG
+        run: |
+          node build-renderer.js
+          npx --no-install electron-builder --mac --x64 --publish never
+        env:
+          NODE_ENV: production
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          ELECTRON_BUILDER_ALLOW_UNRESOLVED_DEPENDENCIES: 'true'
+      - name: Verify the DMG and bundled engines
+        shell: bash
+        run: |
+          set -euo pipefail
+          dmg=dist/Centrio-3.15.1.dmg
+          hdiutil verify "$dmg"
+          mountpoint="$(mktemp -d)"
+          trap 'hdiutil detach "$mountpoint" || true' EXIT
+          hdiutil attach -nobrowse -readonly -mountpoint "$mountpoint" "$dmg"
+          app="$mountpoint/Centrio.app/Contents"
+          version="$(plutil -extract CFBundleShortVersionString raw -o - "$app/Info.plist")"
+          test "$version" = 3.15.1
+          printf 'Centrio version: %s\n' "$version"
+          minimum="$(plutil -extract LSMinimumSystemVersion raw -o - "$app/Info.plist")"
+          IFS=. read -r major _ <<< "$minimum"
+          [[ "$major" -ge 13 ]]
+          printf 'Minimum macOS: %s\n' "$minimum"
+          lipo "$app/MacOS/Centrio" -verify_arch x86_64
+          file "$app/MacOS/Centrio"
+          for engine in singbox/sing-box xray/xray; do
+            binary="$app/Resources/engines/$engine"
+            lipo "$binary" -verify_arch x86_64
+            "$binary" version
+          done
+          if codesign -dv --verbose=4 "$mountpoint/Centrio.app"; then
+            printf '%s\n' 'Recorded bundle signing metadata.'
+          else
+            printf '%s\n' 'Centrio.app has no usable code signature.'
+          fi
+          if spctl --assess --type execute --verbose=4 "$mountpoint/Centrio.app"; then
+            printf '%s\n' 'Gatekeeper assessment accepted the local bundle.'
+          else
+            printf '%s\n' 'Gatekeeper assessment did not accept the unsigned bundle.'
+          fi
+          launch_dir="$(mktemp -d)"
+          ditto "$mountpoint/Centrio.app" "$launch_dir/Centrio.app"
+          open -n "$launch_dir/Centrio.app" --args --user-data-dir="$launch_dir/profile" --remote-debugging-port=18768
+          opened=0
+          for ((attempt = 0; attempt < 35; attempt++)); do
+            if curl --noproxy '*' -fsS --max-time 1 http://127.0.0.1:18768/json/list 2>/dev/null |
+              grep -Eq '"url"[[:space:]]*:[[:space:]]*"file://[^"]*/index\.html'; then
+              opened=1
+              break
+            fi
+            sleep 1
+          done
+          test "$opened" = 1
+          printf '%s\n' 'Opened the unchanged Centrio app window on the Intel runner.'
+          cd dist
+          shasum -a 256 Centrio-3.15.1.dmg | tee SHA256SUMS-mac.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: centrio-3.15.1-mac-manual-x64
+          path: |
+            dist/Centrio-3.15.1.dmg
+            dist/SHA256SUMS-mac.txt
+          if-no-files-found: error
+
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install build and desktop smoke dependencies
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends \
+            libgtk-3-dev libnotify-dev libnss3 libxss1 libasound2-dev libxtst-dev \
+            libfuse2t64 dpkg-dev fakeroot imagemagick xvfb xauth
+      - run: npm ci
+      - name: Prepare app icon and VPN engines
+        run: |
+          convert assets/icon.png -resize 512x512 assets/icon.png
+          node scripts/download-engines.js
+      - name: Build Linux x64 packages
+        run: |
+          node build-renderer.js
+          npx --no-install electron-builder --linux AppImage deb --x64 --publish never
+        env:
+          NODE_ENV: production
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          ELECTRON_BUILDER_ALLOW_UNRESOLVED_DEPENDENCIES: 'true'
+      - name: Verify updater metadata and package digests
+        run: |
+          cd dist
+          sha256sum Centrio-3.15.1.AppImage messengerapp_3.15.1_amd64.deb latest-linux.yml |
+            tee SHA256SUMS-linux.txt
+          node <<'NODE'
+          const fs = require('node:fs');
+          const crypto = require('node:crypto');
+          const yaml = require('js-yaml');
+          const metadata = yaml.load(fs.readFileSync('latest-linux.yml', 'utf8'));
+          const expected = ['Centrio-3.15.1.AppImage', 'messengerapp_3.15.1_amd64.deb'];
+          if (metadata.version !== '3.15.1' || metadata.path !== expected[0]) {
+            throw new Error('Unexpected Linux updater metadata version/path');
+          }
+          for (const name of expected) {
+            const file = metadata.files.find(entry => entry.url === name);
+            const bytes = fs.readFileSync(name);
+            const sha512 = crypto.createHash('sha512').update(bytes).digest('base64');
+            if (!file || file.size !== bytes.length || file.sha512 !== sha512) {
+              throw new Error('Update hash or size did not match ' + name);
+            }
+            console.log('Verified SHA-512 and size for ' + name);
+          }
+          NODE
+      - name: Launch AppImage and Debian package with isolated profiles
+        run: xvfb-run -a bash .github/scripts/smoke-linux-3151-packages.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: centrio-3.15.1-linux-x64
+          path: |
+            dist/Centrio-3.15.1.AppImage
+            dist/messengerapp_3.15.1_amd64.deb
+            dist/latest-linux.yml
+            dist/SHA256SUMS-linux.txt
+          if-no-files-found: error
+
+
+  linux-upgrade:
+    needs: linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: centrio-3.15.1-linux-x64
+          path: candidate
+      - name: Install runtime dependencies for the desktop smoke
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends \
+            libgtk-3-0t64 libnotify4 libnss3 libxss1 libasound2t64 libxtst6 \
+            binutils libfuse2t64 python3 xvfb xauth
+      - name: Upgrade the published 3.15.0 AppImage through an isolated feed
+        run: |
+          (cd candidate && sha256sum --check SHA256SUMS-linux.txt)
+          xvfb-run -a bash .github/scripts/verify-appimage-3151-update.sh candidate

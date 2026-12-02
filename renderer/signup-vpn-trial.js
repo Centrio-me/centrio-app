@@ -23,7 +23,7 @@ function isTransientFailure(response) {
 
 function bindSignupVpnTrialStatus({
     card, status, getAccountId, fetchTrial, tGet, getLanguage, onLayout = () => {},
-    onEntitlement = () => {}, watchInBackground = false,
+    onEntitlement = () => {}, onStatus = () => {}, watchInBackground = false,
     schedule = setTimeout, cancel = clearTimeout, now = Date.now
 }) {
     let panelOpen = false
@@ -54,12 +54,13 @@ function bindSignupVpnTrialStatus({
         }, delay)
     }
 
-    function scheduleExpiry(expiry) {
+    function scheduleExpiry(expiry, trial, owner) {
         scheduleUpdate(() => {
-            if (expiry > now()) return scheduleExpiry(expiry)
+            if (expiry > now()) return scheduleExpiry(expiry, trial, owner)
             status.textContent = tGet(STATUS_KEYS.get('expired'))
             onEntitlement(false)
             onLayout()
+            onStatus({ ...trial, status: 'expired' }, owner)
         }, Math.min(Math.max(0, expiry - now()), MAX_TIMEOUT_MS))
     }
 
@@ -83,6 +84,7 @@ function bindSignupVpnTrialStatus({
         const key = STATUS_KEYS.get(trial?.status)
         if (!key || trial.devices !== 1) {
             clearStatus()
+            if (response?.success) onStatus(null, requestAccountId)
             return
         }
 
@@ -96,7 +98,8 @@ function bindSignupVpnTrialStatus({
         onLayout()
 
         if (trial.status === 'pending') scheduleUpdate(() => refresh(true), RETRY_DELAY_MS)
-        if (activeUntil) scheduleExpiry(expiry)
+        if (activeUntil) scheduleExpiry(expiry, trial, requestAccountId)
+        onStatus(Number.isFinite(expiry) && !activeUntil ? { ...trial, status: 'expired' } : trial, requestAccountId)
     }
 
     return {

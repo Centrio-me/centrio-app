@@ -26,7 +26,10 @@ function friendlyVpnError (tGet, result, fallbackKey) {
   return result?.error || tGet(fallbackKey || 'network.vpnError')
 }
 
-function bindVpnUi ({ invokeIpc, tGet, ipcRenderer, onVpnStatusChange, state, authorizedInvoke, getAccountId, getLanguage }) {
+function bindVpnUi ({
+  invokeIpc, tGet, ipcRenderer, onVpnStatusChange, state, authorizedInvoke, getAccountId, getLanguage,
+  onSignupVpnTrialStatus
+}) {
   const btn   = document.getElementById('vpnBtn')
   const panel = document.getElementById('vpnPanel')
   if (!btn || !panel) return
@@ -41,8 +44,9 @@ function bindVpnUi ({ invokeIpc, tGet, ipcRenderer, onVpnStatusChange, state, au
     fetchTrial: () => authorizedInvoke('api-signup-vpn-trial'),
     getAccountId,
     getLanguage,
-    watchInBackground: autoStart,
+    watchInBackground: true,
     onEntitlement: (entitled) => managed?.setEntitlement(entitled),
+    onStatus: onSignupVpnTrialStatus,
     tGet,
     onLayout: () => requestAnimationFrame(positionPanel)
   })

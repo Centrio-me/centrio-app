@@ -771,7 +771,27 @@ async function bootstrap() {
     // CLOUD API
     // ==============================
     const cloudStore = createCloudStore(store)
-    const defaultVpnForAccount = url => defaultVpnFor(url, cloudStore.isLoggedIn() ? cloudStore.getUser()?.proUltra : null)
+    let signupVpnDisplay = null
+    let refreshOnboardingTrial
+    function getSignupVpnTrial() {
+        const user = cloudStore.getUser()
+        if (!cloudStore.isLoggedIn() || !user?.id) return null
+        if (signupVpnDisplay?.accountId === user.id) return signupVpnDisplay.trial
+        return user.signupVpnTrial ?? null
+    }
+
+    function updateSignupVpnDisplay(trial, accountId) {
+        if (!cloudStore.isLoggedIn() || cloudStore.getUser()?.id !== accountId) return
+        const previous = getSignupVpnTrial()
+        if (previous?.status === 'active' && trial?.status === 'pending') return
+        if (signupVpnDisplay?.accountId === accountId &&
+            previous?.status === trial?.status && previous?.expiresAt === trial?.expiresAt) return
+        signupVpnDisplay = { accountId, trial }
+        cloudUiApi.updateSignupVpnTrial()
+        refreshOnboardingTrial?.()
+    }
+
+    const defaultVpnForAccount = url => defaultVpnFor(url, cloudStore.isLoggedIn() ? cloudStore.getUser()?.proUltra : null, getSignupVpnTrial())
     const managedVpnAutostart = window.electronAPI?.managedVpnAutostart === true
     const bootSignupVpnOwner = cloudStore.isLoggedIn() ? cloudStore.getUser()?.id : null
 
@@ -892,6 +912,7 @@ async function bootstrap() {
             }
         },
         onAuthUpdated: () => {
+            if (signupVpnDisplay?.accountId !== cloudStore.getUser()?.id) signupVpnDisplay = null
             updateCloudBtn()
             if (!cloudStore.isLoggedIn()) {
                 signupVpnBootAllowed = false
@@ -1436,6 +1457,7 @@ async function bootstrap() {
     // ==============================
     const cloudUiApi = createCloudUiApi({
         cloudStore,
+        getSignupVpnTrial,
         tGet,
         getUserInitial,
         getLocalStats: () => ({
@@ -3767,11 +3789,13 @@ function applyTabZoom(level) {
     milestones.start()
     firstSteps.render()
 
-    bindOnboardingScreen({
+    refreshOnboardingTrial = bindOnboardingScreen({
         onFinished: () => firstSteps.start(),
         store,
         cloudApi,
         cloudStore,
+        getSignupVpnTrial,
+        onSignupVpnTrialStatus: updateSignupVpnDisplay,
         cloudSyncAfterLogin,
         cloudSyncPush,
         tGet,
@@ -4439,6 +4463,7 @@ function applyTabZoom(level) {
     updateSignupVpnAccount = bindVpnUi({
         invokeIpc, tGet, state, ipcRenderer,
         onVpnStatusChange: refreshAllVpnBadges,
+        onSignupVpnTrialStatus: updateSignupVpnDisplay,
         authorizedInvoke,
         getAccountId: () => {
             const owner = cloudStore.isLoggedIn() ? cloudStore.getUser()?.id || null : null

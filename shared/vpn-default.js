@@ -29,9 +29,16 @@ function activeProUltraExpiry(proUltra, now = Date.now()) {
     return expiresAt > now ? expiresAt : 0
 }
 
-/** true = the new tab goes through the VPN when it is connected */
-function defaultVpnFor(url, proUltra) {
-    return activeProUltraExpiry(proUltra) > 0 || !isRussianService(url)
+function visibleSignupVpnTrial(trial, now = Date.now()) {
+    if (trial?.devices !== 1 || (trial.status !== 'pending' && trial.status !== 'active')) return null
+    const expiresAt = typeof trial.expiresAt === 'string' ? Date.parse(trial.expiresAt) : NaN
+    if (Number.isFinite(expiresAt)) return expiresAt > now ? trial : null
+    return trial.status === 'pending' && trial.expiresAt == null ? trial : null
 }
 
-module.exports = { isRussianService, defaultVpnFor, activeProUltraExpiry }
+/** true = the new tab goes through the VPN when it is connected */
+function defaultVpnFor(url, proUltra, signupVpnTrial) {
+    return activeProUltraExpiry(proUltra) > 0 || Boolean(visibleSignupVpnTrial(signupVpnTrial)) || !isRussianService(url)
+}
+
+module.exports = { isRussianService, defaultVpnFor, activeProUltraExpiry, visibleSignupVpnTrial }

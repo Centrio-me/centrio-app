@@ -15,7 +15,7 @@ function stepAfterLogin({ inTeam, fromServices }) {
 
 function proTrialTitle(expiresAt, language, tGet) {
     const expiry = typeof expiresAt === 'string' ? Date.parse(expiresAt) : NaN
-    if (!Number.isFinite(expiry)) return tGet('onb.trialTitle2')
+    if (!Number.isFinite(expiry)) return ''
 
     const options = { dateStyle: 'medium', timeStyle: 'short' }
     let date
