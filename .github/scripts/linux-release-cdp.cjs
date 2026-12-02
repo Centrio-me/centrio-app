@@ -49,29 +49,40 @@ async function evaluate(expression) {
   });
 }
 
-async function waitForRenderer(version) {
-  const deadline = Date.now() + 55_000;
+async function waitForRenderer(version, requireMounted) {
+  const deadline = Date.now() + (requireMounted ? 90_000 : 45_000);
+  let lastState;
   do {
     try {
-      const mounted = await evaluate(`(async () =>
-        Boolean(document.querySelector('#appRoot.app-root-ready')
-          && document.body.classList.contains('platform-linux')
-          && document.querySelector('#messengerList')
-          && document.querySelector('#startupStageText')?.textContent !== 'Ошибка запуска'
-          && await window.electronAPI.getAppVersion() === ${JSON.stringify(version)})
-      )()`);
-      if (mounted) return;
-    } catch {}
+      lastState = await evaluate(`(async () => {
+        const api = window.electronAPI;
+        return {
+          version: typeof api?.getAppVersion === 'function' ? await api.getAppVersion() : null,
+          ready: Boolean(document.querySelector('#appRoot.app-root-ready')),
+          rendererLoaded: typeof window.showConfirmModal === 'function',
+          platform: document.body.classList.contains('platform-linux'),
+          shell: Boolean(document.querySelector('#messengerList')),
+          startupError: document.querySelector('#startupStageText')?.textContent === 'Ошибка запуска'
+        };
+      })()`);
+      if (lastState.version === version && (!requireMounted ||
+          (lastState.rendererLoaded && lastState.platform && lastState.shell && !lastState.startupError))) {
+        return lastState;
+      }
+    } catch (error) {
+      lastState = {error: error.message};
+    }
     await delay(500);
   } while (Date.now() < deadline);
-  throw new Error('Centrio renderer did not mount in version ' + version);
+  throw new Error('Centrio version ' + version + ' not ready: ' + JSON.stringify(lastState));
 }
-
 async function main() {
   switch (mode) {
     case 'ready':
-      await waitForRenderer(argument);
-      console.log('Mounted Centrio renderer ' + argument);
+      console.log('Mounted Centrio renderer ' + JSON.stringify(await waitForRenderer(argument, true)));
+      break;
+    case 'api':
+      console.log('Running Centrio ' + (await waitForRenderer(argument, false)).version);
       break;
     case 'profile': {
       const persisted = await evaluate(`(async () => {

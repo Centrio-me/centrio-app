@@ -46,7 +46,7 @@ grep -Fx 'url: http://127.0.0.1:18765/' "$old_app/resources/app-update.yml"
 python3 -m http.server 18765 --bind 127.0.0.1 --directory "$new_dir" >"$temp/feed.log" 2>&1 &
 http_pid=$!
 for ((i = 0; i < 10; i++)); do
-  if curl --noproxy '*' -fsS http://127.0.0.1:18765/latest-linux.yml >/dev/null; then
+  if curl --noproxy '*' -fsS http://127.0.0.1:18765/latest-linux.yml >/dev/null 2>&1; then
     break
   fi
   sleep 1
@@ -56,7 +56,7 @@ curl --noproxy '*' -fsS http://127.0.0.1:18765/latest-linux.yml >/dev/null
 APPIMAGE="$old_image" setsid "$old_app/AppRun" --no-sandbox --disable-gpu \
   --remote-debugging-port=18764 >"$temp/old.log" 2>&1 &
 active_pid=$!
-if ! node "$cdp" 18764 ready 3.11.0; then
+if ! node "$cdp" 18764 api 3.11.0; then
   tail -n 50 "$temp/old.log" >&2
   exit 1
 fi
@@ -115,6 +115,12 @@ resources="$(dirname "$binary")/resources"
 test "$(cat "$resources/package-type")" = deb
 "$resources/engines/singbox/sing-box" version
 "$resources/engines/xray/xray" version
+cat /etc/os-release
+for executable in "$binary" "$resources/engines/singbox/sing-box" "$resources/engines/xray/xray"; do
+  requirement="$(readelf --version-info "$executable" |
+    grep -oE 'Name: GLIBC_[0-9]+([.][0-9]+)+' | sort -V | tail -n 1 || true)"
+  printf '%s highest required glibc symbol: %s\n' "$(basename "$executable")" "${requirement#Name: }"
+done
 setsid "$binary" --no-sandbox --disable-gpu --remote-debugging-port=18763 >"$temp/deb.log" 2>&1 &
 active_pid=$!
 if ! node "$cdp" 18763 ready 3.15.0; then
