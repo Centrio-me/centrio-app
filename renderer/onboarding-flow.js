@@ -13,4 +13,15 @@ function stepAfterLogin({ inTeam, fromServices }) {
     return fromServices ? 'trial' : 'services'
 }
 
-module.exports = { stepAfterServices, stepAfterLogin }
+function proTrialTitle(expiresAt, language, tGet) {
+    const expiry = typeof expiresAt === 'string' ? Date.parse(expiresAt) : NaN
+    if (!Number.isFinite(expiry)) return tGet('onb.trialTitle2')
+
+    const options = { dateStyle: 'medium', timeStyle: 'short' }
+    let date
+    try { date = new Intl.DateTimeFormat(language, options).format(expiry) }
+    catch { date = new Intl.DateTimeFormat(undefined, options).format(expiry) }
+    return tGet('onb.trialUntil', { date })
+}
+
+module.exports = { stepAfterServices, stepAfterLogin, proTrialTitle }

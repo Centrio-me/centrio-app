@@ -1,6 +1,9 @@
 const { getCurrentLanguage } = require('./i18n')
 const { DEFAULT_TAB, showCabinetTab } = require('./cloud-tabs')
 const { profileAddressLine } = require('../shared/login-account')
+const { activeProUltraExpiry } = require('../shared/vpn-default')
+
+const PRO_ULTRA_LABEL = 'PRO Ultra'
 
 function createCloudUiApi({
     cloudStore,
@@ -20,6 +23,7 @@ function createCloudUiApi({
     const DAYS_LEFT_SHOW_FROM = 7
     const DAY_MS = 86400000
     const PLURAL_RULES = new Set(['one', 'few'])
+    let autoRenewRenderId = 0
 
     // FEATURE (2026-09-10, "свяжи Pro-доступ с оплаченным местом в команде"):
     // also true for a member occupying a paid team seat (orgSummary.orgProSeat),
@@ -36,6 +40,11 @@ function createCloudUiApi({
     // so a team member can tell at a glance WHY they have Pro.
     function _isTeamPro(user) {
         return user?.orgSummary?.orgProSeat === true
+    }
+
+    function _isPersonalUltra(user, plan) {
+        return Boolean(cloudStore.isLoggedIn?.() && user?.id) && (plan === 'PRO' || plan === 'PRO_YEAR') &&
+            !_isTeamPro(user) && activeProUltraExpiry(user.proUltra) > 0
     }
 
     // Адрес фото приходит с сервера. data:image/ — так хранится загруженное фото.
@@ -72,12 +81,16 @@ function createCloudUiApi({
         if (!user) return
         const sub = document.createElement('span')
         sub.className = 'cb-sub'
+        const plan = (user.plan || 'FREE').toUpperCase()
         const paid = _isPro(user)
+        const isTeamPro = _isTeamPro(user)
+        const isUltra = _isPersonalUltra(user, plan)
         const chip = document.createElement('span')
-        chip.className = 'cb-chip' + (paid ? (_isTeamPro(user) ? ' is-team' : ' is-pro') : '')
-        chip.textContent = paid ? (_isTeamPro(user) || (user.plan || '').toUpperCase() === 'TEAM' ? 'TEAM' : tGet('cloud.planPro')) : tGet('cloud.planFree')
+        chip.className = 'cb-chip' + (paid ? (isTeamPro ? ' is-team' : ' is-pro') : '')
+        const paidLabel = isTeamPro || plan === 'TEAM' ? 'TEAM' : _planLabel(plan, isUltra)
+        chip.textContent = paid ? paidLabel : tGet('cloud.planFree')
         sub.append(chip)
-        const expiry = paid ? (user.planExpiresAt || user.planExpiry || user.expiresAt || null) : null
+        const expiry = isUltra ? user.proUltra.expiresAt : (paid ? (user.planExpiresAt || user.planExpiry || user.expiresAt || null) : null)
         const when = expiry ? new Date(expiry) : null
         if (when && !Number.isNaN(when.getTime())) {
             const until = document.createElement('span')
@@ -174,7 +187,8 @@ function createCloudUiApi({
         ring.classList.toggle('is-team-pro', !!isTeamPro)
     }
 
-    function _planLabel(plan) {
+    function _planLabel(plan, isUltra) {
+        if (isUltra) return PRO_ULTRA_LABEL
         if (plan === 'FREE') return tGet('cloud.planFree')
         if (plan === 'TEAM') return 'Team'
         return tGet('cloud.planPro')
@@ -187,22 +201,21 @@ function createCloudUiApi({
     // the gold team-Pro color — the raw `plan` field alone (still FREE for
     // a team member whose personal plan is unpaid) wouldn't say why they
     // actually have Pro features.
-    function _applyPlanBadge(plan, isTeamPro) {
+    function _applyPlanBadge(plan, isTeamPro, isUltra) {
         const el = document.getElementById('cloudUserPlan')
         if (!el) return
-        const name = _planLabel(plan)
+        const name = _planLabel(plan, isUltra)
         el.textContent = isTeamPro ? `${name} · ${tGet('cloud.teamBadgeSuffix') || 'КОМАНДА'}` : name
         el.classList.toggle('is-pro', PRO_PLANS.has(plan) || isTeamPro)
         el.classList.toggle('is-team-pro', !!isTeamPro)
     }
 
     // ── Подсветка текущего тарифа ─────────────────────────────────
-    function _updatePlanCards(plan) {
-        const planNorm = plan.toUpperCase()
+    function _updatePlanCards(plan, isUltra) {
         ;['FREE', 'PRO', 'PRO_YEAR'].forEach(p => {
             const idMap = { FREE: 'planCardFree', PRO: 'planCardPro', PRO_YEAR: 'planCardProYear' }
             const el = document.getElementById(idMap[p])
-            if (el) el.classList.toggle('is-current', planNorm === p)
+            if (el) el.classList.toggle('is-current', !isUltra && plan === p)
         })
     }
 
@@ -582,13 +595,20 @@ function createCloudUiApi({
     }
 
     // ── Обновляем PRO-секцию ──────────────────────────────────────
-    function _renderProSection(user, plan, isPro) {
+    function _renderProSection(user, plan, isPro, isUltra) {
+        const renewalRenderId = ++autoRenewRenderId
         const usageStats  = document.getElementById('cpUsageStats')
         const overviewUsage = document.getElementById('lkOverviewUsage')
         const locked      = document.getElementById('lkActivityLocked')
         const subSummary  = document.getElementById('lkSubSummary')
         const proSection  = document.getElementById('proSubSection')
         const plansSection = document.querySelector('.cp-plans-section')
+        const legacyToggle = document.getElementById('lkAutoRenewBtn')
+        if (legacyToggle) {
+            legacyToggle.hidden = isUltra
+            // The subscription tab independently updates the legacy button's display style.
+            legacyToggle.style.visibility = isUltra ? 'hidden' : ''
+        }
 
         const hasTeam = _renderTeamSection(user)
         // Pro that comes only from a team seat has no personal subscription to show: the team block says it all
@@ -604,9 +624,8 @@ function createCloudUiApi({
 
             // Имя плана
             const planNameEl = document.getElementById('proSubPlanName')
-            if (planNameEl) {
-                planNameEl.textContent = plan === 'PRO_YEAR' ? `${tGet('cloud.planPro')} ${tGet('cloud.planYear')}` : tGet('cloud.planPro')
-            }
+            const planName = isUltra ? PRO_ULTRA_LABEL : (plan === 'PRO_YEAR' ? `${tGet('cloud.planPro')} ${tGet('cloud.planYear')}` : tGet('cloud.planPro'))
+            if (planNameEl) planNameEl.textContent = planName
 
             // Дата окончания
             const expiryEl = document.getElementById('proSubExpiry')
@@ -615,12 +634,12 @@ function createCloudUiApi({
                 // payments-server.js) — раньше здесь проверялось planExpiry (без "es"),
                 // которого никогда не существовало, поэтому дата всегда терялась и
                 // подставлялось "Бессрочно" даже при реальном сроке подписки.
-                const expiry = user?.planExpiresAt || user?.planExpiry || user?.expiresAt || user?.subscriptionExpiresAt || null
+                const expiry = isUltra ? user.proUltra.expiresAt : (user?.planExpiresAt || user?.planExpiry || user?.expiresAt || user?.subscriptionExpiresAt || null)
                 const formatted = _formatPlanExpiry(expiry)
                 expiryEl.textContent = formatted || (tGet('cloud.subNoExpiry') || '—')
                 _renderPlanTerm(expiry)
                 const title = document.getElementById('lkSubTitle')
-                if (title) title.textContent = `${planNameEl?.textContent || tGet('cloud.planPro')} · ${tGet('cloud.subActiveUntil')} ${expiryEl.textContent}`
+                if (title) title.textContent = `${planName} · ${tGet('cloud.subActiveUntil')} ${expiryEl.textContent}`
             }
 
             // FEATURE (2026-09-21, one-click renew — see param doc above):
@@ -633,13 +652,16 @@ function createCloudUiApi({
                 extendBtn.dataset.canRenewNow = 'false'
                 extendBtn.textContent = tGet('cloud.extend')
                 _renderAutoRenew(null)
-                getAutoRenewStatus().then((status) => {
-                    _renderAutoRenew(status)
-                    if (status?.hasMethod) {
-                        extendBtn.dataset.canRenewNow = 'true'
-                        extendBtn.textContent = tGet('cloud.renewNow')
-                    }
-                }).catch(() => {})
+                if (!isUltra) {
+                    getAutoRenewStatus().then((status) => {
+                        if (renewalRenderId !== autoRenewRenderId) return
+                        _renderAutoRenew(status)
+                        if (status?.hasMethod) {
+                            extendBtn.dataset.canRenewNow = 'true'
+                            extendBtn.textContent = tGet('cloud.renewNow')
+                        }
+                    }).catch(() => {})
+                }
             }
         } else {
             // FREE: статистика использования и PRO-блок доступны только на Pro
@@ -672,7 +694,8 @@ function createCloudUiApi({
         const plan     = (user?.plan || 'FREE').toUpperCase()
         const isPro    = _isPro(user)
         const isTeamPro = _isTeamPro(user)
-        _applyPlanBadge(plan, isTeamPro)
+        const isUltra = _isPersonalUltra(user, plan)
+        _applyPlanBadge(plan, isTeamPro, isUltra)
         _applyProRing(isPro, isTeamPro)
         updateAvatarInModal(user?.avatar || null)
         // «Друг Centrio» badge (renderer/beta-program.js)
@@ -684,8 +707,8 @@ function createCloudUiApi({
         const promoMsgEl = document.getElementById('cloudPromoMsg')
         if (promoMsgEl) promoMsgEl.style.display = 'none'
 
-        _updatePlanCards(plan)
-        _renderProSection(user, plan, isPro)
+        _updatePlanCards(plan, isUltra)
+        _renderProSection(user, plan, isPro, isUltra)
         _renderLocalStats()
 
         // FEATURE (2026-09-21, "для PRO поддержка и тикеты доступны прямо

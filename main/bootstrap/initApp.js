@@ -1,5 +1,5 @@
 const { registerShortcuts } = require('../services/shortcuts')
-const { initUpdater, checkForUpdates, checkPendingUpdateOutcome } = require('../services/updater')
+const { automaticUpdatesEnabled, initUpdater, checkForUpdates, checkPendingUpdateOutcome } = require('../services/updater')
 const { isProtocolUrl } = require('../services/protocol')
 const tracker        = require('../services/tracker')
 const visitorTracker = require('../services/visitor-tracker')
@@ -60,31 +60,35 @@ function initApp({
         // ── Start visitor tracker (anonymous users only) ──────────
         visitorTracker.start()
 
-        initUpdater(getMainWindow)
-        checkPendingUpdateOutcome({ appendCrashLog, reportCrashToServer })
+        if (automaticUpdatesEnabled) {
+            initUpdater(getMainWindow)
+            checkPendingUpdateOutcome({ appendCrashLog, reportCrashToServer })
+        }
 
         // Initial adblock application
         try { require('../services/adblockLists').init() } catch(e) {}
         try { require('../services/adblock').updateAllSessions() } catch(e) {}
 
-        // ── Первая проверка через 10–20 сек после старта ─────────
-        const delay = Math.floor(Math.random() * 10000) + 10000
-        setTimeout(() => {
-            checkForUpdates().catch((err) => {
-                console.error('[initApp] Auto update check failed:', err)
-            })
-        }, delay)
+        if (automaticUpdatesEnabled) {
+            // ── Первая проверка через 10–20 сек после старта ─────────
+            const delay = Math.floor(Math.random() * 10000) + 10000
+            setTimeout(() => {
+                checkForUpdates().catch((err) => {
+                    console.error('[initApp] Auto update check failed:', err)
+                })
+            }, delay)
 
-        // ── Повторная проверка каждые несколько часов ────────────
-        // Раньше было раз в 12 часов — слишком редко для тех, кто держит
-        // приложение открытым сутками не закрывая: обновление могло висеть
-        // на сервере полдня, прежде чем клиент его вообще заметит.
-        const FEW_HOURS = 3 * 60 * 60 * 1000
-        setInterval(() => {
-            checkForUpdates().catch((err) => {
-                console.error('[initApp] Periodic update check failed:', err)
-            })
-        }, FEW_HOURS)
+            // ── Повторная проверка каждые несколько часов ────────────
+            // Раньше было раз в 12 часов — слишком редко для тех, кто держит
+            // приложение открытым сутками не закрывая: обновление могло висеть
+            // на сервере полдня, прежде чем клиент его вообще заметит.
+            const FEW_HOURS = 3 * 60 * 60 * 1000
+            setInterval(() => {
+                checkForUpdates().catch((err) => {
+                    console.error('[initApp] Periodic update check failed:', err)
+                })
+            }, FEW_HOURS)
+        }
 
         registerShortcuts({ getMainWindow, showMainWindow })
         require('../services/screenShare').init({ getMainWindow })
@@ -96,7 +100,7 @@ function initApp({
             // a handler for (centrio://, tg://, max://) — see
             // SUPPORTED_PROTOCOLS in main/config/constants.js.
             const deeplink = process.argv.find(isProtocolUrl)
-            log.info('[initApp] cold-start argv:', process.argv, 'deeplink:', deeplink || '(none)')
+            log.info('[initApp] Cold start, deep link present:', Boolean(deeplink))
             if (deeplink) {
                 setTimeout(() => {
                     handleProtocolUrl(deeplink, getMainWindow, showMainWindow)

@@ -771,7 +771,19 @@ async function bootstrap() {
     // CLOUD API
     // ==============================
     const cloudStore = createCloudStore(store)
+    const defaultVpnForAccount = url => defaultVpnFor(url, cloudStore.isLoggedIn() ? cloudStore.getUser()?.proUltra : null)
+    const managedVpnAutostart = window.electronAPI?.managedVpnAutostart === true
+    const bootSignupVpnOwner = cloudStore.isLoggedIn() ? cloudStore.getUser()?.id : null
 
+    let updateSignupVpnAccount
+    let signupVpnReadyOwner = null
+    let signupVpnBootPreferences = Promise.resolve()
+    let signupVpnBootAllowed = Boolean(bootSignupVpnOwner)
+
+    function signupVpnProfileReady(profile = cloudStore.getUser()) {
+        signupVpnReadyOwner = cloudStore.isLoggedIn() ? cloudStore.getUser()?.id || null : null
+        return updateSignupVpnAccount?.(profile?.id === signupVpnReadyOwner ? profile : null)
+    }
     const cloudApi = createCloudApi({
         store,
         cloudStore,
@@ -879,7 +891,17 @@ async function bootstrap() {
                 }
             }
         },
-        onAuthUpdated: () => updateCloudBtn()
+        onAuthUpdated: () => {
+            updateCloudBtn()
+            if (!cloudStore.isLoggedIn()) {
+                signupVpnBootAllowed = false
+                void signupVpnProfileReady(null)
+            } else if (signupVpnReadyOwner && signupVpnReadyOwner !== cloudStore.getUser()?.id) {
+                signupVpnBootAllowed = false
+                signupVpnReadyOwner = null
+                void updateSignupVpnAccount?.(null)
+            }
+        }
     })
 
     const { cloudSyncPush, cloudSyncPull, authorizedInvoke } = cloudApi
@@ -927,13 +949,18 @@ async function bootstrap() {
     let orgTeamTickRef = null
 
     async function cloudSyncAfterLogin() {
+        const signedInOwner = cloudStore.getUser()?.id
+        let willReload = false
         try {
             // Обновляем данные пользователя с сервера (план, аватар и т.д.)
             await cloudApi.refreshUser()
             // This account's saved profile comes back here, and another account's profile is put aside.
             // When that happens the app restarts, so nothing below may touch the store or the cloud.
             const profile = await invokeIpc('profile:signed-in')
-            if (profile?.restarting) return
+            if (profile?.restarting) {
+                willReload = true
+                return
+            }
             milestonesRef?.start()
             orgTeamTickRef?.()
             if (typeof updateCloudBtn === 'function') updateCloudBtn()
@@ -1024,6 +1051,7 @@ async function bootstrap() {
                 await store.setAsync('mutedMessengers', muted)
                 // Перезагружаем приложение чтобы применить все данные
                 sessionStorage.setItem('_centrio_post_login_reload', '1')
+                willReload = true
                 window.location.reload()
             } else {
                 // Облако пустое — загружаем локальные данные на сервер
@@ -1033,6 +1061,8 @@ async function bootstrap() {
             }
         } catch {
             await cloudSyncPush()
+        } finally {
+            if (!willReload && cloudStore.getUser()?.id === signedInOwner) void signupVpnProfileReady()
         }
     }
 
@@ -2053,6 +2083,7 @@ function applyTabZoom(level) {
     const {
         addTab,
         addWebview,
+        refreshVpnHint,
         bindWebviewContextMenuActions,
         destroyChatWidgetPane
     } = webviewTabsApi
@@ -2137,6 +2168,7 @@ function applyTabZoom(level) {
             tGet('pro.messengerLimitDesc').replace('{n}', FREE_MESSENGER_LIMIT)
         ),
         requirePro: (featureKey) => requirePro(featureKey),
+        getDefaultVpn: defaultVpnForAccount,
         getLanguage: () => (store.get('settings', {}) || {}).language || 'ru'
     })
 
@@ -2734,7 +2766,7 @@ function applyTabZoom(level) {
         // choice made in the add dialog ("Без VPN") must be there BEFORE the item is drawn; the IPC call below
         // only persists it in the main process and applies the proxy.
         // 3.7.3: without an explicit choice a Russian service goes without the VPN (shared/vpn-default.js)
-        const useVpn = typeof options.vpn === 'boolean' ? options.vpn : defaultVpnFor(newMessenger.url)
+        const useVpn = typeof options.vpn === 'boolean' ? options.vpn : defaultVpnForAccount(newMessenger.url)
         store.set('vpnAppModes', { ...(store.get('vpnAppModes', {}) || {}), [id]: useVpn })
 
         if (isChatWidgetMessenger(newMessenger)) {
@@ -2766,21 +2798,12 @@ function applyTabZoom(level) {
         // before the webview ever asks to attach.
         await saveData()
 
-        addWebview(newMessenger)
-        switchTab(id)
-
-        // VPN LEAK FIX: a brand-new partition (persist:${id}) has never had
-        // session.setProxy() called on it, so by default it falls back to
-        // the OS system proxy — i.e. this messenger would silently bypass
-        // an already-active VPN entirely (not just WebRTC — ALL of its
-        // traffic), even though its sidebar badge would show the VPN as on
-        // for every other tab. main/ipc/vpn.js's 'vpn-set-app-vpn' handler
-        // already does exactly what's needed here: records the per-app mode
-        // (default is enabled, matching getAppModes()'s `!== false` check
-        // elsewhere) and — critically — applies the real proxy immediately
-        // if VPN is currently connected. When VPN isn't active this is a
-        // harmless no-op that just persists the default mode.
-        invokeIpc('vpn-set-app-vpn', id, useVpn).catch(() => {})
+        // The guest navigates on attachment, so its partition needs the selected route first.
+        const route = await invokeIpc('vpn-set-app-vpn', id, useVpn).catch(() => null)
+        if (route?.success || !useVpn) {
+            addWebview(newMessenger)
+            switchTab(id)
+        }
 
         track('messenger_added', { first: state.activeMessengers.length === 1 })
         reachMilestone('service')
@@ -2956,8 +2979,6 @@ function applyTabZoom(level) {
         // already knows about it before the <webview> ever asks to attach.
         await invokeIpc('org-assigned-partition-register', newMessenger.id, newMessenger.url).catch(() => {})
 
-        addWebview(newMessenger)
-
         // BUGFIX (2026-09-21, live report — "На team сотрудниках зачем-то
         // включает VPN на всех мессенджерах каждый раз. Не сохраняет
         // статус, если мессенджер не нуждается в vpn"): org-assigned
@@ -2976,9 +2997,10 @@ function applyTabZoom(level) {
         // already-tracked-vs-fresh check for unreadCounts right below).
         const vpnModes = store.get('vpnAppModes', {}) || {}
         const wantVpn = ownerUseVpn !== false
-        if (vpnModes[newMessenger.id] === undefined || (ownerUseVpn !== undefined && (vpnModes[newMessenger.id] !== false) !== wantVpn)) {
-            invokeIpc('vpn-set-app-vpn', newMessenger.id, wantVpn).catch(() => {})
-        }
+        const updateMode = vpnModes[newMessenger.id] === undefined || (ownerUseVpn !== undefined && (vpnModes[newMessenger.id] !== false) !== wantVpn)
+        const useVpn = updateMode ? wantVpn : vpnModes[newMessenger.id] !== false
+        const route = await invokeIpc('vpn-set-app-vpn', newMessenger.id, useVpn).catch(() => null)
+        if (route?.success || !useVpn) addWebview(newMessenger)
 
         if (state.unreadCounts[newMessenger.id] === undefined) {
             state.rawUnreadCounts[newMessenger.id] = 0
@@ -3467,7 +3489,7 @@ function applyTabZoom(level) {
                     // data genuinely came from the cloud, but store.set()'s
                     // normal auto-push-back is harmless either way since
                     // it'd just be pushing the cloud's own data back to itself.
-                    cloudPullPromise.then((lateData) => {
+                    signupVpnBootPreferences = cloudPullPromise.then((lateData) => {
                         if (!(lateData?.messengers?.length > 0)) return
                         applyCloudBootData(lateData)
                         const lateTheme = lateData.settings?.theme
@@ -3892,6 +3914,7 @@ function applyTabZoom(level) {
         const newEnabled = !current
         await invokeIpc('vpn-set-app-vpn', messengerId, newEnabled).catch(() => null)
         updateVpnBadge(messengerId, newEnabled)
+        refreshVpnHint()
         // BUGFIX ("статус VPN сбрасывался после выхода/входа", round 2): the
         // previous fix here pushed to the cloud right after the toggle, but
         // getSyncPayload() reads vpnAppModes via the renderer's store SHIM
@@ -4413,7 +4436,16 @@ function applyTabZoom(level) {
         tGet
     })
 
-    bindVpnUi({ invokeIpc, tGet, state, ipcRenderer, onVpnStatusChange: refreshAllVpnBadges })
+    updateSignupVpnAccount = bindVpnUi({
+        invokeIpc, tGet, state, ipcRenderer,
+        onVpnStatusChange: refreshAllVpnBadges,
+        authorizedInvoke,
+        getAccountId: () => {
+            const owner = cloudStore.isLoggedIn() ? cloudStore.getUser()?.id || null : null
+            return !managedVpnAutostart || owner === signupVpnReadyOwner ? owner : null
+        },
+        getLanguage: getCurrentLanguage
+    })
 
     // FEATURE (2026-09-10, TEAM owner-control epic) — background poll for
     // shared VPN / forced theme / assigned messengers / read-status stats.
@@ -4470,6 +4502,7 @@ function applyTabZoom(level) {
         getActiveMessengers: () => state.activeMessengers,
         onAppVpnModeChange: async (messengerId, enabled) => {
             updateVpnBadge(messengerId, enabled)
+            refreshVpnHint()
             // Тот же паттерн, что и toggleMessengerVpn() выше — переключатель
             // VPN из Настроек → Сеть писал только в локальный (main-process)
             // store через отдельный IPC-канал vpn-set-app-vpn, никогда не
@@ -4608,7 +4641,27 @@ function applyTabZoom(level) {
     // Обновляем уведомления после полной загрузки (на случай если при init токена ещё не было)
     // the account (plan, team) asked again from the server, and everything that depends on it put right
     function refreshAccountNow() {
-        return cloudApi.refreshUser().then(() => { if (typeof updateCloudBtn === 'function') updateCloudBtn(); updateAddButtonState(); updateTrialStatusBar(); reapplyMessengerLocks(); reapplyExtensionLocks(); reapplySettingsLocks(); reapplyFolderLocks(); reapplySoundLocks(); notesUiApiRef?.invalidate(); notesUiApiRef?.updateButtonVisibility(); quickRepliesApiRef?.updateButtonState(); rightbarCustomApiRef?.apply() })
+        return cloudApi.refreshUser().then(user => {
+            // Wait for the current plan/team and the saved per-messenger routing preferences.
+            const vpnProfileReady = () => user?.id === signupVpnReadyOwner ||
+                (signupVpnBootAllowed && user?.id === bootSignupVpnOwner)
+            const updateVpn = user?.id && vpnProfileReady() ? signupVpnBootPreferences.then(() => {
+                if (cloudStore.getUser()?.id === user.id && vpnProfileReady()) return signupVpnProfileReady(user)
+            }) : null
+            if (typeof updateCloudBtn === 'function') updateCloudBtn()
+            updateAddButtonState()
+            updateTrialStatusBar()
+            reapplyMessengerLocks()
+            reapplyExtensionLocks()
+            reapplySettingsLocks()
+            reapplyFolderLocks()
+            reapplySoundLocks()
+            notesUiApiRef?.invalidate()
+            notesUiApiRef?.updateButtonVisibility()
+            quickRepliesApiRef?.updateButtonState()
+            rightbarCustomApiRef?.apply()
+            return updateVpn
+        })
     }
     window.__centrioRefreshAccount = refreshAccountNow
     // the name the owner gave to the program can be put on by hand (tests, pictures of the program)
@@ -4622,7 +4675,7 @@ function applyTabZoom(level) {
         // пользователь оплатил Pro на сайте, а приложение уже было запущено (или
         // было закрыто и открыто заново без повторного логина), Pro-статус в UI
         // мог оставаться устаревшим сколь угодно долго.
-        cloudApi.refreshUser().then(() => { if (typeof updateCloudBtn === 'function') updateCloudBtn(); updateAddButtonState(); updateTrialStatusBar(); reapplyMessengerLocks(); reapplyExtensionLocks(); reapplySettingsLocks(); reapplyFolderLocks(); reapplySoundLocks(); notesUiApiRef?.invalidate(); notesUiApiRef?.updateButtonVisibility(); quickRepliesApiRef?.updateButtonState(); rightbarCustomApiRef?.apply() })
+        refreshAccountNow()
     }
 
     // ...и повторяем при каждом возврате фокуса на окно — типичный сценарий:
@@ -4764,7 +4817,10 @@ function applyTabZoom(level) {
             try {
                 const result = await window.electronAPI.checkForUpdates()
 
-                if (result?.success) {
+                if (result?.disabled) {
+                    statusEl.dataset.state = 'none'
+                    statusEl.textContent = tGet('settings.statusPinned')
+                } else if (result?.success) {
                     // said plainly: a newer version is found (and is being downloaded) or there is none
                     const found = result.updateInfo && result.updateInfo.version
                     const current = await Promise.resolve(window.electronAPI.getAppVersion?.()).catch(() => '') || ''

@@ -1,7 +1,7 @@
 const { showTelegramWait, clearTelegramWait } = require('./telegram-wait')
 // Экран первого запуска. Сначала польза, аккаунт потом:
 //  1) выбор сервисов и язык (ссылка «У меня уже есть аккаунт» ведёт на вход)
-//  2) объявление 7-дневного Pro-триала
+//  2) подтверждение пробного доступа Pro
 //  3) «Готово — запустить Centrio», там же можно создать аккаунт
 //
 // Показывается один раз — до тех пор пока store.get('onboardingAuthSeen')
@@ -10,7 +10,7 @@ const { showTelegramWait, clearTelegramWait } = require('./telegram-wait')
 // промежуточном состоянии).
 const { requireConsent } = require('./consent-ui')
 const { track } = require('./stats')
-const { stepAfterServices, stepAfterLogin } = require('./onboarding-flow')
+const { stepAfterServices, stepAfterLogin, proTrialTitle } = require('./onboarding-flow')
 const RECOMMENDED_COUNT = 11
 const FRESH_TRIAL_MS = 30 * 60 * 1000
 
@@ -477,7 +477,7 @@ function bindOnboardingScreen({
 
     document.getElementById('onbServicesSkipBtn')?.addEventListener('click', () => proceedFromServices())
 
-    // ── Шаг 3: Pro-триал на 7 дней ──────────────────────────────
+    // ── Шаг 3: пробный доступ Pro ────────────────────────────────
     // Раньше выдавался только зарегистрированным (через промокод PRO14 на
     // аккаунт). Теперь — всем, включая тех кто нажал «Пропустить»: без
     // аккаунта триал привязывается к железу через
@@ -492,18 +492,21 @@ function bindOnboardingScreen({
         if (grantingTrial) return
         grantingTrial = true
         let granted = false
+        let expiresAt
         try {
             if (cloudStore.isLoggedIn()) {
-                // Since 2026-11-06 the server grants the 7 days when the account is created (code, Google, Яндекс).
+                // The server grants the trial when the account is created.
                 // Fresh grant = the plan started a few minutes ago; a returning paid customer is not told about a
                 // gift they did not get. Accounts made before that still redeem the code here.
                 const user = (await cloudApi.refreshUser()) || cloudStore.getUser()
                 const startedAt = user?.planStartedAt ? new Date(user.planStartedAt).getTime() : 0
-                if (user?.plan === 'PRO' && Date.now() - startedAt < FRESH_TRIAL_MS) {
+                if (!user?.proUltra && user?.plan === 'PRO' && Date.now() - startedAt < FRESH_TRIAL_MS) {
                     granted = true
-                } else if (user?.plan !== 'PRO') {
+                    expiresAt = user.planExpiresAt
+                } else if (!user?.proUltra && user?.plan !== 'PRO') {
                     const result = await cloudApi.redeemPromo('PRO14')
                     granted = !!(result && result.success)
+                    if (granted) expiresAt = result.data?.data?.planExpiresAt ?? cloudStore.getUser()?.planExpiresAt
                 }
             } else if (window.electronAPI?.invoke) {
                 // No account to attach the grant to server-side. The expiry is
@@ -522,8 +525,10 @@ function bindOnboardingScreen({
                 // fails softly here and any existing expiry is left untouched.
                 const result = await window.electronAPI.invoke('api-device-trial-redeem')
                 granted = !!(result && result.success)
+                const ipcExpiry = result?.data?.expiresAt
+                expiresAt = ipcExpiry ?? result?.data?.data?.expiresAt
                 // The window keeps its own copy of this key from startup and may not write it, so it is told here.
-                if (typeof result?.data?.expiresAt === 'string') store.setLocal?.('localProTrialExpiresAt', result.data.expiresAt)
+                if (typeof ipcExpiry === 'string') store.setLocal?.('localProTrialExpiresAt', ipcExpiry)
             }
         } catch (e) {
             console.error('onboarding trial grant failed:', e)
@@ -531,8 +536,11 @@ function bindOnboardingScreen({
         updateTrialStatusBar?.()
         afterGrant?.()
         grantingTrial = false
-        if (granted) goTo('trial')
-        else goToReady()
+        if (granted) {
+            const title = document.getElementById('onbTrialExpiry')
+            if (title) title.textContent = proTrialTitle(expiresAt, getCurrentLanguage(), tGet)
+            goTo('trial')
+        } else goToReady()
     }
 
     // ── Шаг 4: готово ────────────────────────────────────────────

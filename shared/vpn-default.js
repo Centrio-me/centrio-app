@@ -24,9 +24,14 @@ function isRussianService(url) {
     return RUSSIAN_DOMAINS.some((d) => host === d || host.endsWith(`.${d}`))
 }
 
-/** true = the new tab goes through the VPN when it is connected */
-function defaultVpnFor(url) {
-    return !isRussianService(url)
+function activeProUltraExpiry(proUltra, now = Date.now()) {
+    const expiresAt = typeof proUltra?.expiresAt === 'string' ? Date.parse(proUltra.expiresAt) : NaN
+    return expiresAt > now ? expiresAt : 0
 }
 
-module.exports = { isRussianService, defaultVpnFor }
+/** true = the new tab goes through the VPN when it is connected */
+function defaultVpnFor(url, proUltra) {
+    return activeProUltraExpiry(proUltra) > 0 || !isRussianService(url)
+}
+
+module.exports = { isRussianService, defaultVpnFor, activeProUltraExpiry }

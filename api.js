@@ -3,6 +3,7 @@ const http = require('http')
 const os = require('os')
 const crypto = require('crypto')
 const { API_URL } = require('./main/config/constants')
+const ultraPilot = require('./main/services/ultra-pilot-desktop')
 
 // Кто мы для сервера (раздел «Устройства» в личном кабинете). Раньше запросы
 // приложения шли без User-Agent и без идентификатора: сервер видел «неизвестное
@@ -222,11 +223,32 @@ module.exports = {
     },
 
     login(email, password) {
-        return request('POST', '/api/auth/login', { email, password })
+        return request('POST', '/api/auth/login', { email, password }).then(ultraPilot.project)
     },
 
     me(token) {
-        return request('GET', '/api/auth/me', null, token)
+        return request('GET', '/api/auth/me', null, token).then(ultraPilot.project)
+    },
+
+    getSignupVpnTrial(token) {
+        return request('GET', '/api/auth/signup-vpn-trial', null, token)
+    },
+
+    getSignupVpnTrialAccess(token) {
+        return request('GET', '/api/auth/signup-vpn-trial/access', null, token)
+    },
+
+    async getUltraVpnAccess(token) {
+        try {
+            return await request('GET', '/api/payments/ultra/access', null, token)
+        } catch (error) {
+            if (error.response?.status !== 404 || !await ultraPilot.hasFile()) throw error
+            const profile = await request('GET', '/api/auth/me', null, token)
+            if (profile.status !== 200) throw error
+            const access = await ultraPilot.readProfileGrant(profile.data?.user)
+            if (!access) throw error
+            return { status: 200, data: { success: true, data: { status: 'active', ...access } } }
+        }
     },
 
     refresh(refreshToken) {

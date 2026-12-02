@@ -5,6 +5,7 @@ const { ipcMain, app } = require('electron')
 const api = require('../services/api')
 const tracker = require('../services/tracker')
 const entitlement = require('../services/entitlement')
+const SIGNUP_VPN_TRIAL_STATUSES = new Set(['pending', 'active', 'expired', 'failed'])
 
 function normalizeError(error) {
     const status = error?.response?.status
@@ -149,6 +150,28 @@ function registerApiIpc() {
         return result
     })
 
+    ipcMain.handle('api-signup-vpn-trial', async (_event, token) => {
+        const result = await wrapApi(() => api.getSignupVpnTrial(token))
+        if (!result.success) {
+            return { success: false, status: result.status, code: result.status === 401 ? 'unauthorized' : null }
+        }
+        const trial = result.data?.trial
+        if (!SIGNUP_VPN_TRIAL_STATUSES.has(trial?.status) || trial.devices !== 1) {
+            return { success: true, data: { trial: null } }
+        }
+        const expiry = typeof trial.expiresAt === 'string' ? Date.parse(trial.expiresAt) : NaN
+        return {
+            success: true,
+            data: {
+                trial: {
+                    status: trial.status,
+                    expiresAt: Number.isFinite(expiry) ? new Date(expiry).toISOString() : null,
+                    devices: 1
+                }
+            }
+        }
+    })
+
     // Attach a real email to a team account that has only a login (3.10)
     ipcMain.handle('api-email-attach-start', async (event, token, email) => {
         return wrapApi(() => api.emailAttachStart(token, String(email || '')))
@@ -250,6 +273,7 @@ function registerApiIpc() {
     })
 
     ipcMain.handle('api-logout', async (event, token, refreshToken) => {
+        void require('./vpn').revokeManagedVpn()
         return wrapApi(() => api.logout(token, typeof refreshToken === 'string' ? refreshToken : undefined))
     })
 

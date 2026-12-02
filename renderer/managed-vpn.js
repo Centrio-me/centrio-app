@@ -1,0 +1,433 @@
+const { activeProUltraExpiry } = require('../shared/vpn-default')
+const { flagCountryCode, flagImgUrl, splitFlag } = require('./vpn-country-flag')
+const { formatVpnDisplayName } = require('./vpn-display-name')
+const MAX_TIMEOUT_MS = 2147483647
+const CATALOG_REFRESH_MS = 90000
+const PING_RETRY_MS = 30000
+const PING_SORT_INTERVAL_MS = 180
+const UNKNOWN_FLAG = 'assets/flags/xx.svg'
+const MANAGED_ERROR_KEYS = {
+    VPN_MANAGED_ENGINE_FAILED: 'network.managedVpnEngineFailed',
+    VPN_MANAGED_TUNNEL_FAILED: 'network.managedVpnTunnelFailed',
+    VPN_MANAGED_ROUTE_FAILED: 'network.managedVpnRouteFailed',
+    VPN_PORT_IN_USE: 'network.managedVpnPortInUse',
+    VPN_MANAGED_MANUAL_ACTIVE: 'network.managedVpnManualActive',
+    VPN_NOT_INSTALLED: 'network.vpnErrNotInstalled',
+}
+
+function bindManagedVpn({ document, authorizedInvoke, invokeIpc, tGet, onLayout, autoStart = false, getAccountId, getLanguage,
+    now = Date.now, schedule = setTimeout, cancel = clearTimeout, scheduleCatalog = setTimeout, cancelCatalog = clearTimeout,
+    schedulePing = setTimeout, cancelPing = clearTimeout }) {
+    const controls = document.getElementById('vpnManagedControls')
+    const picker = document.getElementById('vpnManagedPicker')
+    const list = document.getElementById('vpnManagedServers')
+    const action = document.getElementById('vpnManagedAction')
+    const message = document.getElementById('vpnManagedResult')
+    const headerStatus = document.getElementById('vpnPanelStatus')
+    const headerStatusText = document.getElementById('vpnPanelStatusText')
+    const pingButton = document.getElementById('vpnRefreshPing')
+    if (!controls || !picker || !list || !action || !message) return null
+
+    let activeServerId = null
+    let activeSource = null
+    let selectedServerId = null
+    let rows = new Map()
+    let generation = 0
+    let busy = false
+    let phase = null
+    let switching = false
+    let owner = null
+    let trialEntitled = false
+    let paidUntil = 0
+    let paidTimer = null
+    let source = null
+    let statusMessageKey = null
+    let catalogTimer = null
+    let catalogScope = null
+    let catalogRead = null
+    let pingRead = null
+    let pingRequestId = 0
+    let lastPingAttemptAt = null
+
+    function render(messageKey = statusMessageKey) {
+        statusMessageKey = messageKey
+        const connected = Boolean(activeServerId) && phase !== 'connecting'
+        picker.disabled = busy || !rows.size
+        list.setAttribute('aria-busy', String(busy))
+        for (const [id, { element, input }] of rows) {
+            input.checked = id === selectedServerId
+            element.classList.toggle('selected', input.checked)
+            element.classList.toggle('active', connected && id === activeServerId)
+        }
+        action.disabled = busy
+        const disconnectStyle = connected || phase === 'disconnecting'
+        action.classList.toggle('vpn-main-disconnect', disconnectStyle)
+        action.classList.toggle('vpn-main-connect', !disconnectStyle)
+        const actionKey = phase === 'disconnecting' ? 'network.vpnDisconnecting'
+            : phase === 'connecting' ? 'network.vpnConnecting'
+                : connected ? 'network.vpnDisconnect' : rows.size ? 'network.vpnConnect' : 'network.vpnManagedRetry'
+        action.textContent = tGet(actionKey)
+        if (headerStatus && headerStatusText) {
+            headerStatus.setAttribute('data-state', phase ?? (connected ? 'on' : 'off'))
+            headerStatusText.textContent = tGet(connected ? 'network.vpnStatusOn' : 'network.vpnStatusOff')
+        }
+        message.textContent = phase ? '' : messageKey ? tGet(messageKey)
+            : (connected && !headerStatusText ? tGet('network.vpnManagedConnected') : '')
+        onLayout()
+    }
+
+    function chooseServer(id, connectWhenOff = true) {
+        if (controls.hidden || busy || !rows.has(id) || id === activeServerId) return
+        if (activeServerId) {
+            return request(() => authorizedInvoke('vpn-managed-connect', id, source), 'switch')
+        }
+        if (!connectWhenOff && id === selectedServerId) return
+        selectedServerId = id
+        if (connectWhenOff) return request(() => authorizedInvoke('vpn-managed-connect', id, source), 'connect')
+        render(null)
+    }
+
+    function createRow(id, name, countryCode, locale) {
+        const element = document.createElement('label')
+        element.className = 'vpn-config-item vpn-managed-choice'
+        const input = document.createElement('input')
+        input.className = 'vpn-managed-radio'
+        input.type = 'radio'
+        input.name = 'vpn-managed-server'
+        input.value = id
+        input.addEventListener('click', () => {
+            if (!activeServerId && !picker.disabled) return chooseServer(id)
+        })
+        input.addEventListener('change', () => {
+            if (!input.checked || picker.disabled) return
+            return chooseServer(id, false)
+        })
+        input.addEventListener('keydown', event => {
+            if (event.key !== 'Enter' || picker.disabled) return
+            event.preventDefault()
+            if (!event.repeat) return chooseServer(id)
+        })
+
+        const label = document.createElement('span')
+        label.className = 'vpn-config-label'
+        const flag = document.createElement('img')
+        flag.className = 'vpn-flag-img'
+        flag.alt = ''
+        const title = document.createElement('span')
+        title.className = 'vpn-config-name'
+        title.textContent = name
+        const { emoji, label: shortName } = splitFlag(name, true)
+        const displayName = formatVpnDisplayName(shortName, emoji ? flagCountryCode(emoji) : countryCode, locale)
+        const flagUrl = emoji ? flagImgUrl(emoji) : countryCode ? `assets/flags/${countryCode}.svg` : UNKNOWN_FLAG
+        title.title = displayName
+        if (flagUrl !== UNKNOWN_FLAG) {
+            flag.addEventListener('load', () => {
+                if (flag.getAttribute('src') === flagUrl) {
+                    flag.alt = emoji
+                    title.textContent = displayName
+                }
+            })
+            flag.addEventListener('error', () => {
+                if (flag.getAttribute('src') !== flagUrl) return
+                title.textContent = name
+                flag.alt = ''
+                flag.style.display = ''
+                flag.src = UNKNOWN_FLAG
+            })
+        }
+        flag.src = flagUrl
+        label.append(flag, title)
+        const latency = document.createElement('span')
+        latency.className = 'vpn-managed-latency'
+        const state = document.createElement('span')
+        state.className = 'vpn-managed-choice-state'
+        state.setAttribute('aria-hidden', 'true')
+        element.append(input, label, latency, state)
+        return { id, element, input, name, countryCode, locale, latency }
+    }
+
+    function setServers(servers, preserveProgress = false) {
+        const next = new Map()
+        const locale = getLanguage?.() || 'en'
+        const received = preserveProgress && pingRead && isCurrentPing(pingRead) ? pingRead.received : null
+        for (const server of servers) {
+            if (typeof server?.id !== 'string' || typeof server?.name !== 'string' || next.has(server.id)) continue
+            const name = server.name.trim() || tGet('network.vpnManagedServer')
+            const countryCode = typeof server.countryCode === 'string' && /^[a-z]{2}$/i.test(server.countryCode)
+                ? server.countryCode.toLowerCase() : null
+            const previous = rows.get(server.id)
+            const row = previous?.name === name && previous.countryCode === countryCode && previous.locale === locale
+                ? previous : createRow(server.id, name, countryCode, locale)
+            applyPing(row, received?.get(server.id) ?? server)
+            next.set(server.id, row)
+        }
+        orderServers(next)
+    }
+
+    function orderServers(next = rows) {
+        const rank = row => typeof row.pingMs === 'number' ? (row.pingStale ? 1 : 0) : 2
+        const ordered = [...next].sort(([, a], [, b]) => rank(a) - rank(b) || (a.pingMs ?? 0) - (b.pingMs ?? 0))
+        const previousRows = [...rows.values()]
+        if (next.size !== rows.size || ordered.some(([, row], index) => row !== previousRows[index])) {
+            const focused = document.activeElement
+            list.replaceChildren(...ordered.map(([, row]) => row.element))
+            if (focused && ordered.some(([, row]) => row.input === focused)) focused.focus({ preventScroll: true })
+        }
+        rows = new Map(ordered)
+        if (rows.has(activeServerId)) selectedServerId = activeServerId
+        else if (!rows.has(selectedServerId)) selectedServerId = rows.keys().next().value ?? null
+    }
+
+    function applySnapshot(snapshot, preserveProgress) {
+        activeServerId = snapshot.activeServerId
+        activeSource = snapshot.activeSource
+        setServers(snapshot.servers, preserveProgress)
+    }
+
+    async function request(run, operation = 'list') {
+        const listRequest = operation === 'list'
+        const requestGeneration = ++generation
+        busy = true
+        switching = operation === 'switch'
+        phase = switching || operation === 'disconnect' ? 'disconnecting' : (operation === 'connect' ? 'connecting' : null)
+        render(listRequest ? 'network.vpnManagedLoading' : null)
+        let result
+        try { result = await run() } catch {}
+        if (requestGeneration !== generation || controls.hidden) return
+
+        busy = false
+        phase = null
+        switching = false
+        const snapshot = result?.data
+        const hasSnapshot = Array.isArray(snapshot?.servers)
+        if (hasSnapshot) applySnapshot(snapshot)
+        if (!result?.success || !hasSnapshot) {
+            if (listRequest && !hasSnapshot) {
+                activeServerId = null
+                activeSource = null
+                setServers([])
+            }
+            const code = result?.errorCode
+            const fallback = listRequest ? 'network.vpnManagedUnavailable' : 'network.vpnManagedConnectFailed'
+            render(typeof code === 'string' && Object.hasOwn(MANAGED_ERROR_KEYS, code) ? MANAGED_ERROR_KEYS[code] : fallback)
+            if (listRequest && hasSnapshot) maybeRefreshLatency()
+            return
+        }
+
+        render(!rows.size && !activeServerId ? 'network.vpnManagedUnavailable' : null)
+        if (listRequest) maybeRefreshLatency()
+    }
+
+    function refresh() {
+        if (controls.hidden || busy) return
+        return request(() => authorizedInvoke('vpn-managed-servers', source))
+    }
+
+    async function refreshCatalog() {
+        if (controls.hidden || busy || catalogRead) return
+        const read = { generation }
+        catalogRead = read
+        try {
+            const result = await authorizedInvoke('vpn-managed-servers', source)
+            if (catalogRead !== read || read.generation !== generation || controls.hidden ||
+                !result?.success || !Array.isArray(result.data?.servers)) return
+            applySnapshot(result.data, true)
+            const available = Boolean(rows.size || activeServerId)
+            const messageKey = !available ? 'network.vpnManagedUnavailable'
+                : statusMessageKey === 'network.vpnManagedUnavailable' ? null : statusMessageKey
+            render(messageKey)
+            maybeRefreshLatency()
+        } catch { /* An automatic refresh leaves the existing catalog in place. */ }
+        finally { if (catalogRead === read) catalogRead = null }
+    }
+
+    function renderLatency(row) {
+        const measured = typeof row.pingMs === 'number'
+        const checking = pingRead && !pingRead.received.has(row.id)
+        row.latency.textContent = measured ? (row.pingStale ? '≈' : '') + tGet('network.vpnPingMs', { ms: row.pingMs })
+            : checking ? tGet('network.vpnPinging') : ''
+        row.latency.title = row.pingStale ? tGet('network.vpnPingLastMeasured')
+            : measured ? tGet('network.vpnPingThroughTunnel')
+                : checking ? '' : tGet('network.vpnPingUnavailable')
+    }
+
+    function isMeasuredPing(value) {
+        return Number.isSafeInteger(value) && value >= 0
+    }
+
+    function applyPing(row, sample) {
+        row.pingMs = isMeasuredPing(sample.pingMs) ? sample.pingMs : sample.pingMs === null ? null : undefined
+        row.pingStale = typeof row.pingMs === 'number' && sample.pingStale === true
+        renderLatency(row)
+    }
+
+    function isCurrentPing(read) {
+        return pingRead === read && read.generation === generation && read.owner === owner &&
+            read.source === source && !controls.hidden
+    }
+
+    function pingProgress(update) {
+        const { requestId, samples } = update ?? {}
+        const read = pingRead
+        if (!read || requestId !== read.id || !Array.isArray(samples) || !isCurrentPing(read)) return
+        let changed = false
+        for (const sample of samples) {
+            const row = rows.get(sample?.id)
+            if (!row || (sample.pingMs !== null && !isMeasuredPing(sample.pingMs))) continue
+            const ping = { pingMs: sample.pingMs, pingStale: sample.pingStale === true }
+            read.received.set(row.id, ping)
+            applyPing(row, ping)
+            changed = true
+        }
+        if (!changed || read.sortTimer !== null) return
+        read.sortTimer = schedulePing(() => {
+            read.sortTimer = null
+            if (isCurrentPing(read)) orderServers()
+        }, PING_SORT_INTERVAL_MS)
+    }
+
+    function maybeRefreshLatency() {
+        if (!pingButton || !rows.size) return
+        const elapsed = lastPingAttemptAt === null ? Infinity : now() - lastPingAttemptAt
+        if (elapsed >= 0 && elapsed < PING_RETRY_MS) return
+        if ([...rows.values()].some(row => row.pingMs == null || row.pingStale)) void refreshLatency(true)
+    }
+
+    async function refreshLatency(missingOnly = false) {
+        if (controls.hidden || busy || pingRead || !rows.size) return
+        const read = { generation, owner, source, id: ++pingRequestId, received: new Map(), sortTimer: null }
+        pingRead = read
+        lastPingAttemptAt = now()
+        if (pingButton) {
+            pingButton.disabled = true
+            pingButton.setAttribute('aria-busy', 'true')
+        }
+        for (const row of rows.values()) renderLatency(row)
+        try {
+            const result = await authorizedInvoke('vpn-managed-ping', source, missingOnly === true, read.id)
+            if (isCurrentPing(read) && result?.success && Array.isArray(result.data?.servers)) {
+                applySnapshot(result.data)
+                render()
+            }
+        } catch { /* Leave the last successful measurements visible. */ }
+        finally {
+            if (pingRead === read) releaseLatency()
+        }
+    }
+
+    function releaseLatency() {
+        if (pingRead?.sortTimer != null) cancelPing(pingRead.sortTimer)
+        pingRead = null
+        for (const row of rows.values()) renderLatency(row)
+        if (pingButton) {
+            pingButton.disabled = false
+            pingButton.setAttribute('aria-busy', 'false')
+        }
+    }
+
+    function resetCatalogSchedule() {
+        if (catalogTimer !== null) cancelCatalog(catalogTimer)
+        catalogTimer = null
+        catalogRead = null
+        const scope = source ? Symbol() : null
+        catalogScope = scope
+        if (!scope) return
+        const arm = () => {
+            catalogTimer = scheduleCatalog(() => {
+                if (catalogScope !== scope) return
+                const pending = refreshCatalog()
+                arm()
+                return pending
+            }, CATALOG_REFRESH_MS)
+            catalogTimer?.unref?.()
+        }
+        arm()
+    }
+
+    action.addEventListener('click', () => {
+        if (controls.hidden || busy) return
+        if (activeServerId) return request(() => invokeIpc('vpn-managed-disconnect', owner), 'disconnect')
+        if (selectedServerId) return chooseServer(selectedServerId)
+        return refresh()
+    })
+
+    function syncEntitlement(ownerChanged, retryPaid = false) {
+        const nextSource = !owner ? null : paidUntil > now() ? 'paid' : trialEntitled ? 'trial' : null
+        if (ownerChanged || source !== nextSource) {
+            source = nextSource
+            generation += 1
+            busy = false
+            phase = null
+            switching = false
+            activeServerId = null
+            activeSource = null
+            setServers([])
+            controls.hidden = !source
+            statusMessageKey = null
+            message.textContent = ''
+            releaseLatency()
+            lastPingAttemptAt = null
+            resetCatalogSchedule()
+            if (!source) return onLayout()
+        } else if (!retryPaid || source !== 'paid' || busy || activeSource === 'paid') {
+            return
+        }
+        return autoStart
+            ? request(() => authorizedInvoke('vpn-managed-autostart', owner, source))
+            : refresh()
+    }
+
+    function setPaidUntil(expiry) {
+        if (expiry === paidUntil) return
+        if (paidTimer !== null) cancel(paidTimer)
+        paidUntil = expiry
+        paidTimer = null
+        if (!paidUntil) return
+        const expectedOwner = owner
+        const arm = () => schedule(() => {
+            if (owner !== expectedOwner || paidUntil !== expiry) return
+            if (expiry > now()) { paidTimer = arm(); return }
+            paidTimer = null
+            paidUntil = 0
+            return syncEntitlement(false)
+        }, Math.min(MAX_TIMEOUT_MS, Math.max(0, expiry - now())))
+        paidTimer = arm()
+    }
+
+    function syncOwner() {
+        const nextOwner = getAccountId?.() ?? null
+        if (owner === nextOwner) return false
+        owner = nextOwner
+        trialEntitled = false
+        setPaidUntil(0)
+        return true
+    }
+
+    return {
+        refresh,
+        refreshLatency,
+        pingProgress,
+        routeChanged(change) {
+            if (phase === 'disconnecting' && change?.active === false) {
+                activeServerId = null
+                activeSource = null
+                if (switching) phase = 'connecting'
+                render(null)
+            }
+        },
+        setEntitlement(nextEntitlement) {
+            const ownerChanged = syncOwner()
+            trialEntitled = Boolean(nextEntitlement)
+            return syncEntitlement(ownerChanged)
+        },
+        setProfile(profile) {
+            const ownerChanged = syncOwner()
+            if (profile?.id === owner && Object.hasOwn(profile, 'proUltra')) {
+                setPaidUntil(activeProUltraExpiry(profile.proUltra, now()))
+            }
+            return syncEntitlement(ownerChanged, true)
+        }
+    }
+}
+
+module.exports = { bindManagedVpn }

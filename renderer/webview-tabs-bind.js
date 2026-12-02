@@ -1,6 +1,8 @@
 const { isChatWidgetMessenger } = require('./constants')
 const { createPageMenu } = require('./page-menu')
 const { watchTab, isTabGone } = require('./tab-recovery')
+const { getFocusedMessengerId } = require('./focused-messenger')
+const { createTelegramVpnHint, readTelegramVpnHint } = require('./telegram-vpn-hint')
 
 // Coming back to the window (in the morning, after sleep) brings back every tab whose page died meanwhile
 let focusWatched = false
@@ -559,6 +561,58 @@ function createWebviewTabsApi({
     // Messengers whose sign-in callback was handed back and is still settling: same cover, different wording.
     const oauthFinishingMessengerIds = new Set()
     let oauthOverlayEl = null
+    let vpnHintEl
+    let vpnHintReason
+
+    function renderTelegramVpnHint(reason) {
+        vpnHintReason = reason
+        if (!reason) {
+            if (vpnHintEl) vpnHintEl.hidden = true
+            return
+        }
+        if (!vpnHintEl) {
+            vpnHintEl = document.createElement('div')
+            vpnHintEl.className = 'telegram-vpn-hint'
+            vpnHintEl.innerHTML = '<div role="status" class="telegram-vpn-hint__copy">' +
+                '<strong data-i18n="webview.telegramVpnTitle"></strong><span></span></div><button type="button"></button>'
+            vpnHintEl.querySelector('button').addEventListener('click', (event) => {
+                event.stopPropagation()
+                if (vpnHintReason === 'enable-for-tab') {
+                    document.getElementById('settingsBtn')?.click()
+                    document.querySelector('.settings-nav-item[data-section="network"]')?.click()
+                } else if (vpnHintReason === 'connect' && document.getElementById('vpnPanel')?.style.display === 'none') {
+                    document.getElementById('vpnBtn')?.click()
+                }
+            })
+            tabsContent.appendChild(vpnHintEl)
+        }
+        const perTab = reason === 'enable-for-tab'
+        const details = vpnHintEl.querySelector('.telegram-vpn-hint__copy span')
+        const action = vpnHintEl.querySelector('button')
+        details.dataset.i18n = perTab ? 'webview.telegramVpnPerTab' : 'webview.telegramVpnConnect'
+        action.dataset.i18n = perTab ? 'webview.telegramVpnSettings' : 'webview.telegramVpnOpen'
+        vpnHintEl.hidden = false
+        setTextIfChanged(vpnHintEl.querySelector('strong'), tGet('webview.telegramVpnTitle'))
+        setTextIfChanged(details, tGet(details.dataset.i18n))
+        setTextIfChanged(action, tGet(action.dataset.i18n))
+    }
+
+    const vpnHint = createTelegramVpnHint({
+        getActiveView: () => {
+            const id = getFocusedMessengerId(state)
+            if (!id || oauthPendingMessengerIds.has(id) || oauthFinishingMessengerIds.has(id)) return null
+            const view = document.getElementById(`webview-${id}`)
+            return view?.matches('webview.active, webview.split-secondary, webview.split-grid-tile') ? view : null
+        },
+        readHint: (id) => readTelegramVpnHint(invokeIpc, id),
+        isOnline: () => navigator.onLine !== false,
+        render: renderTelegramVpnHint
+    })
+    for (const event of ['vpn-proxy-changed', 'vpn-managed-state-changed', 'vpn-restored', 'vpn-unexpected-disconnect']) {
+        ipcRenderer.on(event, () => vpnHint.refresh())
+    }
+    window.addEventListener('online', () => vpnHint.refresh())
+    window.addEventListener('offline', () => vpnHint.refresh())
 
     // BUGFIX (2026-08-25, live regression: "И ГРОК И ЯНДЕКС ТЕПЕРЬ ЗАВИСАЕТ
     // ПОСЛЕ АВТОРИЗАЦИИ И НИЧЕГО БОЛЬШЕ НЕ НАЖИМАЕТСЯ" — reported right
@@ -615,6 +669,7 @@ function createWebviewTabsApi({
     }
 
     function updateOAuthOverlay() {
+        vpnHint.syncView()
         const activeWebview = tabsContent.querySelector('webview.active')
         const activeId = activeWebview && activeWebview.id.startsWith('webview-')
             ? activeWebview.id.slice('webview-'.length)
@@ -1160,6 +1215,7 @@ function createWebviewTabsApi({
         // Split mode: track which pane has focus when user clicks inside a webview
         webview.addEventListener('focus', () => {
             window.__centrioSplitFocus?.(webview)
+            vpnHint.syncView()
         })
 
 
@@ -1385,6 +1441,7 @@ function createWebviewTabsApi({
         // the page process of the tab died (sleep, a graphics reset, low memory): the tab comes back by itself
         watchTab(webview, () => webview.reload(), (info) => console.warn('[tab] page process gone:', messenger.id, info.reason, info.recovering ? '- reloading' : '- left to the person'))
         watchFocusOnce()
+        vpnHint.watch(webview, messenger)
 
         webview.addEventListener('did-fail-load', (e) => {
             if (e.errorCode === -3) return // ERR_ABORTED — normal cancelled navigation
@@ -1437,6 +1494,7 @@ function createWebviewTabsApi({
         attachFindListener,
         attachContextMenu,
         addWebview,
+        refreshVpnHint: vpnHint.refresh,
         bindWebviewContextMenuActions,
         saveTabOrder,
         loadTabOrder,
