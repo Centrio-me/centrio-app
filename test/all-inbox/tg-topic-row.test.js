@@ -2,7 +2,7 @@
 // node --test test/all-inbox
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { textWithEmoji, topicTitleOf } = require('../../renderer/all-inbox/topic-title')
+const { textWithEmoji, topicTitleOf } = require('../../renderer/all-inbox/tg-topic-row')
 
 // a tiny stand-in for the page's elements: enough for childNodes, attributes, contains and class selectors
 function text(value) { return { nodeType: 3, nodeValue: value } }

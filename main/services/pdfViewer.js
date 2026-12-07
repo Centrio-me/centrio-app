@@ -152,9 +152,11 @@ function registerIpc() {
         return { ok: !error, error }
     })
 
+    // the cross of the toolbar closes the reader, every document in it (each tab has its own cross in the strip). It
+    // closed only the open tab, and with several documents the window stayed (3.15.1, Oleg: «крестик не закрывает»)
     ipcMain.on('pdfv:close', (event) => {
         const entry = ownerWindow(event)
-        if (entry) closeTab(entry)
+        if (entry && !entry.win.isDestroyed()) entry.win.close()
     })
 
     ipcMain.on('pdfv:title', (event, title) => {

@@ -292,6 +292,7 @@ html[data-fx] .aic-head { border-bottom-color: rgba(255, 255, 255, .06); }
 .aic-lb-nav.is-next { right: 14px; }
 .aic-lb-nav:active { transform: scale(.94); }
 .aic-lb-nav[hidden] { display: none; }
+.aic-lb-btn[hidden] { display: none; }
 @keyframes aic-fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes aic-lb-pop { from { opacity: 0; transform: scale(.96); } }
 @media (prefers-reduced-motion: reduce) { .aic-lightbox, .aic-lb-stage img { animation: none; transition: none; } }

@@ -161,13 +161,15 @@ function registerAllInboxIpc({ getMainWindow }) {
         if (!file) return false
         // a PDF, Word file or picture is read in Centrio's own reader: no dialog, no entry in the downloads list (Oleg, 2026-11-22)
         const pdfViewer = require('../services/pdfViewer')
-        if (pdfViewer.isEnabled()) {
+        // «Сохранить как…» of our photo viewer (a picture sent as a file) asks for the file itself
+        if (pdfViewer.isEnabled() && payload.save !== true) {
             const kind = await pdfViewer.openBytes(file.bytes, file.name).catch(() => null)
             if (kind) return { opened: kind }
         }
         // the setting of Settings → Downloads decides: a chosen folder with «ask» off takes the file without a question
         const folder = store.get('settings.downloadDir', '')
-        const auto = autoSavePath({ askDownload: store.get('settings.askDownload', true), downloadDir: folder, name: file.name, exists: (p) => fs.existsSync(p) })
+        // «Сохранить как…» always asks where
+        const auto = payload.save === true ? null : autoSavePath({ askDownload: store.get('settings.askDownload', true), downloadDir: folder, name: file.name, exists: (p) => fs.existsSync(p) })
         let filePath = auto
         if (!filePath) {
             const win = BrowserWindow.fromWebContents(event.sender)

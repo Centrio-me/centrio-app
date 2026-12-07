@@ -4324,8 +4324,9 @@ function applyTabZoom(level) {
         }
     })
     document.addEventListener('all-inbox-save-file', async (e) => {
-        const { data, name, done } = e.detail || {}
-        const ok = await ipcRenderer.invoke('all-inbox:save-file', { data, name }).catch(() => false)
+        const { data, name, done, save } = e.detail || {}
+        // save: «Сохранить как…» of the photo viewer — the file is saved, not opened in the reader again
+        const ok = await ipcRenderer.invoke('all-inbox:save-file', { data, name, save: save === true }).catch(() => false)
         if (typeof done === 'function') {
             if (ok && ok.opened) done('Открыто в просмотрщике Centrio')
             else if (ok && typeof ok.path === 'string') {

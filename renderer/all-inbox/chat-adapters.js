@@ -11,8 +11,8 @@ const { whatsappChat } = require('./whatsapp')
 const { vkChat } = require('./vk')
 const { instagramChat } = require('./instagram')
 const { visiblePoint } = require('../../shared/visible-point')
-const { textWithEmoji, topicTitleOf } = require('./topic-title')
-// the name of a topic with its emoji and without the time of its last message (topic-title.js)
+const { textWithEmoji, topicTitleOf } = require('./tg-topic-row')
+// the name of a topic with its emoji and without the time of its last message (tg-topic-row.js)
 const TOPIC_HELPER = `
 ${textWithEmoji.toString()}
 ${topicTitleOf.toString()}
@@ -653,7 +653,7 @@ const telegram = {
                 var last = lines[lines.length - 1];
                 // the name is the page's own name element; the first line of the row can be the topic's icon (a letter or an
                 // emoji), which showed as the whole name (3.9.1, Oleg: «только первая буква»). Its emoji are kept and the
-                // time beside it is not (3.15.1, Oleg: «нет смайликов, приклеивается дата»), see topic-title.js
+                // time beside it is not (3.15.1, Oleg: «нет смайликов, приклеивается дата»), see tg-topic-row.js
                 var named = topicTitleOf(rows[i]);
                 var shown = named || (lines[0].length <= 2 && lines.length > 1 ? lines[1] : lines[0]);
                 out.push({ id: String(rows[i].getAttribute('data-thread-id')), title: shown.slice(0, 60), unread: lines.length > 3 && /^[0-9]+$/.test(last) ? Number(last) : 0 });

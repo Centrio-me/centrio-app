@@ -10,6 +10,17 @@ const WA_ALL_CHATS = 1500
 const WA_MESSAGES = 120
 const WA_AVATARS_AT_ONCE = 6
 
+// a voice message's wave as WhatsApp keeps it (a level per step, its own scale) → levels 0..31 for our player; it ran in
+// the page, so it is plain ES5 and takes nothing from outside (3.15.1, Oleg: «у голосовых ровная полоса»)
+function __waWave(levels) {
+    var a = []
+    try { a = levels && typeof levels.length === 'number' ? Array.prototype.slice.call(levels, 0, 200) : [] } catch (e) { a = [] }
+    var top = 0
+    for (var i = 0; i < a.length; i++) { var v = Number(a[i]); a[i] = v > 0 && isFinite(v) ? v : 0; if (a[i] > top) top = a[i] }
+    if (!top) return []
+    return a.map(function (x) { return Math.round((x / top) * 31) })
+}
+
 // the part shared by the list and the conversation: the store and how a message reads in one line
 const WA_STORE = `
 function __waStore() {
@@ -83,6 +94,7 @@ function __waFile(m, waitMs) {
         });
     });
 }
+${__waWave.toString()}
 // the reactions of a message from WhatsApp's own store: emoji, how many, yours (3.8.3)
 function __waReactions(C, m) {
     try {
@@ -268,10 +280,18 @@ function whatsappChat({ AVATAR_HELPER, IMAGE_HELPER }) {
                         try { Promise.resolve(m.downloadMedia({ downloadEvenIfExpensive: true, rmrReason: 1, isUserInitiated: true })).catch(function () {}); } catch (e) {}
                     }
                 }
-                var pic = null;
+                var pic = null, blurred = null;
                 if ((kind === 'photo' || kind === 'video' || kind === 'sticker') && !entries[i].kid) {
                     var imgs = row.querySelectorAll('img');
-                    for (var k = 0; k < imgs.length; k++) if (imgs[k].naturalWidth > 40 && !/avatar|emoji/i.test(imgs[k].className)) { pic = imgs[k]; break; }
+                    for (var k = 0; k < imgs.length; k++) {
+                        var im = imgs[k];
+                        if (!(im.naturalWidth > 40) || /avatar|emoji/i.test(im.className)) continue;
+                        // a photo WhatsApp has not downloaded yet is drawn as its little preview (a data: picture under a blur):
+                        // that is not the photo — the real one is taken from the store below, the preview only if nothing else
+                        // comes (3.15.1, Oleg: «в вацапе нет превью, картинки размыты»)
+                        if (kind === 'photo' && /^data:/.test(String(im.src || ''))) { if (!blurred) blurred = im; continue; }
+                        pic = im; break;
+                    }
                 }
                 // no picture on the page (WhatsApp draws older ones only when scrolled to): the downloaded file from its
                 // store, or else the little preview it keeps — an old photo it no longer has shows just that (3.8.3)
@@ -290,8 +310,10 @@ function whatsappChat({ AVATAR_HELPER, IMAGE_HELPER }) {
                             __waFile(m, 15000).then(function (k) { return function (blob) { window.__ciWaFullBusy--; if (blob && blob.size) window.__ciWaFull[k] = URL.createObjectURL(blob); }; }(id));
                         }
                     }
-                    if (!stored && kind !== 'sticker' && /^\\/9j\\//.test(String(m.body || ''))) stored = 'data:image/jpeg;base64,' + m.body;
+                    if (!stored && blurred) pic = blurred;
+                    else if (!stored && kind !== 'sticker' && /^\\/9j\\//.test(String(m.body || ''))) stored = 'data:image/jpeg;base64,' + m.body;
                 }
+                if (!pic && !stored && blurred) pic = blurred;
                 if (kind === 'text' && !text) continue;
                 var fromMe = m ? !!m.id.fromMe : !!row.querySelector('[data-icon="tail-out"], [aria-label="Вы:"]');
                 var quoted = m && m.quotedMsg;
@@ -310,12 +332,15 @@ function whatsappChat({ AVATAR_HELPER, IMAGE_HELPER }) {
                     phone: kind === 'contact' && m ? phoneOf(m.body) : '',
                     size: kind === 'file' && m ? size(m.size) : '',
                     duration: kind === 'voice' && m ? dur(m.duration) : '',
+                    // the voice message's own wave, as WhatsApp keeps it (a level per step): it was a flat line (3.15.1, Oleg)
+                    wave: kind === 'voice' && m ? __waWave(m.waveform) : [],
                     reply: quoted ? String(quoted.caption || quoted.body || __waLine(quoted)).slice(0, 140) : '',
                     replyTitle: quoted ? (quoted.id && quoted.id.fromMe ? 'Вы' : __waName(C, quoted.author || quoted.from)) : '',
                     forwarded: m && m.isForwarded ? 'пересланное' : '',
                     // a video note (the round one) is drawn round
                     round: type === 'ptv',
-                    media: pic ? __ciPicture('wa' + id, pic) : stored,
+                    // the preview under its own key: the real photo, when it comes, is not taken for it
+                    media: pic ? __ciPicture((pic === blurred ? 'wab' : 'wa') + id, pic) : stored,
                     mediaW: m && m.width || (pic ? pic.naturalWidth : 0),
                     mediaH: m && m.height || (pic ? pic.naturalHeight : 0),
                     // the full picture comes from WhatsApp's store on a click (FULL_PICTURE), whether or not the page drew it
@@ -510,4 +535,4 @@ function whatsappChat({ AVATAR_HELPER, IMAGE_HELPER }) {
     }
 }
 
-module.exports = { whatsappList, whatsappChat }
+module.exports = { whatsappList, whatsappChat, __waWave }

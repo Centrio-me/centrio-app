@@ -10,6 +10,7 @@ const { firstUnreadId } = require('./first-unread')
 const { createComposer } = require('./composer')
 const { readBackground, saveBackground, createBackgroundMenu } = require('./chat-backgrounds')
 const { createLightbox, galleryOf } = require('./lightbox')
+const { pictureFileMime } = require('./picture-file')
 const { createFloatingDay } = require('./floating-day')
 const { createChatSearch } = require('./chat-search')
 const { describeInfo } = require('./info-card')
@@ -377,7 +378,20 @@ function createChatView({ onNewest = () => {}, onDismissPending = () => {}, host
         flash('Скачиваю…')
         const got = await Promise.resolve(onFile(m.id)).catch(() => null).finally(() => downloading.delete(m.id))
         if (!got) { flash('Не получилось скачать здесь, открываю в мессенджере'); onOpenInTab(); return }
-        document.dispatchEvent(new CustomEvent('all-inbox-save-file', { detail: { data: got.data, name: got.name || m.name || 'Файл', done: flash } }))
+        const name = got.name || m.name || 'Файл'
+        // a picture sent as a file is looked at here, like a photo, and saved from the viewer as the file it is; it opened
+        // in the PDF reader as a PDF made from it (3.15.1, Oleg: «свой jpg, отправленный файлом, открывается как PDF»)
+        const mime = pictureFileMime(name, got.data)
+        if (mime && !root.hidden) {
+            let url = ''
+            try { url = dataToBlobUrl(got.data, mime) } catch { url = '' }
+            if (url) {
+                const label = [m.out ? 'Вы' : (m.author || q('.aic-title').textContent), name].filter(Boolean).join(' · ')
+                lightbox.openPicture(url, label, () => document.dispatchEvent(new CustomEvent('all-inbox-save-file', { detail: { data: got.data, name, save: true, done: flash } })))
+                return
+            }
+        }
+        document.dispatchEvent(new CustomEvent('all-inbox-save-file', { detail: { data: got.data, name, done: flash } }))
     }
     function savePicture(src, m) {
         const name = String(m.name || '').trim() || `Изображение_${new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '')}`
