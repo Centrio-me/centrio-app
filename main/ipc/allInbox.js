@@ -9,6 +9,7 @@ const { parseFilePayload, parsePicturePayload, autoSavePath, savedRecord } = req
 const { addDownloadRecord } = require('./downloads')
 const store = require('../services/store')
 const { dialogFolder, rememberFolder } = require('../services/saveFolder')
+const { createSentFiles, mimeOf } = require('../services/sentFiles')
 
 const THUMB_PX = 96
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp|heic)$/i
@@ -78,6 +79,7 @@ function folderBytes(dir) {
 }
 
 function registerAllInboxIpc({ getMainWindow }) {
+    const sent = createSentFiles()
     // only our own window may ask for these (a compromised page elsewhere must not write files)
     const fromMainWindow = (event) => {
         const win = getMainWindow()
@@ -113,7 +115,26 @@ function registerAllInboxIpc({ getMainWindow }) {
         if (!wc || !point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return false
         const files = checkFiles(paths, (p) => fs.statSync(p))
         if (!files.length) return false
-        return dropFiles(wc, point, files)
+        const ok = await dropFiles(wc, point, files)
+        if (ok) sent.remember(files)
+        return ok
+    })
+
+    // a file the person sent from here in this run, opened from this computer when the messenger cannot give it back
+    // (MAX, sentFiles.js): only a name it was sent under, within the size a conversation's file may have
+    const SENT_FILE_MAX_BYTES = 100 * 1024 * 1024
+    ipcMain.handle('all-inbox:sent-file', async (event, name) => {
+        if (!fromMainWindow(event)) return null
+        const p = sent.find(name)
+        if (!p) return null
+        try {
+            const st = fs.statSync(p)
+            if (!st.isFile() || st.size > SENT_FILE_MAX_BYTES) return null
+            const bytes = await fs.promises.readFile(p)
+            return { data: `data:${mimeOf(name)};base64,${bytes.toString('base64')}`, name: String(name) }
+        } catch {
+            return null
+        }
     })
 
     // «Сохранить картинку» from the conversation (3.8.3): only a picture given as a data address, within a sane size,

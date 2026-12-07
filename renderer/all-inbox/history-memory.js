@@ -14,9 +14,11 @@ const hasId = (m) => !!m && typeof m.id === 'string' && m.id !== ''
  * below the window stays.
  * @param {{ id: string }[]} prev what was shown after the last read (oldest first)
  * @param {{ id: string }[]} next what the page holds now (oldest first)
+ * @param {{ atEnd?: boolean }} [opts] atEnd: the page shows the very end of the chat — what was read after its last
+ *   message is not «dropped at the bottom» but gone (deleted), and is not kept (3.15.1, Oleg: a deleted message stayed)
  * @returns {{ id: string }[]}
  */
-function mergeHistory(prev, next) {
+function mergeHistory(prev, next, opts = {}) {
     if (!Array.isArray(next) || !next.length) return Array.isArray(prev) ? prev : []
     if (!Array.isArray(prev) || !prev.length) return next
     // a message with no id of its own (a read the page could not name) cannot be told from another: no memory for it
@@ -32,7 +34,7 @@ function mergeHistory(prev, next) {
     const head = place.get(prev[first].id) > 0 ? [] : prev.slice(0, first)
     // the page ends where the old reading did or earlier: what the page dropped at the bottom stays; if the page holds
     // newer messages, whatever the old reading had after the common part is gone
-    const tail = place.get(prev[last].id) === next.length - 1 ? prev.slice(last + 1) : []
+    const tail = !(opts && opts.atEnd) && place.get(prev[last].id) === next.length - 1 ? prev.slice(last + 1) : []
     const merged = head.concat(next, tail)
     return merged.length > MOST_KEPT ? merged.slice(merged.length - MOST_KEPT) : merged
 }

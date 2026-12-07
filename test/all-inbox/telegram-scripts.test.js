@@ -59,3 +59,11 @@ test('MAX: a message of emoji alone is text, and a sticker is a sticker — neit
     // pictures inside emoji, stickers and text are never taken for the message's photo
     assert.ok(max.CHAT.includes('.emojis, .sticker, .animoji, [data-lexical-animoji], span.text'))
 })
+
+test('MAX: a round message shows the preview MAX draws for it, and its play is silenced wherever MAX plays it', () => {
+    assert.ok(max.CHAT.includes("roundEl.querySelector('button.video')"))
+    const media = max.MEDIA('m-1')
+    assert.equal(parses(media), true)
+    assert.ok(media.includes('HTMLMediaElement.prototype.play'))
+    assert.ok(media.includes('__ciHushUntil'))
+})

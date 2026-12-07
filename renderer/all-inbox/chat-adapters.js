@@ -825,7 +825,7 @@ const max = {
                 var photo = null;
                 for (var p = 0; p < pics.length; p++) {
                     var pic = pics[p];
-                    if (/avatar/i.test(pic.className) || pic.closest('.link, .mark, [class*=reaction], .emojis, .sticker, .animoji, [data-lexical-animoji], span.text')) continue;
+                    if (/avatar/i.test(pic.className) || pic.closest('.link, .mark, [class*=reaction], .emojis, .sticker, .animoji, [data-lexical-animoji], span.text, .videoMessage')) continue;
                     // a photo further up is not loaded yet (MAX loads them when they come into view): it counts all the same
                     var inMedia = !!pic.closest('[class*=media], [class*=grid], [class*=photo]');
                     if (pic.naturalWidth > 40 || (inMedia && !pic.naturalWidth && /^https?:/i.test(pic.src))) { photo = pic; break; }
@@ -890,17 +890,28 @@ const max = {
                 }
                 // a video: one tile holding MAX's player, or a round video message (MAX draws its frame on a canvas)
                 var videoEl = !album && tiles.length === 1 ? tiles[0].querySelector('video') : null;
-                var roundCanvas = !contactBox && !album && !gridPic ? w.querySelector('div.videoMessage canvas') : null;
+                // a round video message: MAX draws it in div.videoMessage — its frame on a canvas once it plays, before that
+                // its small preview as the background of its button (button.video); with its words shown MAX draws a small
+                // picture (an img) in its place, which is not a photo either
+                var roundEl = !contactBox && !album && !gridPic ? w.querySelector('div.videoMessage') : null;
+                var roundCanvas = roundEl ? (roundEl.querySelector('canvas') || roundEl) : null;
                 var roundPic = '';
-                if (roundCanvas) {
+                if (roundEl) {
                     // MAX draws the frame of a round message only once it plays: before that the canvas is empty and its
-                    // copy was a black oval (owner 2026-11-13) — an empty one gives no picture, the message shows as a video
-                    // card that plays in our window; a poster of its player, if there is one, is the picture instead
+                    // copy was a black oval (owner 2026-11-13) — an empty one gives no picture; the preview MAX shows
+                    // stands in instead (Oleg, 3.15.1: «кружочки без превью»)
                     try {
-                        var rv = roundCanvas.closest('div.videoMessage').querySelector('video');
+                        var rv = roundEl.querySelector('video');
                         var kept = (window.__ciMxRoundPic || {})[id];
+                        var rBtn = roundEl.querySelector('button.video');
+                        var rBg = rBtn ? /url\\(["']?([^"')]+)/.exec(rBtn.style.backgroundImage || '') : null;
+                        var rImg = roundEl.querySelector('img');
                         if (kept) roundPic = kept;
+                        else if (rImg && (rImg.naturalWidth || /^https?:/i.test(rImg.src))) roundPic = __ciPicture('mxr' + id, rImg);
+                        else if (rBg && /^data:image\\//i.test(rBg[1])) roundPic = rBg[1];
+                        else if (rBg && /^(https?:|blob:)/i.test(rBg[1])) roundPic = __ciPicture('mxr' + id, { src: rBg[1], complete: false, naturalWidth: 0, tagName: 'IMG' });
                         else if (rv && rv.poster) roundPic = __ciPicture('mxr' + id, { src: rv.poster, complete: false, naturalWidth: 0, tagName: 'IMG' });
+                        else if (roundCanvas === roundEl) roundPic = '';
                         else if (roundCanvas.width) {
                             var probe = document.createElement('canvas'); probe.width = 8; probe.height = 8;
                             var pc = probe.getContext('2d'); pc.drawImage(roundCanvas, 0, 0, 8, 8);
@@ -1042,6 +1053,9 @@ const max = {
             // «Был(-а) вчера в 21:12», «в сети», «печатает…», «12 участников» — the line under the name in MAX's header
             subtitle: __ciText(chat.querySelector('.topbar .subtitle')).slice(0, 80),
             canWrite: !!__ciVisible(chat, 'div.contenteditable[contenteditable], [role=textbox][contenteditable]'),
+            // the page shows the very end of the chat: nothing newer than its last message exists, so a newer one read
+            // before was deleted (3.15.1, Oleg: «удалённое остаётся видно, пока не сходишь в веб-версию и обратно»)
+            atEnd: (function () { var s = chat.querySelector('.scrollListScrollable'); return !!s && s.scrollHeight - s.scrollTop - s.clientHeight < 4; })(),
             messages: out
         };
     })()`,
@@ -1187,18 +1201,39 @@ const max = {
         var round = !vd && w && w.querySelector('div.videoMessage');
         if (round) {
             return new Promise(function (resolve) {
-                // MAX plays it aloud in the hidden tab once pressed (Oleg heard only its sound, 2026-11-13): every player in
-                // it is kept silent and paused; a blob: address of the page is taken too
-                var hush = function () { var vs = round.querySelectorAll('video, audio'); for (var h = 0; h < vs.length; h++) { vs[h].muted = true; } };
-                var addr = function () { var v = round.querySelector('video'); var a = v && (v.currentSrc || v.src || ''); return /^(https:|blob:)/i.test(a) ? { v: v, a: a } : null; };
+                // MAX plays it aloud in the hidden tab once pressed (Oleg heard only its sound, 2026-11-13; 3.15.1 again:
+                // «клик проигрывает звук и перекидывает в веб-версию»). MAX's round player is not inside the message: it
+                // draws the frames on a canvas from a video element of its own, kept elsewhere or off the page. So the
+                // page's play() is watched for a moment: whatever MAX starts is silenced before it sounds, its address
+                // taken and it is paused.
+                if (!window.__ciPlayHook) {
+                    window.__ciPlayHook = true;
+                    var origPlay = HTMLMediaElement.prototype.play;
+                    HTMLMediaElement.prototype.play = function () {
+                        if (window.__ciHushUntil && Date.now() < window.__ciHushUntil) { this.muted = true; window.__ciPlayed = this; }
+                        return origPlay.apply(this, arguments);
+                    };
+                }
+                window.__ciPlayed = null;
+                window.__ciHushUntil = Date.now() + 7000;
+                var hush = function () { var vs = round.querySelectorAll('video, audio'); for (var h = 0; h < vs.length; h++) { vs[h].muted = true; } if (window.__ciPlayed) window.__ciPlayed.muted = true; };
+                var srcOf = function (v) { var a = v && (v.currentSrc || v.src || ''); return /^(https:|blob:)/i.test(a) ? { v: v, a: a } : null; };
+                var addr = function () { return srcOf(round.querySelector('video')) || srcOf(window.__ciPlayed); };
                 hush();
-                if (!addr()) (round.querySelector('button') || round).click();
+                if (!addr()) (round.querySelector('button.video') || round.querySelector('button') || round).click();
                 var started = Date.now();
                 (function wait() {
                     hush();
                     var got = addr();
-                    if (!got) { if (Date.now() - started > 6000) return resolve(null); return setTimeout(wait, 100); }
+                    if (!got) {
+                        if (Date.now() - started > 6000) { window.__ciHushUntil = 0; try { if (window.__ciPlayed) window.__ciPlayed.pause(); } catch (e) {} return resolve(null); }
+                        return setTimeout(wait, 100);
+                    }
+                    window.__ciHushUntil = 0;
                     try { got.v.pause(); } catch (e) {}
+                    // the sound is given back for when the person plays it in MAX itself
+                    // (only once it stays paused: if MAX starts it again, it is paused again and stays silent)
+                    setTimeout(function () { try { if (got.v.paused) got.v.muted = false; else got.v.pause(); } catch (e) {} }, 1000);
                     // its frame from now on stands for the round message (MAX draws none until it plays)
                     try {
                         var shot = function () {
@@ -1285,16 +1320,20 @@ const max = {
             var s = String(t.innerText || t.textContent || '').trim();
             return s;
         }
+        // a round message with its words shown is drawn by MAX as a small picture and a wave: once the words are read it
+        // is put back as it was, so the message stays a round video in our window
+        var isRound = /videoMessage/.test(box.className);
+        function back() { if (isRound && box.querySelector('.transcription')) { try { btn.click(); } catch (e) {} } }
         var now = words();
-        if (now === false) return null;
-        if (now) return now.slice(0, 4000);
+        if (now === false) { back(); return null; }
+        if (now) { back(); return now.slice(0, 4000); }
         btn.click();
         return new Promise(function (resolve) {
             var started = Date.now();
             (function wait() {
                 var s = words();
-                if (s === false) return resolve(null);
-                if (s) return resolve(s.slice(0, 4000));
+                if (s === false) { back(); return resolve(null); }
+                if (s) { back(); return resolve(s.slice(0, 4000)); }
                 if (Date.now() - started > 40000) return resolve(null);
                 setTimeout(wait, 600);
             })();

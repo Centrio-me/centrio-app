@@ -377,7 +377,7 @@ function createChatView({ onNewest = () => {}, onDismissPending = () => {}, host
         if (downloading.has(m.id)) return
         downloading.add(m.id)
         flash('Скачиваю…')
-        const got = await Promise.resolve(onFile(m.id)).catch(() => null).finally(() => downloading.delete(m.id))
+        const got = await Promise.resolve(onFile(m.id, m)).catch(() => null).finally(() => downloading.delete(m.id))
         if (!got) { flash('Не получилось скачать здесь, открываю в мессенджере'); onOpenInTab(); return }
         const name = got.name || m.name || 'Файл'
         // a picture sent as a file is looked at here, like a photo, and saved from the viewer as the file it is; it opened

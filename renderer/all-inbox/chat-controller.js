@@ -201,11 +201,18 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         // a document of a message, taken from the tab by the messenger's own downloader (Telegram); other messengers
         // have no way yet and the card opens the tab as before
         canFile: () => !!(current && typeof current.adapter.FILE === 'function'),
-        onFile: async (id) => {
+        onFile: async (id, m) => {
             const w = tab()
             if (!w || !current || typeof current.adapter.FILE !== 'function') return null
             const got = await withTimeout(w.executeJavaScript(current.adapter.FILE(String(id).split('+')[0])).catch(() => null), MEDIA_TIMEOUT_MS)
-            return got && typeof got.data === 'string' && FILE_DATA.test(got.data) ? { data: got.data, name: String(got.name || '') } : null
+            if (got && typeof got.data === 'string' && FILE_DATA.test(got.data)) return { data: got.data, name: String(got.name || '') }
+            // one's own file sent from here: MAX gives nothing back for it until its page is loaded again (3.15.1, Oleg:
+            // «свой отправленный PDF: "скачиваю" и ничего») — it is opened from this computer, where it was sent from
+            if (m && m.out && m.name) {
+                const own = await ipcRenderer.invoke('all-inbox:sent-file', String(m.name)).catch(() => null)
+                if (own && typeof own.data === 'string' && FILE_DATA.test(own.data)) return { data: own.data, name: String(own.name || m.name) }
+            }
+            return null
         },
         onPicture: async (key) => {
             const w = tab()
@@ -281,7 +288,7 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
             if (missingImages(data.messages, cur.images)) cur.script = withImageMemo(cur.adapter.CHAT, newSession())
             // the page keeps only a window of the history: what was read before and lies outside it stays (history-memory.js)
             // a photo keeps the largest box it has had: the feed does not jump when the page measures it again (media-size-memory.js)
-            cur.history = mergeHistory(cur.history || [], keepMediaSizes(cur.history || [], data.messages))
+            cur.history = mergeHistory(cur.history || [], keepMediaSizes(cur.history || [], data.messages), { atEnd: data.atEnd === true })
             lastRows = buildTimeline(resolveImages(cur.history, current.images), Date.now())
             redraw()
             // a group with topics: the list of topics is asked now and then, and the chips show which one is open
