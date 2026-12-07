@@ -1333,7 +1333,9 @@ router.post('/payments/:id/refund', async (req, res) => {
             throw e
         }
 
-        await prisma.user.update({ where: { id: payment.userId }, data: { autoRenew: false } }).catch(() => {})
+        // Audit 2026-12-07: the refunded period is taken back from the plan, not only auto-renew.
+        if (payment.orgId) await prisma.user.update({ where: { id: payment.userId }, data: { autoRenew: false } }).catch(() => {})
+        else await require('./payments').applyRefundToPlan(payment)
 
         const user = await prisma.user.findUnique({ where: { id: payment.userId } })
         if (user) sendRefundConfirmationEmail(user, payment).catch(e => console.error('[email] refund confirmation failed:', e.message))

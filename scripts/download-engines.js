@@ -134,6 +134,11 @@ function extract (archivePath, destBin, binName, tmpOut) {
     if (!found) throw new Error(`${binName} not found in ${archivePath}`)
     fs.copyFileSync(found, destBin)
   }
+  // sing-box (GPL-3.0) and Xray-core (MPL-2.0) must ship with their license
+  // text. Both release archives contain LICENSE; keep it next to the binary.
+  const license = findFile(tmpOut, 'LICENSE')
+  if (license) fs.copyFileSync(license, path.join(path.dirname(destBin), 'LICENSE'))
+  else console.warn(`[download-engines] LICENSE not found in ${archivePath}`)
   fs.rmSync(tmpOut, { recursive: true, force: true })
 }
 

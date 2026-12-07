@@ -1,4 +1,5 @@
 const { shell, session, ipcMain } = require('electron')
+const { logUrl } = require('../utils/logUrl')
 const { fileURLToPath } = require('url')
 const path = require('path')
 const tracker = require('../services/tracker')
@@ -1126,7 +1127,7 @@ function registerAppEvents({
                 // window.open() из ЛЮБОГО BrowserWindow (включая сам
                 // OAuth-попап) на http(s)-URL, который не был явно
                 // распознан выше как OAuth-попап — кандидат №1.
-                log.info(`[oauth-broker][DEBUG] browser-window-created setWindowOpenHandler → shell.openExternal url=${url} fromWindowTitle=${(() => { try { return win.getTitle() } catch { return '?' } })()}`)
+                log.info(`[oauth-broker][DEBUG] browser-window-created setWindowOpenHandler → shell.openExternal url=${logUrl(url)} fromWindowTitle=${(() => { try { return win.getTitle() } catch { return '?' } })()}`)
                 shell.openExternal(url).catch(() => {})
             }
             return { action: 'deny' }
@@ -1585,7 +1586,7 @@ function registerAppEvents({
 
             const openOAuthBroker = (url) => {
                 const messengerId = findMessengerIdForSession(contents.session)
-                log.info(`[oauth-broker][DEBUG] openOAuthBroker url=${url} messengerId=${messengerId} guardHas=${isOAuthBrokerActive(messengerId)}`)
+                log.info(`[oauth-broker][DEBUG] openOAuthBroker url=${logUrl(url)} messengerId=${messengerId} guardHas=${isOAuthBrokerActive(messengerId)}`)
                 if (!messengerId) return false
 
                 // See BUGFIX comment on the shared guard import above —
@@ -1690,7 +1691,7 @@ function registerAppEvents({
                 // DISABLED_CHROMIUM_FEATURES in main.js) that never reaches this
                 // handler in the first place.
                 const messengerId = findMessengerIdForSession(contents.session)
-                log.info(`[oauth-broker][DEBUG] setWindowOpenHandler url=${url} messengerId=${messengerId} guardHas=${isOAuthBrokerActive(messengerId)}`)
+                log.info(`[oauth-broker][DEBUG] setWindowOpenHandler url=${logUrl(url)} messengerId=${messengerId} guardHas=${isOAuthBrokerActive(messengerId)}`)
                 if (!messengerId) return { action: 'allow' }
 
                 // See BUGFIX comment on the shared guard import above —
@@ -1870,7 +1871,7 @@ function registerAppEvents({
                 // never re-navigates because Chromium renders its content via
                 // FedCM's chrome-level UI instead of an actual page load).
                 // only sign-in pages: every ad frame of Mail.ru (each 15 s, with whole data: URLs) went to main.log (3.8.3 check)
-                if (isOAuthProviderUrl(details.url)) log.info(`[oauth-broker][DEBUG] will-frame-navigate subframe url=${details.url}`)
+                if (isOAuthProviderUrl(details.url)) log.info(`[oauth-broker][DEBUG] will-frame-navigate subframe url=${logUrl(details.url)}`)
 
                 if (!isOAuthProviderUrl(details.url)) return
 
@@ -2124,7 +2125,7 @@ function registerAppEvents({
                     // the underlying webview) targets a host that
                     // isOAuthProviderUrl()/the new isYandexInternalSsoHost()
                     // skip above don't recognize.
-                    log.info(`[oauth-broker][DEBUG] did-create-window fallback → shell.openExternal navUrl=${navUrl}`)
+                    log.info(`[oauth-broker][DEBUG] did-create-window fallback → shell.openExternal navUrl=${logUrl(navUrl)}`)
                     shell.openExternal(navUrl).catch(() => {})
                     childWindow.close()
                 })

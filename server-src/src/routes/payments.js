@@ -12,6 +12,7 @@ const { rateLimit } = require('../middleware/rateLimit')
 // to add that upload step when wiring this up (not yet automated).
 const { sendPaymentReceiptEmail, sendRefundConfirmationEmail, sendProThankYouEmail } = require('../lib/email')
 const { grantReferralBonusIfEligible } = require('../lib/referral')
+const { planAfterRefund } = require('../lib/refund-plan')
 const { settleSeatPayment } = require('../lib/seat-payment-settle')
 
 // SECURITY: these routes had no rate limiting at all — an attacker could
@@ -168,7 +169,7 @@ router.post('/webhook', webhookLimiter, async (req, res) => {
       // here and get Pro activated for free. Re-verify the real status
       // against YooKassa's API before trusting the webhook body, mirroring
       // the existing safe pattern already used in GET /status/:paymentId.
-      const { data: ykStatus } = await axios.get(`${YK_API}/payments/${yk.id}`, { auth: ykAuth() })
+      const { data: ykStatus } = await axios.get(`${YK_API}/payments/${encodeURIComponent(yk.id)}`, { auth: ykAuth() })
       if (ykStatus.status !== 'succeeded') {
         console.warn(`[Webhook] payment ${yk.id} claims succeeded but YooKassa reports '${ykStatus.status}' — ignoring`)
         return res.status(409).json({ error: 'Status mismatch' })
@@ -185,10 +186,13 @@ router.post('/webhook', webhookLimiter, async (req, res) => {
         return res.json({ ok: true })
       }
 
-      await prisma.payment.update({
-        where: { providerPayId: yk.id },
+      // Audit 2026-12-07: claim the payment atomically, so a retried webhook or the
+      // app's status poll arriving at the same moment cannot extend PRO twice.
+      const claimed = await prisma.payment.updateMany({
+        where: { providerPayId: yk.id, status: { not: 'SUCCEEDED' } },
         data:  { status: 'SUCCEEDED' }
       })
+      if (claimed.count === 0) return res.json({ ok: true, alreadyProcessed: true })
 
       const user = await prisma.user.findUnique({ where: { id: payment.userId } })
       const now  = new Date()
@@ -201,8 +205,9 @@ router.post('/webhook', webhookLimiter, async (req, res) => {
       // Новый период подписки (не продление уже активного) — фиксируем
       // дату начала для отображения "с какого дня оплачена" в приложении.
       if (!alreadyPro) updateData.planStartedAt = now
-      if (yk.payment_method && yk.payment_method.saved) {
-        updateData.autoRenewPayMethodId = yk.payment_method.id
+      // Taken from YooKassa's own answer, not from the unsigned webhook body.
+      if (ykStatus.payment_method && ykStatus.payment_method.saved) {
+        updateData.autoRenewPayMethodId = ykStatus.payment_method.id
       }
 
       await prisma.user.update({ where: { id: payment.userId }, data: updateData })
@@ -213,10 +218,14 @@ router.post('/webhook', webhookLimiter, async (req, res) => {
     }
 
     if (event === 'payment.canceled') {
-      await prisma.payment.updateMany({
-        where: { providerPayId: yk.id },
-        data:  { status: 'CANCELLED' }
-      })
+      // The webhook is not signed: confirm with YooKassa before marking anything cancelled.
+      const { data: ykStatus } = await axios.get(`${YK_API}/payments/${encodeURIComponent(yk.id)}`, { auth: ykAuth() })
+      if (ykStatus.status === 'canceled') {
+        await prisma.payment.updateMany({
+          where: { providerPayId: yk.id, status: 'PENDING' },
+          data:  { status: 'CANCELLED' }
+        })
+      }
     }
 
     res.json({ ok: true })
@@ -234,12 +243,13 @@ router.get('/status/:paymentId', authMiddleware, async (req, res) => {
     })
     if (!payment) return res.status(404).json({ success: false, error: 'Не найден' })
 
-    const { data: yk } = await axios.get(`${YK_API}/payments/${req.params.paymentId}`, { auth: ykAuth() })
+    const { data: yk } = await axios.get(`${YK_API}/payments/${encodeURIComponent(req.params.paymentId)}`, { auth: ykAuth() })
 
     if (yk.status === 'succeeded' && payment.status !== 'SUCCEEDED' && payment.orgId) {
       await settleSeatPayment(payment, yk, 'yookassa')
     } else if (yk.status === 'succeeded' && payment.status !== 'SUCCEEDED') {
-      await prisma.payment.update({ where: { id: payment.id }, data: { status: 'SUCCEEDED' } })
+      const claimed = await prisma.payment.updateMany({ where: { id: payment.id, status: { not: 'SUCCEEDED' } }, data: { status: 'SUCCEEDED' } })
+      if (claimed.count === 0) return res.json({ success: true, data: { ykStatus: yk.status, payment: { ...payment, status: 'SUCCEEDED' } } })
       const user = await prisma.user.findUnique({ where: { id: payment.userId } })
       const now  = new Date()
       const alreadyPro = user.plan === 'PRO' && user.planExpiresAt && user.planExpiresAt > now
@@ -523,9 +533,14 @@ router.post('/fride-create', createPaymentLimiter, authMiddleware, async (req, r
 // Protected by a shared secret (never exposed to the browser) instead of
 // authMiddleware, since this call is service-to-service, not user-initiated.
 const INTERNAL_WEBHOOK_SECRET = process.env.INTERNAL_WEBHOOK_SECRET
+function safeEqual(a, b) {
+  const x = Buffer.from(String(a || ''))
+  const y = Buffer.from(String(b || ''))
+  return x.length === y.length && crypto.timingSafeEqual(x, y)
+}
 router.post('/crypto-activate', webhookLimiter, async (req, res) => {
   try {
-    if (!INTERNAL_WEBHOOK_SECRET || req.headers['x-internal-secret'] !== INTERNAL_WEBHOOK_SECRET) {
+    if (!INTERNAL_WEBHOOK_SECRET || !safeEqual(req.headers['x-internal-secret'], INTERNAL_WEBHOOK_SECRET)) {
       return res.status(403).json({ error: 'Forbidden' })
     }
 
@@ -611,11 +626,15 @@ router.post('/fride-webhook', webhookLimiter, async (req, res) => {
       console.warn('[FRIDE webhook] Missing signature header')
       return res.status(401).json({ error: 'Invalid signature' })
     }
-    const body = JSON.stringify(req.body)
-    const expected = crypto.createHmac('sha256', FRIDE_WEBHOOK_KEY).update(body).digest('hex')
+    // The signature is checked over the bytes FRIDE sent (req.rawBody, kept by the
+    // JSON parser) and, as before, over the re-serialised JSON, so nothing that
+    // verified until now stops verifying.
     const sigBuf = Buffer.from(String(sig), 'hex')
-    const expectedBuf = Buffer.from(expected, 'hex')
-    const isValid = sigBuf.length === expectedBuf.length && crypto.timingSafeEqual(sigBuf, expectedBuf)
+    const matches = (text) => {
+      const expectedBuf = Buffer.from(crypto.createHmac('sha256', FRIDE_WEBHOOK_KEY).update(text).digest('hex'), 'hex')
+      return sigBuf.length === expectedBuf.length && crypto.timingSafeEqual(sigBuf, expectedBuf)
+    }
+    const isValid = (req.rawBody && matches(req.rawBody)) || matches(JSON.stringify(req.body))
     if (!isValid) {
       console.warn('[FRIDE webhook] Invalid signature')
       return res.status(401).json({ error: 'Invalid signature' })
@@ -639,7 +658,8 @@ router.post('/fride-webhook', webhookLimiter, async (req, res) => {
         return res.json({ ok: true })
       }
 
-      await prisma.payment.update({ where: { id: payment.id }, data: { status: 'SUCCEEDED' } })
+      const claimed = await prisma.payment.updateMany({ where: { id: payment.id, status: { not: 'SUCCEEDED' } }, data: { status: 'SUCCEEDED' } })
+      if (claimed.count === 0) return res.json({ ok: true, alreadyProcessed: true })
 
       const user = await prisma.user.findUnique({ where: { id: payment.userId } })
       const now  = new Date()
@@ -656,7 +676,7 @@ router.post('/fride-webhook', webhookLimiter, async (req, res) => {
     }
 
     if (status === 'cancelled' || status === 'failed') {
-      await prisma.payment.updateMany({ where: { providerPayId: invoice_id }, data: { status: 'CANCELLED' } })
+      await prisma.payment.updateMany({ where: { providerPayId: invoice_id, status: 'PENDING' }, data: { status: 'CANCELLED' } })
     }
 
     res.json({ ok: true })
@@ -665,6 +685,14 @@ router.post('/fride-webhook', webhookLimiter, async (req, res) => {
     res.status(500).json({ error: 'Internal error' })
   }
 })
+
+// Takes the refunded period back from the user's plan (shared with the admin refund).
+async function applyRefundToPlan(payment) {
+  const user = await prisma.user.findUnique({ where: { id: payment.userId } })
+  const next = planAfterRefund(user, payment)
+  const data = next || { autoRenew: false }
+  await prisma.user.update({ where: { id: payment.userId }, data }).catch((e) => console.error('[refund] plan rollback failed:', e.message))
+}
 
 // ── POST /api/payments/:paymentId/refund ──────────────────────────
 // Self-service refund request. Only handles YooKassa payments automatically
@@ -700,17 +728,38 @@ router.post('/:paymentId/refund', refundLimiter, authMiddleware, async (req, res
       })
     }
 
-    const ikey = uuidv4()
-    const { data: refund } = await axios.post(`${YK_API}/refunds`, {
-      payment_id: payment.providerPayId,
-      amount: { value: payment.amount.toFixed(2), currency: payment.currency }
-    }, {
-      auth:    ykAuth(),
-      headers: { 'Idempotence-Key': ikey }
-    })
+    if (payment.orgId) {
+      return res.status(501).json({
+        success: false,
+        error: 'Возврат оплаты мест команды оформляется через поддержку: support@centrio.me'
+      })
+    }
 
-    await prisma.payment.update({ where: { id: payment.id }, data: { status: 'REFUNDED' } })
-    await prisma.user.update({ where: { id: req.user.id }, data: { autoRenew: false } }).catch(() => {})
+    // SECURITY (audit 2026-12-07): reserve the refund atomically first, so two
+    // parallel requests cannot both reach YooKassa, and take the refunded period
+    // back from the plan (it used to stay PRO after the money was returned).
+    const reserved = await prisma.payment.updateMany({
+      where: { id: payment.id, status: 'SUCCEEDED' },
+      data: { status: 'REFUNDED' }
+    })
+    if (reserved.count === 0) return res.status(409).json({ success: false, error: 'Уже возвращён' })
+
+    let refund
+    try {
+      const response = await axios.post(`${YK_API}/refunds`, {
+        payment_id: payment.providerPayId,
+        amount: { value: payment.amount.toFixed(2), currency: payment.currency }
+      }, {
+        auth:    ykAuth(),
+        headers: { 'Idempotence-Key': `refund-${payment.id}` }
+      })
+      refund = response.data
+    } catch (e) {
+      await prisma.payment.update({ where: { id: payment.id }, data: { status: 'SUCCEEDED' } }).catch(() => {})
+      throw e
+    }
+
+    await applyRefundToPlan(payment)
 
     const user = await prisma.user.findUnique({ where: { id: req.user.id } })
     sendRefundConfirmationEmail(user, payment).catch(e => console.error('[email] refund confirmation failed:', e.message))
@@ -739,3 +788,4 @@ router.get('/health', async (_req, res) => {
 })
 
 module.exports = router
+module.exports.applyRefundToPlan = applyRefundToPlan

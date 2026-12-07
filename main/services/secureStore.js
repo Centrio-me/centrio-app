@@ -21,8 +21,18 @@ function isAvailable() {
     try { return safeStorage.isEncryptionAvailable() } catch { return false }
 }
 
+let warnedPlain = false
+
 function encryptValue(plaintext) {
-    if (!isAvailable()) return String(plaintext)
+    if (!isAvailable()) {
+        // Linux without a keyring (no gnome-keyring/kwallet) lands here: the
+        // value is stored readable by anyone with access to the profile folder.
+        if (!warnedPlain) {
+            warnedPlain = true
+            console.warn('[secureStore] OS keychain is unavailable; secrets are stored without encryption. Install a keyring (e.g. gnome-keyring) to protect them.')
+        }
+        return String(plaintext)
+    }
     try {
         const buf = safeStorage.encryptString(String(plaintext))
         return ENC_PREFIX + buf.toString('base64')
