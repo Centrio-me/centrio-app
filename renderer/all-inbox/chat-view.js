@@ -1,5 +1,6 @@
 'use strict'
 const { cleanTopicTitle } = require('../../shared/topic-title')
+const { TOPIC_ERRORS } = require('./tg-topic-edit')
 // «Все мессенджеры» (3.8): our own conversation window over the messenger's tab. It only draws what timeline.js gives
 // and hands typed text back; the tab behind it does the real work.
 
@@ -64,7 +65,7 @@ function openingMark() {
     return box
 }
 
-function createChatView({ onNewest = () => {}, onDismissPending = () => {}, host, onSend, onOpenInTab, onClose, onOlder, onLink, onPicture, onPickFiles, onDescribeFiles, onPasteImage, canReply = () => false, onEdit = null, canEdit = () => false, onReact = null, reactionsFor = () => [], onDelete = null, canDelete = () => false, onMedia = () => Promise.resolve(null), canPlay = () => false, onFile = null, canFile = () => false, onInfo = null, canInfo = () => false, onVote = null, canVote = () => false, onTopic = null, onTranscribe = null, canTranscribe = () => false }) {
+function createChatView({ onNewest = () => {}, onDismissPending = () => {}, host, onSend, onOpenInTab, onClose, onOlder, onLink, onPicture, onPickFiles, onDescribeFiles, onPasteImage, canReply = () => false, onEdit = null, canEdit = () => false, onReact = null, reactionsFor = () => [], onDelete = null, canDelete = () => false, onMedia = () => Promise.resolve(null), canPlay = () => false, onFile = null, canFile = () => false, onInfo = null, canInfo = () => false, onVote = null, canVote = () => false, onTopic = null, onTopicEdit = null, canTopicEdit = () => false, onTranscribe = null, canTranscribe = () => false }) {
     const root = el('section', 'aic')
     root.hidden = true
     root.dataset.bg = readBackground()
@@ -419,7 +420,7 @@ function createChatView({ onNewest = () => {}, onDismissPending = () => {}, host
         topicsBar.scrollLeft += Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY
     }, { passive: false })
     let drag = null
-    topicsBar.addEventListener('pointerdown', (e) => { if (e.button === 0) drag = { x: e.clientX, left: topicsBar.scrollLeft, moved: false } })
+    topicsBar.addEventListener('pointerdown', (e) => { if (e.button === 0 && !e.target.closest('input')) drag ={ x: e.clientX, left: topicsBar.scrollLeft, moved: false } })
     window.addEventListener('pointermove', (e) => {
         if (!drag) return
         const dx = e.clientX - drag.x
@@ -436,10 +437,51 @@ function createChatView({ onNewest = () => {}, onDismissPending = () => {}, host
         // a drag is not a click on the chip under the pointer
         if (moved) topicsBar.addEventListener('click', (e) => e.stopPropagation(), { capture: true, once: true })
     })
-    function setTopics(list, activeTitle) {
+    // a name typed right in the row of topics: a new topic («+») or a new name for one (right click on it), 3.15.1
+    let topicTyping = null // the list to draw once the typing is over: the row is not redrawn under the person's hands
+    function askTopicName(anchor, initial, done) {
+        const input = el('input', 'aic-topic-input')
+        input.type = 'text'
+        input.maxLength = 128
+        input.placeholder = 'Название темы'
+        input.value = initial || ''
+        topicTyping = topicTyping || { list: null, active: '' }
+        anchor.replaceWith(input)
+        input.focus()
+        input.select()
+        let finished = false
+        const finish = async (ok) => {
+            if (finished) return
+            finished = true
+            const name = input.value.trim()
+            input.disabled = true
+            if (ok && name && name !== (initial || '')) await done(name)
+            const later = topicTyping
+            topicTyping = null
+            topicsKey = ''
+            if (later && later.list) setTopics(later.list, later.active)
+            else if (input.isConnected) setTopics(lastTopics.list, lastTopics.active, true)
+        }
+        input.addEventListener('keydown', (e) => {
+            e.stopPropagation()
+            if (e.key === 'Enter') { e.preventDefault(); finish(true) }
+            if (e.key === 'Escape') { e.preventDefault(); finish(false) }
+        })
+        input.addEventListener('blur', () => finish(false))
+    }
+    async function editTopic(op, id, name) {
+        const res = await Promise.resolve(onTopicEdit(op, id, name)).catch(() => null)
+        if (res && res.ok) flash(op === 'create' ? `Тема «${name}» создана` : `Тема переименована: «${name}»`)
+        else flash(TOPIC_ERRORS[(res && res.error) || 'failed'] || TOPIC_ERRORS.failed)
+    }
+    let lastTopics = { list: [], active: '' }
+    function setTopics(list, activeTitle, force = false) {
         const items = Array.isArray(list) ? list : []
-        const key = JSON.stringify([items.map((t) => [t.id, t.title, t.unread]), activeTitle || ''])
-        if (key === topicsKey) return
+        lastTopics = { list: items, active: activeTitle || '' }
+        if (topicTyping) { topicTyping.list = items; topicTyping.active = activeTitle || ''; return }
+        const editable = !!onTopicEdit && canTopicEdit()
+        const key = JSON.stringify([items.map((t) => [t.id, t.title, t.unread]), activeTitle || '', editable])
+        if (key === topicsKey && !force) return
         topicsKey = key
         topicsBar.hidden = !items.length || !onTopic
         if (topicsBar.hidden) return
@@ -451,10 +493,27 @@ function createChatView({ onNewest = () => {}, onDismissPending = () => {}, host
             b.append(el('span', 'aic-topic-name', cleanTopicTitle(title)))
             if (unread > 0) b.append(el('span', 'aic-topic-n', unread > 99 ? '99+' : String(unread)))
             b.addEventListener('click', () => { if (!on) onTopic(id) })
+            // a topic is renamed from a right click on it, as in Telegram's own menu
+            if (id && editable) {
+                b.title = 'Правая кнопка — переименовать'
+                b.addEventListener('contextmenu', (e) => {
+                    e.preventDefault()
+                    askTopicName(b, cleanTopicTitle(title), (name) => editTopic('rename', id, name))
+                })
+            }
             return b
         }
         const active = String(activeTitle || '')
-        topicsBar.replaceChildren(chip('', 'Все', 0, !active), ...items.map((t) => chip(t.id, t.title, t.unread, !!active && cleanTopicTitle(active) === cleanTopicTitle(t.title))))
+        const chips = [chip('', 'Все', 0, !active), ...items.map((t) => chip(t.id, t.title, t.unread, !!active && cleanTopicTitle(active) === cleanTopicTitle(t.title)))]
+        if (editable) {
+            const add = el('button', 'aic-topic aic-topic-add', '+')
+            add.type = 'button'
+            add.title = 'Новая тема'
+            add.setAttribute('aria-label', 'Новая тема')
+            add.addEventListener('click', () => askTopicName(add, '', (name) => editTopic('create', '', name)))
+            chips.push(add)
+        }
+        topicsBar.replaceChildren(...chips)
         // the chosen topic is brought into view; the faded edges are set once the row has its width
         requestAnimationFrame(() => {
             const on = topicsBar.querySelector('.aic-topic.is-on')
@@ -591,6 +650,7 @@ function createChatView({ onNewest = () => {}, onDismissPending = () => {}, host
             // the card of the previous chat must not stay over this one
             closeInfo()
             topicsKey = ''
+            topicTyping = null
             topicsBar.hidden = true
             hasCard = !!(onInfo && canInfo() && (chat.kind === 'group' || chat.kind === 'channel' || chat.kind === 'user' || chat.kind === 'bot'))
             q('.aic-who').classList.toggle('is-clickable', hasCard)

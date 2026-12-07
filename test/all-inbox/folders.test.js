@@ -35,3 +35,23 @@ test('the folders a chat is in', () => {
     const a = [{ id: 'f1', name: 'A', chats: ['c'] }, { id: 'f2', name: 'B', chats: [] }]
     assert.deepStrictEqual(F.foldersOf(a, 'c'), ['f1'])
 })
+
+test('a folder moves one step up or down; at the edge nothing changes and the old list stays', () => {
+    const a = [{ id: 'f1', name: 'A', chats: [] }, { id: 'f2', name: 'B', chats: [] }, { id: 'f3', name: 'C', chats: [] }]
+    const ids = (l) => l.map((f) => f.id)
+    assert.deepStrictEqual(ids(F.moveFolder(a, 'f2', -1)), ['f2', 'f1', 'f3'])
+    assert.deepStrictEqual(ids(F.moveFolder(a, 'f2', 1)), ['f1', 'f3', 'f2'])
+    assert.strictEqual(F.moveFolder(a, 'f1', -1), a)
+    assert.strictEqual(F.moveFolder(a, 'f3', 1), a)
+    assert.strictEqual(F.moveFolder(a, 'nope', 1), a)
+    assert.deepStrictEqual(ids(a), ['f1', 'f2', 'f3'])
+})
+
+test('a folder dragged onto another takes its place', () => {
+    const a = [{ id: 'f1', name: 'A', chats: [] }, { id: 'f2', name: 'B', chats: [] }, { id: 'f3', name: 'C', chats: [] }]
+    const ids = (l) => l.map((f) => f.id)
+    assert.deepStrictEqual(ids(F.moveFolderTo(a, 'f1', 'f3')), ['f2', 'f3', 'f1'])
+    assert.deepStrictEqual(ids(F.moveFolderTo(a, 'f3', 'f1')), ['f3', 'f1', 'f2'])
+    assert.strictEqual(F.moveFolderTo(a, 'f2', 'f2'), a)
+    assert.strictEqual(F.moveFolderTo(a, 'f2', 'gone'), a)
+})

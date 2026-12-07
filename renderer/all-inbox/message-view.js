@@ -138,31 +138,35 @@ function voice(m, ctx) {
     const info = el('div', 'aic-voice-info')
     info.append(wave, el('span', 'aic-voice-time', m.duration || ''))
     box.append(btn, info)
-    // the words of the message, asked of the messenger itself (Telegram): shown under the voice, kept while the chat is open
-    if (ctx.onTranscribe) {
-        const words = el('div', 'aic-voice-words')
-        words.hidden = true
-        const ask = el('button', 'aic-voice-tr', 'Aa')
-        ask.type = 'button'
-        ask.title = 'Расшифровать'
-        ask.setAttribute('aria-label', 'Расшифровать голосовое')
-        const show = (text) => { words.textContent = text; words.hidden = false; ask.classList.add('is-done'); ask.title = 'Показать или скрыть текст' }
-        const kept = ctx.transcripts && ctx.transcripts.get(m.id)
-        if (kept) show(kept)
-        ask.addEventListener('click', async (e) => {
-            e.stopPropagation()
-            if (ask.classList.contains('is-done')) { words.hidden = !words.hidden; return }
-            if (ask.classList.contains('is-busy')) return
-            ask.classList.add('is-busy')
-            const text = await Promise.resolve(ctx.onTranscribe(m.id)).catch(() => null)
-            ask.classList.remove('is-busy')
-            if (text) { ctx.transcripts && ctx.transcripts.set(m.id, text); show(text) } else { words.textContent = 'Telegram не дал расшифровку: она доступна не для всех аккаунтов и не для всех сообщений'; words.hidden = false }
-        })
-        box.append(ask, words)
-    }
+    if (ctx.onTranscribe) box.append(...transcriptParts(m, ctx, 'голосовое'))
     paintVoice(box, ctx.playerState())
     return box
 }
+
+// the words of a voice or round video message, asked of the messenger itself (Telegram's and MAX's own transcription):
+// the «Aa» button and the words under it, kept while the chat is open. what: what the button reads aloud
+function transcriptParts(m, ctx, what) {
+    const words = el('div', 'aic-voice-words')
+    words.hidden = true
+    const ask = el('button', 'aic-voice-tr', 'Aa')
+    ask.type = 'button'
+    ask.title = 'Расшифровать'
+    ask.setAttribute('aria-label', `Расшифровать ${what}`)
+    const show = (text) => { words.textContent = text; words.hidden = false; ask.classList.add('is-done'); ask.title = 'Показать или скрыть текст' }
+    const kept = ctx.transcripts && ctx.transcripts.get(m.id)
+    if (kept) show(kept)
+    ask.addEventListener('click', async (e) => {
+        e.stopPropagation()
+        if (ask.classList.contains('is-done')) { words.hidden = !words.hidden; return }
+        if (ask.classList.contains('is-busy')) return
+        ask.classList.add('is-busy')
+        const text = await Promise.resolve(ctx.onTranscribe(m.id)).catch(() => null)
+        ask.classList.remove('is-busy')
+        if (text) { ctx.transcripts && ctx.transcripts.set(m.id, text); show(text) } else { words.textContent = NO_TRANSCRIPT; words.hidden = false }
+    })
+    return [ask, words]
+}
+const NO_TRANSCRIPT = 'Мессенджер не дал расшифровку: она бывает не для всех аккаунтов и не для всех сообщений'
 
 /** Shows the player's state on a drawn voice message: playing, paused, loading, how far. */
 function paintVoice(box, state) {
@@ -431,7 +435,13 @@ function renderMessage(m, ctx) {
 
     // a bubble with a photo is as wide as the photo, its caption wraps under it, like in Telegram
     if (m.album) { b.append(album(m, ctx.onZoom, ctx.onVideo)); b.style.width = `${MEDIA_MAX_W}px` }
-    else if (hasMedia) { const media = photo(m, ctx.onZoom, ctx); b.append(media); b.style.width = media.style.width }
+    else if (hasMedia) {
+        const media = photo(m, ctx.onZoom, ctx)
+        b.append(media)
+        b.style.width = media.style.width
+        // a round video message has words too (MAX gives them, 3.15.1)
+        if (m.round && ctx.onTranscribe) { const tr = el('div', 'aic-round-tr'); tr.append(...transcriptParts(m, ctx, 'видеосообщение')); b.append(tr) }
+    }
     else if (sticker) {
         const img = el('img', 'aic-sticker')
         img.src = m.media
@@ -440,7 +450,10 @@ function renderMessage(m, ctx) {
     } else if (m.kind === 'contact') { b.classList.add('has-contact'); b.append(contactCard(m, ctx.onOpenInTab)) }
     else if (m.kind === 'poll' && m.poll) { b.classList.add('has-poll'); b.append(pollCard(m, ctx)) }
     else if (m.kind === 'voice' && ctx.onVoice) { b.classList.add('has-voice'); b.append(voice(m, ctx)) }
-    else if (m.kind !== 'text' && m.kind !== 'photo') b.append(card(m, ctx.onOpenInTab, m.kind === 'video' && ctx.onVideo ? ctx.onVideo : m.kind === 'file' && ctx.onFile ? ctx.onFile : null, m.kind === 'file' && ctx.onFile ? 'Скачать файл' : ''))
+    else if (m.kind !== 'text' && m.kind !== 'photo') {
+        b.append(card(m, ctx.onOpenInTab, m.kind === 'video' && ctx.onVideo ? ctx.onVideo : m.kind === 'file' && ctx.onFile ? ctx.onFile : null, m.kind === 'file' && ctx.onFile ? 'Скачать файл' : ''))
+        if (m.round && ctx.onTranscribe) { const tr = el('div', 'aic-round-tr'); tr.append(...transcriptParts(m, ctx, 'видеосообщение')); b.append(tr) }
+    }
     // a photo whose picture has not come (not loaded yet in the tab, or forwarded): its place, not a bubble of a lone
     // time sticking out of it (3.8.3 check)
     const emptyPhoto = m.kind === 'photo' && !hasMedia && !m.album

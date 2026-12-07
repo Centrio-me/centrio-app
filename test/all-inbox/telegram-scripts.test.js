@@ -38,3 +38,16 @@ test('the chat read says whether it is a group with topics, and which topic is o
 test('the words of a voice message are not read twice as the message text', () => {
     assert.ok(tg.CHAT.includes('.audio-transcribed-text'))
 })
+
+const max = chatAdapterFor('max')
+
+test('MAX: the words of a voice or round message come from its own transcription button', () => {
+    const code = max.TRANSCRIBE('m-123')
+    assert.equal(parses(code), true)
+    assert.ok(code.includes('.transcribeBtn button'))
+    assert.ok(code.includes('button svg.border'))
+    assert.ok(code.includes('.noTranscription'))
+    const hostile = max.TRANSCRIBE('1");alert(1);//')
+    assert.equal(parses(hostile), true)
+    assert.ok(hostile.includes(JSON.stringify('1");alert(1);//')))
+})

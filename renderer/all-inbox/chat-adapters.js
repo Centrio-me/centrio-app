@@ -12,6 +12,7 @@ const { vkChat } = require('./vk')
 const { instagramChat } = require('./instagram')
 const { visiblePoint } = require('../../shared/visible-point')
 const { textWithEmoji, topicTitleOf } = require('./tg-topic-row')
+const { TOPIC_EDIT_HELPER } = require('./tg-topic-edit')
 // the name of a topic with its emoji and without the time of its last message (tg-topic-row.js)
 const TOPIC_HELPER = `
 ${textWithEmoji.toString()}
@@ -681,6 +682,15 @@ const telegram = {
             })();
         });
     })()`,
+    // a new topic, or a new name for one, through Telegram's own API in the tab (3.15.1, Oleg: «нельзя создать или
+    // переименовать тему»); see tg-topic-edit.js. Resolves { ok, id } or { ok: false, error }
+    TOPIC_EDIT: (op, thread, title) => `(function () {${TOPIC_EDIT_HELPER}
+        return tgTopicEdit(${JSON.stringify(op === 'create' ? 'create' : 'rename')}, ${JSON.stringify(String(thread || '').replace(/[^0-9]/g, ''))}, ${JSON.stringify(String(title || '').slice(0, 256))});
+    })()`,
+    // may the person make topics in the open group: true / false / null (cannot be told)
+    TOPIC_RIGHTS: `(function () {${TOPIC_EDIT_HELPER}
+        return tgTopicRights();
+    })()`,
     // one topic of the open group with topics, or (no id) all of them together as before
     OPEN_TOPIC: (thread) => `(function () {
         var chat = window.appImManager && appImManager.chat;
@@ -1236,6 +1246,40 @@ const max = {
         var next = (window.__ciMxMedia || Promise.resolve()).then(take, take);
         window.__ciMxMedia = next.then(function () {}, function () {});
         return next;
+    })()`,
+    // the words of a voice or round video message, from MAX itself (Oleg, 3.15.1: «нет расшифровки голосовых»; owner: «у
+    // Макса своя расшифровка, и хорошо работает»): MAX's web page draws its own button beside the wave of a voice message
+    // (a button framed by svg.border) and under a round message (.transcribeBtn); once pressed the words come in a
+    // .transcription block, or «нет расшифровки» (.noTranscription). The button is pressed only when no words are shown
+    // yet: a second press hides them again. null when MAX gives none.
+    TRANSCRIBE: (id) => `(function () {${AVATAR_HELPER}${MAX_ID_HELPER}
+        var w = __mxFind(${JSON.stringify(String(id))});
+        var box = w && (w.querySelector('[class*=attachAudio]') || w.querySelector('div.videoMessage'));
+        if (!box) return null;
+        var btn = box.querySelector('.transcribeBtn button');
+        if (!btn) { var svgs = box.querySelectorAll('button svg.border'); btn = svgs.length ? svgs[0].closest('button') : null; }
+        if (!btn) return null;
+        function words() {
+            var t = box.querySelector('.transcription');
+            if (!t) return '';
+            if (t.querySelector('.noTranscription')) return false;
+            var s = String(t.innerText || t.textContent || '').trim();
+            return s;
+        }
+        var now = words();
+        if (now === false) return null;
+        if (now) return now.slice(0, 4000);
+        btn.click();
+        return new Promise(function (resolve) {
+            var started = Date.now();
+            (function wait() {
+                var s = words();
+                if (s === false) return resolve(null);
+                if (s) return resolve(s.slice(0, 4000));
+                if (Date.now() - started > 40000) return resolve(null);
+                setTimeout(wait, 600);
+            })();
+        });
     })()`,
     // a file (document) of a message: MAX's own «Скачать» is pressed and the address it is about to download is taken
     // instead of the download itself (an anchor with a download name); the file is then asked for as a plain request (3.8.7)
