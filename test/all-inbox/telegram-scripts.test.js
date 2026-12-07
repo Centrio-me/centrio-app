@@ -51,3 +51,11 @@ test('MAX: the words of a voice or round message come from its own transcription
     assert.equal(parses(hostile), true)
     assert.ok(hostile.includes(JSON.stringify('1");alert(1);//')))
 })
+
+test('MAX: a message of emoji alone is text, and a sticker is a sticker — neither is a photo', () => {
+    assert.equal(parses(max.CHAT), true)
+    assert.ok(max.CHAT.includes(".emojis[data-message-markup]"))
+    assert.ok(max.CHAT.includes("kind = 'sticker'"))
+    // pictures inside emoji, stickers and text are never taken for the message's photo
+    assert.ok(max.CHAT.includes('.emojis, .sticker, .animoji, [data-lexical-animoji], span.text'))
+})

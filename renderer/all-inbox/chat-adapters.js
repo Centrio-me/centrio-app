@@ -777,7 +777,7 @@ function __mxFind(id) { var all = __mxAll(); for (var i = 0; i < all.length; i++
 `
 
 const max = {
-    CHAT: `(function () {${AVATAR_HELPER}${IMAGE_HELPER}${MAX_ID_HELPER}${LIMIT_HELPER}
+    CHAT: `(function () {${AVATAR_HELPER}${IMAGE_HELPER}${MAX_ID_HELPER}${LIMIT_HELPER}${TOPIC_HELPER}
         var chat = document.querySelector('.openedChat');
         if (!chat) return { title: '', subtitle: '', messages: [], none: true };
         // while photos are warmed up the tab shows an earlier part of the chat: this read gives nothing, the last one stays
@@ -809,6 +809,12 @@ const max = {
                 var w = wrappers[k];
                 var id = w.__ciId || __mxKey(w);
                 var textEl = w.querySelector('span.text[data-message-markup]');
+                // a message of emoji alone: MAX draws it big in its own block (div.emojis), its emoji are pictures with the
+                // emoji as alt — they are its text, not a photo (owner 2026-12-07: a smiley showed «Нажмите, чтобы открыть фото»)
+                var emojisEl = !textEl ? w.querySelector('.emojis[data-message-markup]') : null;
+                var emojiText = emojisEl ? textWithEmoji(emojisEl).replace(/\\s+/g, '') : '';
+                // a sticker: its picture (an image, or the frame of an animated one drawn on a canvas)
+                var stickerEl = w.querySelector('.contentWithMeta > .sticker, div.sticker');
                 var times = w.querySelectorAll('.text, .time');
                 var time = '';
                 for (var t = times.length - 1; t >= 0; t--) { var v = __ciText(times[t]); var tm = /^(?:ред\\.\\s*)?(\\d{1,2}:\\d{2})$/.exec(v); if (tm) { time = tm[1]; break; } }
@@ -819,7 +825,7 @@ const max = {
                 var photo = null;
                 for (var p = 0; p < pics.length; p++) {
                     var pic = pics[p];
-                    if (/avatar/i.test(pic.className) || pic.closest('.link, .mark, [class*=reaction]')) continue;
+                    if (/avatar/i.test(pic.className) || pic.closest('.link, .mark, [class*=reaction], .emojis, .sticker, .animoji, [data-lexical-animoji], span.text')) continue;
                     // a photo further up is not loaded yet (MAX loads them when they come into view): it counts all the same
                     var inMedia = !!pic.closest('[class*=media], [class*=grid], [class*=photo]');
                     if (pic.naturalWidth > 40 || (inMedia && !pic.naturalWidth && /^https?:/i.test(pic.src))) { photo = pic; break; }
@@ -867,8 +873,21 @@ const max = {
                         if (!photo) photo = tiles[0].querySelector('img') || null;
                     }
                 }
-                var text = textEl ? __ciText(textEl) : '';
+                var text = textEl ? __ciText(textEl) : emojiText;
                 var kind = contactBox ? 'contact' : (album || gridPic) ? 'photo' : photo ? 'photo' : (w.querySelector('audio, [class*=voice], [class*=attachAudio]') ? 'voice' : (w.querySelector('[class*=fileIcon], [class*=document]') ? 'file' : 'text'));
+                var stickerPic = '';
+                if (stickerEl && !album && !gridPic && !photo) {
+                    kind = 'sticker';
+                    var sImg = stickerEl.querySelector('img');
+                    var sCanvas = !sImg ? stickerEl.querySelector('canvas') : null;
+                    if (sImg && (sImg.naturalWidth || /^https?:/i.test(sImg.src))) stickerPic = __ciPicture('mxs' + id, sImg);
+                    else if (sCanvas && sCanvas.width) {
+                        // an animated sticker: its first drawn frame is kept, so the picture does not change with every read
+                        var sMemo = window.__ciMxSticker || (window.__ciMxSticker = {});
+                        if (!sMemo[id]) { try { var sUrl = sCanvas.toDataURL('image/png'); if (sUrl.length > 2000) sMemo[id] = sUrl; } catch (e) {} }
+                        stickerPic = sMemo[id] || '';
+                    }
+                }
                 // a video: one tile holding MAX's player, or a round video message (MAX draws its frame on a canvas)
                 var videoEl = !album && tiles.length === 1 ? tiles[0].querySelector('video') : null;
                 var roundCanvas = !contactBox && !album && !gridPic ? w.querySelector('div.videoMessage canvas') : null;
@@ -943,7 +962,7 @@ const max = {
                     // MAX draws the voice message's waveform as bars with their height in per cent
                     wave: kind === 'voice' ? [].map.call(w.querySelectorAll('[class*=attachAudio] .peak'), function (p) { return (parseFloat(p.style.height) || 0) * 0.31; }) : null,
                     size: kind === 'file' ? __ciText(w.querySelector('.attaches .info')).replace(/^.*•\\s*/, '') : '',
-                    media: album ? '' : gridPic || roundPic || (photo ? __ciPicture('max' + id, photo) : '') || (contactBox ? __ciPicture('maxc' + id, contactBox.querySelector('img')) : ''),
+                    media: album ? '' : stickerPic || gridPic || roundPic || (photo ? __ciPicture('max' + id, photo) : '') || (contactBox ? __ciPicture('maxc' + id, contactBox.querySelector('img')) : ''),
                     round: !!roundCanvas,
                     album: album,
                     // the picture's own size: MAX may draw a file's picture as a thin strip

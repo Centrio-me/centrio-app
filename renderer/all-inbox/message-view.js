@@ -461,9 +461,10 @@ function renderMessage(m, ctx) {
         b.classList.add('has-empty-photo')
         const ph = el('div', 'aic-photo is-empty')
         ph.innerHTML = '<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><circle cx="9" cy="10" r="1.8"/><path d="M21 16l-5-5-8 8"/></svg>'
-        ph.append(el('span', '', m.picture ? 'Нажмите, чтобы открыть фото' : 'Фото загружается в мессенджере'))
-        // WhatsApp keeps the photo in its store: a click brings it in full size
-        if (m.picture && ctx.onZoom) { ph.classList.add('is-openable'); ph.addEventListener('click', () => ctx.onZoom(m, '', m.picture)) }
+        // the photo comes by itself with one of the next reads; «Нажмите, чтобы открыть фото» asked the person to do the
+        // program's work (owner 2026-12-07). A click still brings it at once where the messenger keeps it (WhatsApp, MAX)
+        ph.append(el('span', '', 'Фото загружается…'))
+        if (m.picture && ctx.onZoom) { ph.classList.add('is-openable'); ph.title = 'Открыть'; ph.addEventListener('click', () => ctx.onZoom(m, '', m.picture)) }
         b.append(ph)
     }
 
