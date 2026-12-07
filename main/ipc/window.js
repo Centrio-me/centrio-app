@@ -1,4 +1,5 @@
 const path = require('path')
+const { logUrl } = require('../utils/logUrl')
 const { ipcMain, shell, app, BrowserWindow, WebContentsView, session, powerMonitor, webContents: electronWebContents, clipboard } = require('electron')
 const pinHash = require('../services/pinHash')
 const { grantSecurityChange } = require('../services/pinGrant')
@@ -558,13 +559,13 @@ function wireOAuthPopup(popup, { url, mainWin, partition }) {
             return false
         }
 
-        log.info(`[oauth-broker][DEBUG] maybeFinishOAuth: left provider domain, navUrl=${navUrl}, arming settle timer`)
+        log.info(`[oauth-broker][DEBUG] maybeFinishOAuth: left provider domain, navUrl=${logUrl(navUrl)}, arming settle timer`)
         if (finishSettleTimer) clearTimeout(finishSettleTimer)
         finishSettleTimer = setTimeout(() => {
             finishSettleTimer = null
             if (finishFired || popup.isDestroyed()) return
             finishFired = true
-            log.info(`[oauth-broker][DEBUG] maybeFinishOAuth firing after settle, navUrl=${navUrl}`)
+            log.info(`[oauth-broker][DEBUG] maybeFinishOAuth firing after settle, navUrl=${logUrl(navUrl)}`)
             if (mainWin && !mainWin.isDestroyed() && !mainWin.webContents.isDestroyed()) {
                 // BUGFIX (2026-08-26, live user report: "Гугл - проходит
                 // авторизацию в окне, закрывает окно и показывает Centrio с
@@ -682,7 +683,7 @@ function wireOAuthPopup(popup, { url, mainWin, partition }) {
         if (errorCode === -3) return
         if (popup.isDestroyed()) return
 
-        log.error(`[oauth-broker] did-fail-load (${errorCode} ${errorDescription}) loading ${validatedURL}`)
+        log.error(`[oauth-broker] did-fail-load (${errorCode} ${errorDescription}) loading ${logUrl(validatedURL)}`)
 
         if (oauthLoadAttempts < 1) {
             oauthLoadAttempts++
@@ -848,7 +849,7 @@ async function createPopupWindow(url, opts = {}, getMainWindow) {
     // above) now logs here, closing the blind spot that let the renderer's
     // unguarded will-navigate → open-popup-window IPC path hide from the
     // previous round of [oauth-broker][DEBUG] logging.
-    log.info(`[oauth-broker][DEBUG] createPopupWindow url=${url} partition=${opts.partition} returnHost=${opts.returnHost}`)
+    log.info(`[oauth-broker][DEBUG] createPopupWindow url=${logUrl(url)} partition=${opts.partition} returnHost=${opts.returnHost}`)
     // Set once the guard below is actually marked active — used as a safety
     // net in the catch{} at the bottom to release it if construction throws
     // before the popup's own 'closed' listener ever gets registered.
@@ -1079,7 +1080,7 @@ async function createPopupWindow(url, opts = {}, getMainWindow) {
         // instance itself back to the caller.
         if (typeof opts.onClosed === 'function') {
             popup.once('closed', () => {
-                log.info(`[oauth-broker][DEBUG] popup closed url=${url}`)
+                log.info(`[oauth-broker][DEBUG] popup closed url=${logUrl(url)}`)
                 try { opts.onClosed() } catch {}
             })
         }
@@ -1354,7 +1355,7 @@ function registerWindowIpc({ getMainWindow, isQuittingRef }) {
             // everywhere in the codebase, so this specific user report
             // (popup sign-in succeeds, then an external browser also opens)
             // couldn't be pinned to a call site from existing logs alone.
-            log.info(`[oauth-broker][DEBUG] open-url IPC → shell.openExternal url=${url}`)
+            log.info(`[oauth-broker][DEBUG] open-url IPC → shell.openExternal url=${logUrl(url)}`)
             await shell.openExternal(url)
         } catch (error) {
             console.error('open-url error:', error)

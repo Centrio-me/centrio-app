@@ -1,8 +1,9 @@
-require('dotenv').config()
 
 const fs = require('fs')
 const path = require('path')
 const { app, ipcMain, BrowserWindow, protocol, Menu } = require('electron')
+// .env is for development only: an installed app must not take settings from whatever folder it was started in.
+if (!app.isPackaged) require('dotenv').config()
 
 // BUGFIX (Mac): голое Menu.setApplicationMenu(null) на macOS ломает
 // буфер обмена целиком — Cmd+C/Cmd+V (и остальные системные акселераторы)
@@ -121,8 +122,13 @@ if (process.platform === 'win32') {
 if (process.platform === 'linux') {
     // On Linux (especially VMs / Ubuntu without full GPU support) the GPU
     // sandbox can cause an immediate crash. Disable it for stability.
-    app.commandLine.appendSwitch('no-sandbox')
     app.commandLine.appendSwitch('disable-gpu-sandbox')
+    // SECURITY (audit 2026-12-07): the Chromium sandbox used to be switched off
+    // for every Linux install, so a bug in any messenger page or site a user
+    // adds ran with the user's full rights. The .deb sets up chrome-sandbox and
+    // an AppArmor profile at install time (electron-builder's after-install), so
+    // only the AppImage, which cannot ship a SUID helper, still runs without it.
+    if (process.env.APPIMAGE) app.commandLine.appendSwitch('no-sandbox')
 }
 // ─────────────────────────────────────────────────────────────────────────────
 

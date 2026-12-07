@@ -1,6 +1,7 @@
 'use strict'
 
 const { session } = require('electron')
+const { logUrl } = require('../utils/logUrl')
 const store = require('./store')
 const entitlement = require('./entitlement')
 const adblockLists = require('./adblockLists')
@@ -225,7 +226,7 @@ function applyToSession(sess) {
         }
         if (isEnabled() && !OWN_SOUND_RE.test(details.url)) {
             if (matchesBuiltInAdRules(details.url)) {
-                log.info(`[adblock] Blocking: ${details.url}`)
+                log.info(`[adblock] Blocking: ${logUrl(details.url)}`)
                 callback({ cancel: true })
                 return
             }
