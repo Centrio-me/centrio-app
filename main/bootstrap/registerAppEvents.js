@@ -115,6 +115,18 @@ function normalizePreloadPath(value) {
 let log
 try { log = require('electron-log') } catch { log = console }
 
+const { watchFirstLoad, noteLaunchVersion } = require('../services/stuck-tab')
+// Read and remembered once per launch: is this the first launch of the running version?
+let launchVersion = null
+function launchInfo(app) {
+    if (!launchVersion) {
+        const version = app.getVersion()
+        launchVersion = { ...noteLaunchVersion(store, version), version }
+        if (launchVersion.changed) log.info(`[stuck-tab] first launch of ${version} (was ${launchVersion.previous || 'unknown'})`)
+    }
+    return launchVersion
+}
+
 // Партиции, которым уже назначен permission-хендлер (см. BUGFIX про буфер
 // обмена в will-attach-webview ниже) — ставим один раз на сессию, а не на
 // каждый attach webview.
@@ -858,7 +870,8 @@ function startUnreadPolling(contents, getMainWindow) {
 }
 
 // Состояние входа: два одинаковых замера подряд (страницы входа и загрузки мигают), 'unknown' не отправляем.
-function startLoginStatePolling(contents, getMainWindow) {
+// onReading gets every reading as it is (main/services/stuck-tab.js waits for the first 'in' or 'out').
+function startLoginStatePolling(contents, getMainWindow, onReading = () => {}) {
     const messengerId = findMessengerIdForSession(contents.session)
     if (!messengerId) return
 
@@ -869,6 +882,7 @@ function startLoginStatePolling(contents, getMainWindow) {
 
     const handle = (value) => {
         if (value !== 'in' && value !== 'out' && value !== 'unknown') return
+        try { onReading(value) } catch {}
         if (value === candidate) candidateCount += 1
         else { candidate = value; candidateCount = 1 }
         if (candidateCount < 2 || value === 'unknown' || value === lastSent) return
@@ -1325,6 +1339,8 @@ function registerAppEvents({
             // patch+polling below to Yandex Messenger only.
             const messengerRecordForMediaDiag = findMessengerRecordForSession(contents.session)
             const isYandexMessengerWebview = !!(messengerRecordForMediaDiag && isYandexMessengerUrl(messengerRecordForMediaDiag.url))
+            // WhatsApp/Telegram stuck on their loading screen on the first launch of a new version are reloaded once
+            const stuckTab = watchFirstLoad(contents, { url: messengerRecordForMediaDiag && messengerRecordForMediaDiag.url, launch: () => launchInfo(app), log })
 
             let unreadPollingStarted = false
             let notifPollingStarted = false
@@ -1357,7 +1373,7 @@ function registerAppEvents({
                 if (!unreadPollingStarted) {
                     unreadPollingStarted = true
                     startUnreadPolling(contents, getMainWindow)
-                    startLoginStatePolling(contents, getMainWindow)
+                    startLoginStatePolling(contents, getMainWindow, stuckTab.onLoginState)
                 }
 
                 // Мини-плеер в правом сайдбаре ("играет ли сейчас медиа" +

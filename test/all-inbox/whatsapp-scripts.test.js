@@ -42,3 +42,65 @@ test('a video missing from WhatsApp answers "gone" at once', async () => {
 test('a video WhatsApp wants from the phone answers "gone: phone" when the wait ends with nothing', () => {
     assert.ok(wa.MEDIA('ABC').includes("mediaStage === 'NEED_POKE') return { gone: 'phone' }"))
 })
+
+// ── 3.16.1 (Oleg, 2026-12-07): chats missing from the list, and earlier messages that never came ──
+const { adapterFor } = require('../../renderer/all-inbox/adapters')
+const waList = adapterFor('https://web.whatsapp.com/')
+
+function listTitles(chats) {
+    const C = { Chat: { getModelsArray: () => chats }, Contact: { get: () => null } }
+    const sandbox = { window: { require: () => C }, document: { querySelectorAll: () => [] }, Date, Promise, Object, setTimeout }
+    sandbox.window.window = sandbox.window
+    return [...vm.runInNewContext(waList.LIST, sandbox)].map((c) => c.title)
+}
+
+test('a chat with someone not in the contacts is listed under the name they gave themselves, or the number', () => {
+    const chat = (user, server, contact, extra = {}) => ({ id: { _serialized: `${user}@${server}`, user, server }, t: 100, contact, ...extra })
+    assert.deepEqual(listTitles([
+        chat('79990001122', 'c.us', { name: 'Дарья' }),
+        chat('79990003344', 'c.us', { pushname: 'Олег' }),
+        chat('79990005566', 'c.us', {}),
+        chat('123456789012345', 'lid', { pushname: 'Мария' }),
+        chat('98765', 'lid', {}),
+    ]), ['Дарья', 'Олег', '+79990005566', 'Мария'])
+})
+
+function older({ held, limit, noEarlier = false }) {
+    const loads = []
+    const active = { id: { _serialized: 'chat@c.us' }, msgs: { msgLoadState: { noEarlierMsgs: noEarlier, isLoadingEarlierMsgs: false } } }
+    const C = { Chat: { getActive: () => active } }
+    // WhatsApp's loader takes { chat }: given the chat itself it throws (checked on WhatsApp Web, 2026-12-08)
+    const loader = { loadEarlierMsgs: (arg) => { if (!arg || arg.chat !== active) throw new TypeError('pendingInitialLoading'); loads.push(arg); return Promise.resolve([]) } }
+    const rows = Array.from({ length: held }, () => ({ scrollIntoView() {} }))
+    const sandbox = {
+        window: { require: (name) => (name === 'WAWebChatLoadMessages' ? loader : C), __ciWaLimit: limit == null ? undefined : { at: 'chat@c.us', n: limit } },
+        document: { querySelector: () => rows[0] || null, querySelectorAll: () => rows },
+        Promise,
+        Date,
+    }
+    sandbox.window.window = sandbox.window
+    const answer = vm.runInNewContext(wa.OLDER, sandbox)
+    return { answer, loads: loads.length, limit: sandbox.window.__ciWaLimit.n }
+}
+
+test('a scroll to the top shows more of what the page holds before asking WhatsApp for earlier messages', () => {
+    assert.deepEqual(older({ held: 300, limit: 120 }), { answer: true, loads: 0, limit: 200 })
+})
+
+test('once all the page holds is shown, WhatsApp loads earlier messages with its own command', () => {
+    assert.deepEqual(older({ held: 140, limit: 120 }), { answer: true, loads: 1, limit: 200 })
+})
+
+test('a chat whose whole history is loaded is not asked again', () => {
+    assert.deepEqual(older({ held: 40, limit: 120, noEarlier: true }), { answer: true, loads: 0, limit: 200 })
+})
+
+test('the read messages grow with each scroll to the top, up to a thousand', () => {
+    assert.equal(older({ held: 2000, limit: 1000 }).limit, 1000)
+    assert.ok(wa.CHAT.includes('rows.length - __waLimit(active).n'))
+})
+
+test('a chat opened with only its last messages asks WhatsApp for earlier ones at once', () => {
+    assert.ok(wa.CHAT.includes('active.msgs.length < 40) __waEarlier(active)'))
+    assert.ok(wa.CHAT.includes('L.loadEarlierMsgs({ chat: chat })'))
+})

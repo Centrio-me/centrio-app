@@ -9,6 +9,8 @@ const { withListMemo, resolveListAvatars } = require('./list-memo')
 const { mergeInbox, filterInbox } = require('./merge')
 const { attachPanelResize } = require('./panel-resize')
 const { createChatController, clickAt } = require('./chat-controller')
+const { createTabHomes } = require('./tab-home')
+const { loadingState } = require('./loading-state')
 const { sharedDrafts } = require('./drafts')
 const { kindFromSubtitle, createChannelMemory, withChannelKinds } = require('./channel-memory')
 const { createFolderBar, FOLDER_PREFIX } = require('./folders-ui')
@@ -42,6 +44,8 @@ const PATHS_KEY = 'centrio-all-inbox-paths'
 const WARM_CLASS = 'inbox-warm'
 const FILTERS = ['all', 'unread', 'personal', 'groups', 'channels']
 const SKELETON_ROWS = 9
+// the messengers whose loading is told in the list (loading-state.js)
+const LOADING_SAID_FOR = new Set(['whatsapp', 'telegram', 'max'])
 const SLIDE_MS = 260
 // the rows stay in their places while the mouse moves over the list; resting this long, it lets the list catch up
 const HOLD_IDLE_MS = 2500
@@ -190,12 +194,19 @@ function createAllInbox({ state, switchTab, tGet, ipcRenderer, canOpen, store = 
         lastListSig = ''
         render()
     }
+    // the chat each messenger's tab had open before ours was opened in it (tab-home.js)
+    const tabHomes = createTabHomes({ run: (id, code) => { const v = webviewOf(id); return v ? withTimeout(v.executeJavaScript(code).catch(() => null), READ_TIMEOUT_MS) : Promise.resolve(null) } })
     const chats = contentArea ? createChatController({ state, webviewOf: (id) => document.getElementById(`webview-${id}`), host: contentArea, ipcRenderer, onSubtitle, onClosed: () => { openToken++ },
         // the right chat not in the tab: it is opened again (chat-controller.js); the second time not by a remembered address
         onReopen: (chat, attempt) => bringTabToChat(chat, { forget: attempt > 1 }),
         // «Открыть в мессенджере» from a split: the messenger comes into the focused pane
         onOpenTab: (chat) => { if (state.splitMode) switchTab(chat.messengerId) },
-        onHidden: () => { unhostTabs(); activeId = ''; listEl.querySelectorAll('.ai-row.is-active').forEach((r) => r.classList.remove('is-active')) } }) : null
+        onHidden: (chat, why) => {
+            unhostTabs(); activeId = ''; listEl.querySelectorAll('.ai-row.is-active').forEach((r) => r.classList.remove('is-active'))
+            // the messenger's tab goes back to the chat it had open, unless the person goes on there with ours (tab-home.js)
+            if (chat && why === 'tab') tabHomes.letGo(chat.messengerId)
+            else if (chat) tabHomes.restore(chat.messengerId).catch(() => {})
+        } }) : null
 
     function webviewOf(messengerId) {
         return document.getElementById(`webview-${messengerId}`)
@@ -205,6 +216,29 @@ function createAllInbox({ state, switchTab, tGet, ipcRenderer, canOpen, store = 
     // reads in a row that came short, per tab (list-stability.js), and reads in a row on a sign-in page (signed-out.js)
     const shortReads = new Map()
     const signedOutReads = new Map()
+    // since when each messenger has been without any chats to show (loading-state.js)
+    const loadingSince = new Map()
+    // a messenger with no chats yet: «… загружается», later «… не отвечает» with «Перезагрузить», instead of nothing at all
+    function loadingOf(m, service) {
+        if (lastChats.has(m.id)) return { messenger: { ...m, service: services.get(m.id) || service || '' }, chats: lastChats.get(m.id) }
+        let known = service
+        if (!known) { try { known = adapterFor(m.url)?.id || '' } catch { known = '' } }
+        // only where the page tells for sure that it is signed out (main sign-in check): a VK or Instagram sign-in page
+        // it does not recognise would be said to «not answer»
+        if (!LOADING_SAID_FOR.has(known)) return null
+        if (!loadingSince.has(m.id)) loadingSince.set(m.id, Date.now())
+        const said = loadingState({ since: loadingSince.get(m.id), now: Date.now(), login: state.loginStates?.[m.id] })
+        // out of its account (a sign-in page): left out, as before
+        if (!said && state.loginStates?.[m.id] === 'out') return null
+        return { messenger: { ...m, service: known }, chats: [], loading: said || '' }
+    }
+    function reloadTab(id) {
+        try { webviewOf(id)?.reload() } catch {}
+        loadingSince.set(id, Date.now())
+        lastListSig = ''
+        sourcesEl.dataset.sig = ''
+        readAll()
+    }
     // the clock of MAX chats seen before, kept while MAX gives only the day (time-memory.js)
     const times = createTimeMemory()
     // avatars cross from each tab once per session (list-memo.js); per tab, as two Telegram accounts share chat keys
@@ -233,7 +267,8 @@ function createAllInbox({ state, switchTab, tGet, ipcRenderer, canOpen, store = 
                 // a tab reloading cannot say its address for a moment: its last chats stay (the list blinked)
                 try { url = view.getURL() } catch { return kept(m) }
                 const adapter = adapterFor(url)
-                if (!adapter) return null
+                // the page is not on its site yet (still starting, or stuck before it)
+                if (!adapter) return loadingOf(m)
                 // out of its account: its old chats are not shown as if all was well, the list says to sign in again
                 if (SIGNED_OUT[adapter.id]) {
                     const said = await withTimeout(view.executeJavaScript(SIGNED_OUT[adapter.id]).catch(() => null), READ_TIMEOUT_MS)
@@ -242,6 +277,7 @@ function createAllInbox({ state, switchTab, tGet, ipcRenderer, canOpen, store = 
                     // the very first read draws at once (see firstRead below): one clear sign-in page is enough there
                     if (s.signedOut || (said === true && !loadedOnce)) {
                         lastChats.delete(m.id)
+                        loadingSince.delete(m.id)
                         view.classList.remove(WARM_CLASS)
                         services.set(m.id, adapter.id)
                         return { messenger: { ...m, service: adapter.id }, chats: [], signedOut: true }
@@ -259,7 +295,10 @@ function createAllInbox({ state, switchTab, tGet, ipcRenderer, canOpen, store = 
                 // an empty, broken or suddenly short answer does not wipe the chats shown (list-stability.js)
                 const taken = acceptChats(lastChats.get(m.id), chats, shortReads.get(m.id) || 0)
                 shortReads.set(m.id, taken.strikes)
+                // nothing ever came from it: it is said to be loading, not left out
+                if (!lastChats.has(m.id) && !(Array.isArray(taken.chats) && taken.chats.length)) return loadingOf(m, adapter.id)
                 if (!Array.isArray(taken.chats)) return kept(m)
+                loadingSince.delete(m.id)
                 lastChats.set(m.id, taken.chats)
                 services.set(m.id, adapter.id)
                 return { messenger: { ...m, service: adapter.id }, chats: taken.chats }
@@ -357,9 +396,9 @@ function createAllInbox({ state, switchTab, tGet, ipcRenderer, canOpen, store = 
             c.id === activeId ? 1 : 0].join('|')
     }
 
-    function skeleton() {
+    function skeleton(rows = SKELETON_ROWS) {
         const frag = document.createDocumentFragment()
-        for (let i = 0; i < SKELETON_ROWS; i++) {
+        for (let i = 0; i < rows; i++) {
             const row = el('div', 'ai-row is-skeleton')
             row.style.setProperty('--w1', `${45 + (i * 17) % 35}%`)
             row.style.setProperty('--w2', `${60 + (i * 23) % 30}%`)
@@ -375,8 +414,9 @@ function createAllInbox({ state, switchTab, tGet, ipcRenderer, canOpen, store = 
     function renderSources(all) {
         const present = sources.map((src) => src.messenger)
         const off = signedOutIds()
+        const waiting = new Map(sources.filter((s) => s.loading).map((s) => [s.messenger.id, s.loading]))
         if (source && !present.some((m) => m.id === source)) source = ''
-        const sig = present.map((m) => m.id + ':' + (off.has(m.id) ? 'off' : '') + all.filter((c) => c.messengerId === m.id && c.unread > 0 && !c.muted).length).join('|') + '#' + source
+        const sig = present.map((m) => m.id + ':' + (off.has(m.id) ? 'off' : '') + (waiting.get(m.id) || '') + all.filter((c) => c.messengerId === m.id && c.unread > 0 && !c.muted).length).join('|') + '#' + source
         if (sourcesEl.dataset.sig === sig) return
         sourcesEl.dataset.sig = sig
         sourcesEl.replaceChildren()
@@ -393,6 +433,9 @@ function createAllInbox({ state, switchTab, tGet, ipcRenderer, canOpen, store = 
                 b.append(img)
             }
             b.append(el('span', 'ai-src-name', m.name))
+            // still loading: a turning ring; not answering: «!»
+            if (waiting.get(m.id) === 'loading') b.append(el('span', 'ai-src-spin'))
+            else if (waiting.get(m.id) === 'stuck') { b.classList.add('is-stuck'); b.append(el('span', 'ai-src-warn', '!')) }
             const unread = all.filter((c) => c.messengerId === m.id && c.unread > 0 && !c.muted).length
             if (unread) b.append(el('span', 'ai-src-dot', unread > 99 ? '99+' : String(unread)))
             b.addEventListener('click', () => {
@@ -458,6 +501,33 @@ function createAllInbox({ state, switchTab, tGet, ipcRenderer, canOpen, store = 
         go.type = 'button'
         go.addEventListener('click', () => switchTab(m.id))
         box.append(go)
+        return box
+    }
+
+    // «WhatsApp загружается…» (several at once in one card) / «WhatsApp не отвечает · Перезагрузить» at the top of the list, in
+    // the messenger's colour. Drawn once other chats are there: at start-up the shimmering rows and the buttons' rings say it
+    function loadingNotice(srcs) {
+        const m = srcs[0].messenger
+        const stuck = srcs[0].loading === 'stuck'
+        const box = el('div', `ai-notice ai-loading${stuck ? ' is-stuck' : ''}`)
+        box.dataset.service = srcs.length === 1 ? m.service || '' : ''
+        box.setAttribute('role', 'status')
+        const logo = el('div', 'ai-loading-logo')
+        if (m.icon) { const img = el('img'); img.src = m.icon; img.alt = ''; logo.append(img) }
+        const words = el('div', 'ai-loading-words')
+        const names = srcs.map((s) => s.messenger.name).join(', ')
+        const title = stuck ? t('notAnswering', '{name} не отвечает').replace('{name}', m.name)
+            : srcs.length === 1 ? t('loadingTitle', '{name} загружается…').replace('{name}', m.name) : t('loadingMany', 'Загружаются: {names}').replace('{names}', names)
+        words.append(el('div', 'ai-loading-title', title),
+            el('div', 'ai-loading-text', stuck ? t('notAnsweringText', 'Вкладка зависла на загрузке') : t('loadingText', 'Чаты появятся здесь через пару секунд')))
+        if (srcs.length > 1) words.firstChild.title = names
+        box.append(logo, words)
+        if (stuck) {
+            const again = el('button', 'ai-loading-btn', t('reload', 'Перезагрузить'))
+            again.type = 'button'
+            again.addEventListener('click', () => reloadTab(m.id))
+            box.append(again)
+        }
         return box
     }
 
@@ -530,9 +600,12 @@ function createAllInbox({ state, switchTab, tGet, ipcRenderer, canOpen, store = 
         drawnChats = shown
         // messengers out of their account say so at the top of the list, with the way to sign in again
         const off = sources.filter((s) => s.signedOut && (!source || s.messenger.id === source)).map((s) => s.messenger)
+        // messengers still loading or not answering, under them
+        const waiting = sources.filter((s) => s.loading && (!source || s.messenger.id === source))
         // the list is drawn again only when something in it changed: no blinking pictures, hover and scroll stay
         const sigs = shown.map(rowSig)
-        const sig = sigs.join(';') + '#' + loadedOnce + '#' + (list.length > shown.length ? list.length : '') + '#' + off.map((m) => m.id).join(',')
+        const sig = sigs.join(';') + '#' + loadedOnce + '#' + (list.length > shown.length ? list.length : '') + '#' + off.map((m) => m.id).join(',') +
+            '#' + waiting.map((s) => s.messenger.id + ':' + s.loading).join(',')
         if (sig === lastListSig) return
         lastListSig = sig
         const keepScroll = listEl.scrollTop
@@ -542,9 +615,14 @@ function createAllInbox({ state, switchTab, tGet, ipcRenderer, canOpen, store = 
         quietOnce = false
         listEl.replaceChildren()
         for (const m of off) listEl.append(signedOutNotice(m))
+        for (const s of waiting) if (s.loading === 'stuck') listEl.append(loadingNotice([s]))
+        const loadingNow = waiting.filter((s) => s.loading === 'loading')
+        if (loadingNow.length && list.length) listEl.append(loadingNotice(loadingNow))
         if (!list.length) rowCache = new Map()
-        if (!list.length && !loadedOnce) { listEl.append(skeleton()); return }
+        // the chats still on their way: rows that shimmer where they will be
+        if (!list.length && (!loadedOnce || waiting.some((s) => s.loading === 'loading'))) { listEl.append(skeleton(waiting.length ? 3 : SKELETON_ROWS)); return }
         if (!list.length) {
+            if (waiting.length) return
             if (off.length && source) return
             listEl.append(emptyNotice(query.trim()))
             return
@@ -641,7 +719,10 @@ function createAllInbox({ state, switchTab, tGet, ipcRenderer, canOpen, store = 
             const path = await run(adapter.PATH)
             if (path) { paths[chat.id] = path; writeStorage(PATHS_KEY, JSON.stringify(paths)) }
         })
+        // the chat the tab has open now is noted before ours is opened in it, to be put back when ours closes (tab-home.js)
+        const noted = tabHomes.remember(chat.messengerId, adapter)
         await new Promise((r) => setTimeout(r, TAB_SETTLE_MS))
+        await noted
         if (stale()) return
         const brought = await bringTabToChat(chat, { stale })
         if (stale()) return
