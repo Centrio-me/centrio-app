@@ -13,6 +13,9 @@ const { sharedDrafts } = require('./drafts')
 const { kindFromSubtitle, createChannelMemory, withChannelKinds } = require('./channel-memory')
 const { createFolderBar, FOLDER_PREFIX } = require('./folders-ui')
 const { attachFolderRail } = require('./folder-rail')
+const { acceptChats, holdOrder } = require('./list-stability')
+const { createTimeMemory } = require('./time-memory')
+const { SIGNED_OUT, nextSignedOut } = require('./signed-out')
 
 // remembered channels (MAX does not mark them in its list): a small JSON in this computer's local storage
 const channelMemory = createChannelMemory({
@@ -40,6 +43,8 @@ const WARM_CLASS = 'inbox-warm'
 const FILTERS = ['all', 'unread', 'personal', 'groups', 'channels']
 const SKELETON_ROWS = 9
 const SLIDE_MS = 260
+// the rows stay in their places while the mouse moves over the list; resting this long, it lets the list catch up
+const HOLD_IDLE_MS = 2500
 const ICONS = {
     sent: '<svg width="15" height="11" viewBox="0 0 15 11" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 6l3 3 6.5-7.5"/></svg>',
     read: '<svg width="17" height="11" viewBox="0 0 17 11" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 6l3 3 6.5-7.5M8 8.6l.9.9 6.5-7.5"/></svg>',
@@ -197,6 +202,11 @@ function createAllInbox({ state, switchTab, tGet, ipcRenderer, canOpen, store = 
     }
 
     let lastReadAt = 0
+    // reads in a row that came short, per tab (list-stability.js), and reads in a row on a sign-in page (signed-out.js)
+    const shortReads = new Map()
+    const signedOutReads = new Map()
+    // the clock of MAX chats seen before, kept while MAX gives only the day (time-memory.js)
+    const times = createTimeMemory()
     // avatars cross from each tab once per session (list-memo.js); per tab, as two Telegram accounts share chat keys
     const listSessions = new Map()
     const listAvatars = new Map()
@@ -224,6 +234,19 @@ function createAllInbox({ state, switchTab, tGet, ipcRenderer, canOpen, store = 
                 try { url = view.getURL() } catch { return kept(m) }
                 const adapter = adapterFor(url)
                 if (!adapter) return null
+                // out of its account: its old chats are not shown as if all was well, the list says to sign in again
+                if (SIGNED_OUT[adapter.id]) {
+                    const said = await withTimeout(view.executeJavaScript(SIGNED_OUT[adapter.id]).catch(() => null), READ_TIMEOUT_MS)
+                    const s = nextSignedOut(signedOutReads.get(m.id) || 0, typeof said === 'boolean' ? said : null)
+                    signedOutReads.set(m.id, s.streak)
+                    // the very first read draws at once (see firstRead below): one clear sign-in page is enough there
+                    if (s.signedOut || (said === true && !loadedOnce)) {
+                        lastChats.delete(m.id)
+                        view.classList.remove(WARM_CLASS)
+                        services.set(m.id, adapter.id)
+                        return { messenger: { ...m, service: adapter.id }, chats: [], signedOut: true }
+                    }
+                }
                 // MAX walks its list through only while the person is not looking at that tab
                 const script = typeof adapter.listScript === 'function' ? adapter.listScript({ sweep: state.activeTabId !== m.id }) : adapter.LIST
                 const raw = await withTimeout(view.executeJavaScript(withListMemo(script, listSessionOf(m.id))).catch(() => null), READ_TIMEOUT_MS)
@@ -233,10 +256,13 @@ function createAllInbox({ state, switchTab, tGet, ipcRenderer, canOpen, store = 
                 // a messenger that was never opened since start-up does not start in a page without layout
                 // (Telegram waits for a frame to draw): it gets an invisible layout until its chats show up
                 view.classList.toggle(WARM_CLASS, !(Array.isArray(chats) && chats.length))
-                if (!Array.isArray(chats) || (!chats.length && lastChats.get(m.id)?.length)) return kept(m)
-                lastChats.set(m.id, chats)
+                // an empty, broken or suddenly short answer does not wipe the chats shown (list-stability.js)
+                const taken = acceptChats(lastChats.get(m.id), chats, shortReads.get(m.id) || 0)
+                shortReads.set(m.id, taken.strikes)
+                if (!Array.isArray(taken.chats)) return kept(m)
+                lastChats.set(m.id, taken.chats)
                 services.set(m.id, adapter.id)
-                return { messenger: { ...m, service: adapter.id }, chats }
+                return { messenger: { ...m, service: adapter.id }, chats: taken.chats }
             })
             // each answer is drawn as soon as it comes (one frame for answers that come together)
             const order = shownMessengers.map((m) => m.id)
@@ -249,11 +275,14 @@ function createAllInbox({ state, switchTab, tGet, ipcRenderer, canOpen, store = 
                 sources.sort((a, b) => order.indexOf(a.messenger.id) - order.indexOf(b.messenger.id))
                 render()
             }
+            // the very first read draws once, when every messenger has answered (or given up): drawn answer by answer, the list
+            // grew from 52 chats to over a thousand in jumps and its rows changed places under the mouse (3.15.3)
+            const firstRead = !loadedOnce
             await Promise.all(jobs.map((job, i) => job.then((r) => {
                 const id = order[i]
                 pendingIds.delete(id)
                 if (r) got.set(id, r)
-                if (!frame) frame = requestAnimationFrame(draw)
+                if (!frame && !firstRead) frame = requestAnimationFrame(draw)
             })))
             if (frame) cancelAnimationFrame(frame)
             sources = order.map((id) => got.get(id)).filter(Boolean)
@@ -340,19 +369,22 @@ function createAllInbox({ state, switchTab, tGet, ipcRenderer, canOpen, store = 
         return frag
     }
 
+    const signedOutIds = () => new Set(sources.filter((s) => s.signedOut).map((s) => s.messenger.id))
+
     // one round button per messenger tab: the list can be narrowed to it
     function renderSources(all) {
         const present = sources.map((src) => src.messenger)
+        const off = signedOutIds()
         if (source && !present.some((m) => m.id === source)) source = ''
-        const sig = present.map((m) => m.id + ':' + all.filter((c) => c.messengerId === m.id && c.unread > 0 && !c.muted).length).join('|') + '#' + source
+        const sig = present.map((m) => m.id + ':' + (off.has(m.id) ? 'off' : '') + all.filter((c) => c.messengerId === m.id && c.unread > 0 && !c.muted).length).join('|') + '#' + source
         if (sourcesEl.dataset.sig === sig) return
         sourcesEl.dataset.sig = sig
         sourcesEl.replaceChildren()
         sourcesEl.hidden = present.length < 2
         for (const m of present) {
-            const b = el('button', `ai-src${source === m.id ? ' is-on' : ''}${source && source !== m.id ? ' is-dim' : ''}`)
+            const b = el('button', `ai-src${source === m.id ? ' is-on' : ''}${source && source !== m.id ? ' is-dim' : ''}${off.has(m.id) ? ' is-off' : ''}`)
             b.type = 'button'
-            b.title = m.name
+            b.title = off.has(m.id) ? t('signedOutChip', '{name}: нужно войти в аккаунт заново').replace('{name}', m.name) : m.name
             b.setAttribute('aria-pressed', String(source === m.id))
             if (m.icon) {
                 const img = el('img'); img.src = m.icon; img.alt = ''
@@ -389,12 +421,69 @@ function createAllInbox({ state, switchTab, tGet, ipcRenderer, canOpen, store = 
         if (before !== drawLimit) { quietOnce = true; render() }
     }, { passive: true })
 
+    // While the mouse moves over the list its rows keep their places (a chat lifted by a new message moved the row the
+    // person was about to click, 3.15.3); resting a moment, or leaving the list, lets it catch up — sliding into place
+    let drawnChats = []
+    const hold = { on: false, rows: null, key: '', limit: 0, timer: null }
+    function releaseHold() {
+        clearTimeout(hold.timer)
+        hold.timer = null
+        if (!hold.on) return
+        hold.on = false
+        hold.rows = null
+        lastListSig = ''
+        render()
+    }
+    function keepHold() {
+        if (!hold.on) {
+            hold.on = true
+            hold.rows = drawnChats.slice()
+            hold.key = drawnFor
+            hold.limit = drawLimit
+        }
+        clearTimeout(hold.timer)
+        hold.timer = setTimeout(releaseHold, HOLD_IDLE_MS)
+    }
+    listEl.addEventListener('pointermove', keepHold, { passive: true })
+    listEl.addEventListener('pointerleave', releaseHold)
+    listEl.addEventListener('wheel', keepHold, { passive: true })
+
+    // «WhatsApp вышел из аккаунта»: instead of its old chats, a line that says so and opens it to sign in again
+    function signedOutNotice(m) {
+        const box = el('div', 'ai-notice is-signed-out')
+        box.setAttribute('role', 'status')
+        if (m.icon) { const img = el('img', 'ai-notice-icon'); img.src = m.icon; img.alt = ''; box.append(img) }
+        box.append(el('span', 'ai-notice-text', t('signedOut', '«{name}» вышел из аккаунта: его чаты не обновляются').replace('{name}', m.name)))
+        const go = el('button', 'ai-notice-btn', t('signIn', 'Войти'))
+        go.type = 'button'
+        go.addEventListener('click', () => switchTab(m.id))
+        box.append(go)
+        return box
+    }
+
+    // an empty list says why: a search that found nothing, a messenger with nothing in this filter, or nothing at all
+    function emptyNotice(asked) {
+        const box = el('div', 'ai-empty')
+        const named = source && sources.find((s) => s.messenger.id === source)?.messenger
+        if (asked) box.textContent = t('nothingFound', 'Ничего не найдено по запросу «{q}»').replace('{q}', asked)
+        else if (named) box.textContent = t('emptySource', 'В «{name}» здесь пока пусто').replace('{name}', named.name)
+        else box.textContent = sources.length ? t('empty', 'Здесь пока пусто') : t('noSources', 'Откройте Telegram, WhatsApp, MAX или ВКонтакте: их чаты появятся здесь')
+        // one messenger chosen (its button may have scrolled out of sight): the way back to all of them
+        if (named) {
+            const all = el('button', 'ai-empty-btn', t('allSources', 'Показать все мессенджеры'))
+            all.type = 'button'
+            all.addEventListener('click', () => { source = ''; writeStorage(SOURCE_KEY, source); lastListSig = ''; quietOnce = true; render() })
+            box.append(document.createElement('br'), all)
+        }
+        return box
+    }
+
     function render() {
         const query = searchEl ? searchEl.value : ''
         const viewKey = [filter, query, source].join('|')
         if (viewKey !== drawnFor) { drawnFor = viewKey; drawLimit = DRAW_PAGE }
         const known = withChannelKinds(sources, channelMemory)
-        const all = mergeInbox(known, Date.now())
+        const all = mergeInbox(known, Date.now(), {}, times)
         const chatIds = folderBar ? folderBar.chatsOf(filter) : null
         // «Неотсортированные»: the chats in none of the person's folders
         const sorted = folderBar ? folderBar.sortedIds() : new Set()
@@ -434,10 +523,16 @@ function createAllInbox({ state, switchTab, tGet, ipcRenderer, canOpen, store = 
 
         // only the first rows are drawn; more come as the list is scrolled down (3.8.3: with every chat of every
         // messenger listed, drawing them all on each update stalled typing)
-        const shown = list.slice(0, drawLimit)
+        let shown = list.slice(0, drawLimit)
+        // the mouse over the list: the rows keep their places, with fresh contents (list-stability.js); a new filter,
+        // search or messenger is the person's own change and is drawn at once
+        if (hold.on && hold.rows && hold.key === viewKey) shown = holdOrder(list, hold.rows, drawLimit > hold.limit ? drawLimit : hold.rows.length)
+        drawnChats = shown
+        // messengers out of their account say so at the top of the list, with the way to sign in again
+        const off = sources.filter((s) => s.signedOut && (!source || s.messenger.id === source)).map((s) => s.messenger)
         // the list is drawn again only when something in it changed: no blinking pictures, hover and scroll stay
         const sigs = shown.map(rowSig)
-        const sig = sigs.join(';') + '#' + loadedOnce + '#' + (list.length > shown.length ? list.length : '')
+        const sig = sigs.join(';') + '#' + loadedOnce + '#' + (list.length > shown.length ? list.length : '') + '#' + off.map((m) => m.id).join(',')
         if (sig === lastListSig) return
         lastListSig = sig
         const keepScroll = listEl.scrollTop
@@ -446,16 +541,12 @@ function createAllInbox({ state, switchTab, tGet, ipcRenderer, canOpen, store = 
         if (!quietOnce) for (const r of listEl.querySelectorAll('.ai-row[data-id]')) before.set(r.dataset.id, r.getBoundingClientRect().top)
         quietOnce = false
         listEl.replaceChildren()
+        for (const m of off) listEl.append(signedOutNotice(m))
         if (!list.length) rowCache = new Map()
         if (!list.length && !loadedOnce) { listEl.append(skeleton()); return }
         if (!list.length) {
-            // a search that found nothing says so, not that there are no chats at all
-            const asked = query.trim()
-            listEl.append(el('div', 'ai-empty', asked
-                ? t('nothingFound', 'Ничего не найдено по запросу «{q}»').replace('{q}', asked)
-                : sources.length
-                ? t('empty', 'Здесь пока пусто')
-                : t('noSources', 'Откройте Telegram, WhatsApp, MAX или ВКонтакте: их чаты появятся здесь')))
+            if (off.length && source) return
+            listEl.append(emptyNotice(query.trim()))
             return
         }
         // a chat that did not change keeps its row (and its decoded picture); only changed ones are built again
