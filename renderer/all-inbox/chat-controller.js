@@ -28,6 +28,8 @@ const AWAY_POLL_MS = 6000
 const READ_TIMEOUT_MS = 2500
 // a group with topics: how often the list of topics is asked again (new messages move the unread counts)
 const TOPICS_EVERY_MS = 25 * 1000
+// a new topic or a new name: Telegram answers within seconds
+const TOPIC_EDIT_TIMEOUT_MS = 20 * 1000
 const OLDER_THROTTLE_MS = 1500
 // the «down» button: the page is sent to its newest message at most this many times, this far apart
 const BOTTOM_TRIES = 5
@@ -171,6 +173,24 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
             const ok = await run(w, current.adapter.OPEN_TOPIC(id))
             if (ok === true) { current.topicAt = 0; poll() }
         },
+        // a new topic or a new name for one (Telegram): asked of Telegram's own API in the tab; a new topic is opened
+        // at once. Resolves { ok, error } for the view to say what happened
+        canTopicEdit: () => !!(current && typeof current.adapter.TOPIC_EDIT === 'function' && current.topicRights !== false),
+        onTopicEdit: async (op, id, title) => {
+            const w = tab()
+            const cur = current
+            if (!w || !cur || typeof cur.adapter.TOPIC_EDIT !== 'function') return { ok: false, error: 'nochat' }
+            const got = await run(w, cur.adapter.TOPIC_EDIT(op, id, title), TOPIC_EDIT_TIMEOUT_MS)
+            const res = got && typeof got === 'object' ? got : { ok: false, error: 'failed' }
+            if (res.ok && current === cur) {
+                cur.topicAt = 0
+                if (op === 'create' && res.id) await run(w, cur.adapter.OPEN_TOPIC(String(res.id)))
+                // Telegram draws the new topic in its list a moment later: the list is asked again then
+                setTimeout(() => { if (current === cur) { cur.topicAt = 0; poll() } }, 1500)
+                poll()
+            }
+            return res
+        },
         // the card of the open channel or group (Telegram): what it is, its people, its description, its link
         canInfo: () => !!(current && typeof current.adapter.INFO === 'string'),
         onInfo: async () => {
@@ -181,11 +201,18 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         // a document of a message, taken from the tab by the messenger's own downloader (Telegram); other messengers
         // have no way yet and the card opens the tab as before
         canFile: () => !!(current && typeof current.adapter.FILE === 'function'),
-        onFile: async (id) => {
+        onFile: async (id, m) => {
             const w = tab()
             if (!w || !current || typeof current.adapter.FILE !== 'function') return null
             const got = await withTimeout(w.executeJavaScript(current.adapter.FILE(String(id).split('+')[0])).catch(() => null), MEDIA_TIMEOUT_MS)
-            return got && typeof got.data === 'string' && FILE_DATA.test(got.data) ? { data: got.data, name: String(got.name || '') } : null
+            if (got && typeof got.data === 'string' && FILE_DATA.test(got.data)) return { data: got.data, name: String(got.name || '') }
+            // one's own file sent from here: MAX gives nothing back for it until its page is loaded again (3.15.1, Oleg:
+            // «свой отправленный PDF: "скачиваю" и ничего») — it is opened from this computer, where it was sent from
+            if (m && m.out && m.name) {
+                const own = await ipcRenderer.invoke('all-inbox:sent-file', String(m.name)).catch(() => null)
+                if (own && typeof own.data === 'string' && FILE_DATA.test(own.data)) return { data: own.data, name: String(own.name || m.name) }
+            }
+            return null
         },
         onPicture: async (key) => {
             const w = tab()
@@ -261,7 +288,7 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
             if (missingImages(data.messages, cur.images)) cur.script = withImageMemo(cur.adapter.CHAT, newSession())
             // the page keeps only a window of the history: what was read before and lies outside it stays (history-memory.js)
             // a photo keeps the largest box it has had: the feed does not jump when the page measures it again (media-size-memory.js)
-            cur.history = mergeHistory(cur.history || [], keepMediaSizes(cur.history || [], data.messages))
+            cur.history = mergeHistory(cur.history || [], keepMediaSizes(cur.history || [], data.messages), { atEnd: data.atEnd === true })
             lastRows = buildTimeline(resolveImages(cur.history, current.images), Date.now())
             redraw()
             // a group with topics: the list of topics is asked now and then, and the chips show which one is open
@@ -270,6 +297,11 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
                     cur.topicsAsked = true
                     cur.topicAt = Date.now()
                     run(w, cur.adapter.TOPICS, READ_TIMEOUT_MS * 3).then((list) => { cur.topicsAsked = false; if (current === cur && Array.isArray(list)) { cur.topics = list; view.setTopics(list, cur.topicNow || '') } })
+                }
+                // may the person make and rename topics here: asked once for the chat (null: cannot be told, the buttons stay)
+                if (cur.topicRights === undefined && typeof cur.adapter.TOPIC_RIGHTS === 'string') {
+                    cur.topicRights = null
+                    run(w, cur.adapter.TOPIC_RIGHTS, READ_TIMEOUT_MS).then((yes) => { if (current === cur) { cur.topicRights = yes === false ? false : yes === true ? true : null; if (cur.topics) view.setTopics(cur.topics, cur.topicNow || '', true) } })
                 }
                 cur.topicNow = data.topic || ''
                 if (cur.topics) view.setTopics(cur.topics, cur.topicNow)
@@ -359,6 +391,17 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         } catch { return false }
         await wait(TYPE_SETTLE_MS)
         return true
+    }
+
+    // the field's text selected and the words pasted in its place; true when the field took them
+    async function pasteAt(w, point, script) {
+        clickAt(w, point)
+        await wait(FOCUS_SETTLE_MS)
+        selectAll(w)
+        await wait(TYPE_SETTLE_MS)
+        const took = (await run(w, script)) === true
+        if (took) await wait(TYPE_SETTLE_MS)
+        return took
     }
 
     // Telegram and MAX: bold, italic, underline and strikethrough typed with the messenger's own keys, run by run — the
@@ -528,7 +571,12 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
             if (await openMessageMenu(w, id) && await run(w, cur.adapter.MENU_ITEM('Редактировать'))) {
                 await wait(FOCUS_SETTLE_MS * 3)
                 const point = await run(w, cur.adapter.COMPOSER)
-                ok = !!point && typeof point.x === 'number' && await typeAt(w, point, text)
+                // words of several lines go in as one paste where the messenger takes it: a typed line break saved MAX's
+                // edit after the first paragraph (Oleg, 3.15.1)
+                const runs = runsOf(text)
+                const pasted = !!point && typeof point.x === 'number' && /\n/.test(text) && typeof cur.adapter.PASTE_TEXT === 'function'
+                    && !runs.some((r) => r.marks.length) && await pasteAt(w, point, cur.adapter.PASTE_TEXT(runs.map((r) => r.text).join('')))
+                ok = pasted || (!!point && typeof point.x === 'number' && await typeAt(w, point, text))
                 if (ok) pressEnter(w)
             } else pressEscape(w)
             // the field still in editing after a few looks means the messenger did not take the words (too long, an error):

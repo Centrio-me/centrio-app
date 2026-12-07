@@ -12,6 +12,7 @@ const { vkChat } = require('./vk')
 const { instagramChat } = require('./instagram')
 const { visiblePoint } = require('../../shared/visible-point')
 const { textWithEmoji, topicTitleOf } = require('./tg-topic-row')
+const { TOPIC_EDIT_HELPER } = require('./tg-topic-edit')
 // the name of a topic with its emoji and without the time of its last message (tg-topic-row.js)
 const TOPIC_HELPER = `
 ${textWithEmoji.toString()}
@@ -681,6 +682,15 @@ const telegram = {
             })();
         });
     })()`,
+    // a new topic, or a new name for one, through Telegram's own API in the tab (3.15.1, Oleg: «нельзя создать или
+    // переименовать тему»); see tg-topic-edit.js. Resolves { ok, id } or { ok: false, error }
+    TOPIC_EDIT: (op, thread, title) => `(function () {${TOPIC_EDIT_HELPER}
+        return tgTopicEdit(${JSON.stringify(op === 'create' ? 'create' : 'rename')}, ${JSON.stringify(String(thread || '').replace(/[^0-9]/g, ''))}, ${JSON.stringify(String(title || '').slice(0, 256))});
+    })()`,
+    // may the person make topics in the open group: true / false / null (cannot be told)
+    TOPIC_RIGHTS: `(function () {${TOPIC_EDIT_HELPER}
+        return tgTopicRights();
+    })()`,
     // one topic of the open group with topics, or (no id) all of them together as before
     OPEN_TOPIC: (thread) => `(function () {
         var chat = window.appImManager && appImManager.chat;
@@ -767,7 +777,7 @@ function __mxFind(id) { var all = __mxAll(); for (var i = 0; i < all.length; i++
 `
 
 const max = {
-    CHAT: `(function () {${AVATAR_HELPER}${IMAGE_HELPER}${MAX_ID_HELPER}${LIMIT_HELPER}
+    CHAT: `(function () {${AVATAR_HELPER}${IMAGE_HELPER}${MAX_ID_HELPER}${LIMIT_HELPER}${TOPIC_HELPER}
         var chat = document.querySelector('.openedChat');
         if (!chat) return { title: '', subtitle: '', messages: [], none: true };
         // while photos are warmed up the tab shows an earlier part of the chat: this read gives nothing, the last one stays
@@ -799,6 +809,12 @@ const max = {
                 var w = wrappers[k];
                 var id = w.__ciId || __mxKey(w);
                 var textEl = w.querySelector('span.text[data-message-markup]');
+                // a message of emoji alone: MAX draws it big in its own block (div.emojis), its emoji are pictures with the
+                // emoji as alt — they are its text, not a photo (owner 2026-12-07: a smiley showed «Нажмите, чтобы открыть фото»)
+                var emojisEl = !textEl ? w.querySelector('.emojis[data-message-markup]') : null;
+                var emojiText = emojisEl ? textWithEmoji(emojisEl).replace(/\\s+/g, '') : '';
+                // a sticker: its picture (an image, or the frame of an animated one drawn on a canvas)
+                var stickerEl = w.querySelector('.contentWithMeta > .sticker, div.sticker');
                 var times = w.querySelectorAll('.text, .time');
                 var time = '';
                 for (var t = times.length - 1; t >= 0; t--) { var v = __ciText(times[t]); var tm = /^(?:ред\\.\\s*)?(\\d{1,2}:\\d{2})$/.exec(v); if (tm) { time = tm[1]; break; } }
@@ -809,7 +825,7 @@ const max = {
                 var photo = null;
                 for (var p = 0; p < pics.length; p++) {
                     var pic = pics[p];
-                    if (/avatar/i.test(pic.className) || pic.closest('.link, .mark, [class*=reaction]')) continue;
+                    if (/avatar/i.test(pic.className) || pic.closest('.link, .mark, [class*=reaction], .emojis, .sticker, .animoji, [data-lexical-animoji], span.text, .videoMessage')) continue;
                     // a photo further up is not loaded yet (MAX loads them when they come into view): it counts all the same
                     var inMedia = !!pic.closest('[class*=media], [class*=grid], [class*=photo]');
                     if (pic.naturalWidth > 40 || (inMedia && !pic.naturalWidth && /^https?:/i.test(pic.src))) { photo = pic; break; }
@@ -857,21 +873,45 @@ const max = {
                         if (!photo) photo = tiles[0].querySelector('img') || null;
                     }
                 }
-                var text = textEl ? __ciText(textEl) : '';
+                var text = textEl ? __ciText(textEl) : emojiText;
                 var kind = contactBox ? 'contact' : (album || gridPic) ? 'photo' : photo ? 'photo' : (w.querySelector('audio, [class*=voice], [class*=attachAudio]') ? 'voice' : (w.querySelector('[class*=fileIcon], [class*=document]') ? 'file' : 'text'));
+                var stickerPic = '';
+                if (stickerEl && !album && !gridPic && !photo) {
+                    kind = 'sticker';
+                    var sImg = stickerEl.querySelector('img');
+                    var sCanvas = !sImg ? stickerEl.querySelector('canvas') : null;
+                    if (sImg && (sImg.naturalWidth || /^https?:/i.test(sImg.src))) stickerPic = __ciPicture('mxs' + id, sImg);
+                    else if (sCanvas && sCanvas.width) {
+                        // an animated sticker: its first drawn frame is kept, so the picture does not change with every read
+                        var sMemo = window.__ciMxSticker || (window.__ciMxSticker = {});
+                        if (!sMemo[id]) { try { var sUrl = sCanvas.toDataURL('image/png'); if (sUrl.length > 2000) sMemo[id] = sUrl; } catch (e) {} }
+                        stickerPic = sMemo[id] || '';
+                    }
+                }
                 // a video: one tile holding MAX's player, or a round video message (MAX draws its frame on a canvas)
                 var videoEl = !album && tiles.length === 1 ? tiles[0].querySelector('video') : null;
-                var roundCanvas = !contactBox && !album && !gridPic ? w.querySelector('div.videoMessage canvas') : null;
+                // a round video message: MAX draws it in div.videoMessage — its frame on a canvas once it plays, before that
+                // its small preview as the background of its button (button.video); with its words shown MAX draws a small
+                // picture (an img) in its place, which is not a photo either
+                var roundEl = !contactBox && !album && !gridPic ? w.querySelector('div.videoMessage') : null;
+                var roundCanvas = roundEl ? (roundEl.querySelector('canvas') || roundEl) : null;
                 var roundPic = '';
-                if (roundCanvas) {
+                if (roundEl) {
                     // MAX draws the frame of a round message only once it plays: before that the canvas is empty and its
-                    // copy was a black oval (owner 2026-11-13) — an empty one gives no picture, the message shows as a video
-                    // card that plays in our window; a poster of its player, if there is one, is the picture instead
+                    // copy was a black oval (owner 2026-11-13) — an empty one gives no picture; the preview MAX shows
+                    // stands in instead (Oleg, 3.15.1: «кружочки без превью»)
                     try {
-                        var rv = roundCanvas.closest('div.videoMessage').querySelector('video');
+                        var rv = roundEl.querySelector('video');
                         var kept = (window.__ciMxRoundPic || {})[id];
+                        var rBtn = roundEl.querySelector('button.video');
+                        var rBg = rBtn ? /url\\(["']?([^"')]+)/.exec(rBtn.style.backgroundImage || '') : null;
+                        var rImg = roundEl.querySelector('img');
                         if (kept) roundPic = kept;
+                        else if (rImg && (rImg.naturalWidth || /^https?:/i.test(rImg.src))) roundPic = __ciPicture('mxr' + id, rImg);
+                        else if (rBg && /^data:image\\//i.test(rBg[1])) roundPic = rBg[1];
+                        else if (rBg && /^(https?:|blob:)/i.test(rBg[1])) roundPic = __ciPicture('mxr' + id, { src: rBg[1], complete: false, naturalWidth: 0, tagName: 'IMG' });
                         else if (rv && rv.poster) roundPic = __ciPicture('mxr' + id, { src: rv.poster, complete: false, naturalWidth: 0, tagName: 'IMG' });
+                        else if (roundCanvas === roundEl) roundPic = '';
                         else if (roundCanvas.width) {
                             var probe = document.createElement('canvas'); probe.width = 8; probe.height = 8;
                             var pc = probe.getContext('2d'); pc.drawImage(roundCanvas, 0, 0, 8, 8);
@@ -879,6 +919,8 @@ const max = {
                             for (var q = 0; q < px.length; q += 4) if (px[q] + px[q + 1] + px[q + 2] > 30) lit++;
                             roundPic = lit > 4 ? roundCanvas.toDataURL('image/jpeg', 0.82) : '';
                         }
+                        // once played, MAX swaps its preview for the player: the preview seen is kept for the message
+                        if (!kept && /^data:image\\//.test(roundPic)) (window.__ciMxRoundPic || (window.__ciMxRoundPic = {}))[id] = roundPic;
                     } catch (e) { roundPic = ''; }
                 }
                 if (videoEl || roundCanvas) kind = 'video';
@@ -933,7 +975,7 @@ const max = {
                     // MAX draws the voice message's waveform as bars with their height in per cent
                     wave: kind === 'voice' ? [].map.call(w.querySelectorAll('[class*=attachAudio] .peak'), function (p) { return (parseFloat(p.style.height) || 0) * 0.31; }) : null,
                     size: kind === 'file' ? __ciText(w.querySelector('.attaches .info')).replace(/^.*•\\s*/, '') : '',
-                    media: album ? '' : gridPic || roundPic || (photo ? __ciPicture('max' + id, photo) : '') || (contactBox ? __ciPicture('maxc' + id, contactBox.querySelector('img')) : ''),
+                    media: album ? '' : stickerPic || gridPic || roundPic || (photo ? __ciPicture('max' + id, photo) : '') || (contactBox ? __ciPicture('maxc' + id, contactBox.querySelector('img')) : ''),
                     round: !!roundCanvas,
                     album: album,
                     // the picture's own size: MAX may draw a file's picture as a thin strip
@@ -1013,6 +1055,9 @@ const max = {
             // «Был(-а) вчера в 21:12», «в сети», «печатает…», «12 участников» — the line under the name in MAX's header
             subtitle: __ciText(chat.querySelector('.topbar .subtitle')).slice(0, 80),
             canWrite: !!__ciVisible(chat, 'div.contenteditable[contenteditable], [role=textbox][contenteditable]'),
+            // the page shows the very end of the chat: nothing newer than its last message exists, so a newer one read
+            // before was deleted (3.15.1, Oleg: «удалённое остаётся видно, пока не сходишь в веб-версию и обратно»)
+            atEnd: (function () { var s = chat.querySelector('.scrollListScrollable'); return !!s && s.scrollHeight - s.scrollTop - s.clientHeight < 4; })(),
             messages: out
         };
     })()`,
@@ -1026,6 +1071,22 @@ const max = {
             return { x: r.left + Math.min(40, r.width / 2), y: r.top + r.height / 2 };
         }
         return null;
+    })()`,
+    // the words of an edited message, given to the field as one pasted text: typed line by line, the line break of a long
+    // message of paragraphs saved the edit in the middle — MAX kept only the first paragraph and the rest stayed in its
+    // field (Oleg, 3.15.1: «длинное сообщение не редактируется»; checked live 2026-12-07). The field's own text is selected
+    // before (Ctrl+A), so the paste takes its place
+    PASTE_TEXT: (text) => `(function () {
+        var el = document.activeElement;
+        if (!el || !el.isContentEditable || !el.closest('.openedChat')) return false;
+        var text = ${JSON.stringify(String(text))};
+        var dt = new DataTransfer();
+        dt.setData('text/plain', text);
+        el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+        // taken when the field ends with the end of the words (spaces and line breaks aside)
+        var flat = function (s) { return String(s || '').replace(/\\s+/g, ''); };
+        var tail = flat(text).slice(-24);
+        return new Promise(function (done) { setTimeout(function () { done(flat(el.innerText).slice(-tail.length) === tail); }, 200); });
     })()`,
     // MAX sends a dropped file at once, with no window of its own: our window is the preview, the drop is «send»
     DROP: `(function () {
@@ -1157,23 +1218,54 @@ const max = {
         // a round video message: its player gets the file once pressed — pressed silently, the address taken, paused
         var round = !vd && w && w.querySelector('div.videoMessage');
         if (round) {
-            return new Promise(function (resolve) {
-                // MAX plays it aloud in the hidden tab once pressed (Oleg heard only its sound, 2026-11-13): every player in
-                // it is kept silent and paused; a blob: address of the page is taken too
-                var hush = function () { var vs = round.querySelectorAll('video, audio'); for (var h = 0; h < vs.length; h++) { vs[h].muted = true; } };
-                var addr = function () { var v = round.querySelector('video'); var a = v && (v.currentSrc || v.src || ''); return /^(https:|blob:)/i.test(a) ? { v: v, a: a } : null; };
+            // once played, MAX's message holds its player and not the button any more: a second press gave nothing and
+            // sent the person to the web page. What was taken is kept for the next play (the last few, in this chat)
+            var keep = window.__ciMxRoundData || (window.__ciMxRoundData = { keys: [], by: {} });
+            var key = location.pathname + '|' + ${JSON.stringify(String(id))};
+            if (keep.by[key]) return Promise.resolve(keep.by[key]);
+            return new Promise(function (done) {
+                var resolve = function (v) {
+                    if (v && v.data) { keep.by[key] = v; keep.keys.push(key); while (keep.keys.length > 4) delete keep.by[keep.keys.shift()]; }
+                    done(v);
+                };
+                // MAX plays it aloud in the hidden tab once pressed (Oleg heard only its sound, 2026-11-13; 3.15.1 again:
+                // «клик проигрывает звук и перекидывает в веб-версию»). MAX's round player is not inside the message: it
+                // draws the frames on a canvas from a video element of its own, kept elsewhere or off the page. So the
+                // page's play() is watched for a moment: whatever MAX starts is silenced before it sounds, its address
+                // taken and it is paused.
+                if (!window.__ciPlayHook) {
+                    window.__ciPlayHook = true;
+                    var origPlay = HTMLMediaElement.prototype.play;
+                    HTMLMediaElement.prototype.play = function () {
+                        if (window.__ciHushUntil && Date.now() < window.__ciHushUntil) { this.muted = true; window.__ciPlayed = this; }
+                        return origPlay.apply(this, arguments);
+                    };
+                }
+                window.__ciPlayed = null;
+                window.__ciHushUntil = Date.now() + 7000;
+                var hush = function () { var vs = round.querySelectorAll('video, audio'); for (var h = 0; h < vs.length; h++) { vs[h].muted = true; } if (window.__ciPlayed) window.__ciPlayed.muted = true; };
+                var srcOf = function (v) { var a = v && (v.currentSrc || v.src || ''); return /^(https:|blob:)/i.test(a) ? { v: v, a: a } : null; };
+                var addr = function () { return srcOf(round.querySelector('video')) || srcOf(window.__ciPlayed); };
                 hush();
-                if (!addr()) (round.querySelector('button') || round).click();
+                if (!addr()) (round.querySelector('button.video') || round.querySelector('button') || round).click();
                 var started = Date.now();
                 (function wait() {
                     hush();
                     var got = addr();
-                    if (!got) { if (Date.now() - started > 6000) return resolve(null); return setTimeout(wait, 100); }
+                    if (!got) {
+                        if (Date.now() - started > 6000) { window.__ciHushUntil = 0; try { if (window.__ciPlayed) window.__ciPlayed.pause(); } catch (e) {} return resolve(null); }
+                        return setTimeout(wait, 100);
+                    }
+                    window.__ciHushUntil = 0;
                     try { got.v.pause(); } catch (e) {}
+                    // the sound is given back for when the person plays it in MAX itself
+                    // (only once it stays paused: if MAX starts it again, it is paused again and stays silent)
+                    setTimeout(function () { try { if (got.v.paused) got.v.muted = false; else got.v.pause(); } catch (e) {} }, 1000);
                     // its frame from now on stands for the round message (MAX draws none until it plays)
                     try {
                         var shot = function () {
-                            if (!got.v.videoWidth) return;
+                            // a preview already seen is better than a frame of a paused, maybe undrawn video (a black one)
+                            if (!got.v.videoWidth || (window.__ciMxRoundPic || {})[${JSON.stringify(String(id))}]) return;
                             var c = document.createElement('canvas'); c.width = 240; c.height = 240;
                             var side = Math.min(got.v.videoWidth, got.v.videoHeight);
                             c.getContext('2d').drawImage(got.v, (got.v.videoWidth - side) / 2, (got.v.videoHeight - side) / 2, side, side, 0, 0, 240, 240);
@@ -1236,6 +1328,44 @@ const max = {
         var next = (window.__ciMxMedia || Promise.resolve()).then(take, take);
         window.__ciMxMedia = next.then(function () {}, function () {});
         return next;
+    })()`,
+    // the words of a voice or round video message, from MAX itself (Oleg, 3.15.1: «нет расшифровки голосовых»; owner: «у
+    // Макса своя расшифровка, и хорошо работает»): MAX's web page draws its own button beside the wave of a voice message
+    // (a button framed by svg.border) and under a round message (.transcribeBtn); once pressed the words come in a
+    // .transcription block, or «нет расшифровки» (.noTranscription). The button is pressed only when no words are shown
+    // yet: a second press hides them again. null when MAX gives none.
+    TRANSCRIBE: (id) => `(function () {${AVATAR_HELPER}${MAX_ID_HELPER}
+        var w = __mxFind(${JSON.stringify(String(id))});
+        var box = w && (w.querySelector('[class*=attachAudio]') || w.querySelector('div.videoMessage'));
+        if (!box) return null;
+        var btn = box.querySelector('.transcribeBtn button');
+        if (!btn) { var svgs = box.querySelectorAll('button svg.border'); btn = svgs.length ? svgs[0].closest('button') : null; }
+        if (!btn) return null;
+        function words() {
+            var t = box.querySelector('.transcription');
+            if (!t) return '';
+            if (t.querySelector('.noTranscription')) return false;
+            var s = String(t.innerText || t.textContent || '').trim();
+            return s;
+        }
+        // a round message with its words shown is drawn by MAX as a small picture and a wave: once the words are read it
+        // is put back as it was, so the message stays a round video in our window
+        var isRound = /videoMessage/.test(box.className);
+        function back() { if (isRound && box.querySelector('.transcription')) { try { btn.click(); } catch (e) {} } }
+        var now = words();
+        if (now === false) { back(); return null; }
+        if (now) { back(); return now.slice(0, 4000); }
+        btn.click();
+        return new Promise(function (resolve) {
+            var started = Date.now();
+            (function wait() {
+                var s = words();
+                if (s === false) { back(); return resolve(null); }
+                if (s) { back(); return resolve(s.slice(0, 4000)); }
+                if (Date.now() - started > 40000) return resolve(null);
+                setTimeout(wait, 600);
+            })();
+        });
     })()`,
     // a file (document) of a message: MAX's own «Скачать» is pressed and the address it is about to download is taken
     // instead of the download itself (an anchor with a download name); the file is then asked for as a plain request (3.8.7)

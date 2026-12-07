@@ -44,4 +44,27 @@ const removeChat = (folders, id, chatId) => folders.map((f) => (f.id === id ? { 
 
 const foldersOf = (folders, chatId) => folders.filter((f) => f.chats.includes(chatId)).map((f) => f.id)
 
-module.exports = { cleanFolders, addFolder, renameFolder, deleteFolder, addChat, removeChat, foldersOf, MAX_NAME, MAX_FOLDERS }
+// the order of folders is the person's (Oleg, 3.15.1: «переставлять папки вверх-вниз»): one step up (-1) or down (+1);
+// at the edge, or for a folder that is not there, the list stays as it was
+function moveFolder(folders, id, step) {
+    const from = folders.findIndex((f) => f.id === id)
+    const to = from + (step < 0 ? -1 : 1)
+    if (from < 0 || to < 0 || to >= folders.length) return folders
+    const next = [...folders]
+    const [f] = next.splice(from, 1)
+    next.splice(to, 0, f)
+    return next
+}
+
+// a folder dragged onto another one takes its place: dragged down it goes after it, dragged up before it
+function moveFolderTo(folders, id, targetId) {
+    const from = folders.findIndex((f) => f.id === id)
+    const to = folders.findIndex((f) => f.id === targetId)
+    if (from < 0 || to < 0 || from === to) return folders
+    const next = [...folders]
+    const [f] = next.splice(from, 1)
+    next.splice(to, 0, f)
+    return next
+}
+
+module.exports = { cleanFolders, addFolder, renameFolder, deleteFolder, addChat, removeChat, foldersOf, moveFolder, moveFolderTo, MAX_NAME, MAX_FOLDERS }

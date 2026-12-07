@@ -53,3 +53,12 @@ test('no more than the limit is kept, the newest of them', () => {
     assert.equal(merged.length, MOST_KEPT)
     assert.equal(merged[merged.length - 1].id, String(MOST_KEPT + 49))
 })
+
+test('a newest message gone from a page that shows the end of the chat was deleted and is not kept', () => {
+    const prev = [{ id: 'a' }, { id: 'b' }, { id: 'c' }]
+    const next = [{ id: 'a' }, { id: 'b' }]
+    // the page scrolled up a little: the newest one is only out of its window and stays
+    assert.deepStrictEqual(mergeHistory(prev, next).map((m) => m.id), ['a', 'b', 'c'])
+    // the page is at the very end: «c» is gone (deleted in the messenger)
+    assert.deepStrictEqual(mergeHistory(prev, next, { atEnd: true }).map((m) => m.id), ['a', 'b'])
+})

@@ -11,6 +11,8 @@ const FOLDER_PREFIX = 'folder:'
 const ICON_PLUS = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>'
 const ICON_CHECK = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>'
 const ICON_FOLDER = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>'
+const ICON_UP = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>'
+const ICON_DOWN = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M19 12l-7 7-7-7"/></svg>'
 
 /**
  * @param {{ panel: HTMLElement, store: { get: Function, set: Function }, isOn: (id: string) => boolean,
@@ -20,6 +22,7 @@ function createFolderBar({ panel, store, isOn, onSelect, onChange }) {
     const strip = panel.querySelector('.ai-filters')
     const root = () => { const saved = store.get(STORE_ROOT, null); return saved && typeof saved === 'object' ? saved : {} }
     let folders = F.cleanFolders(root().folders)
+    let dragged = null // the id of the folder being dragged to a new place
     const save = (next) => { folders = next; store.set(STORE_ROOT, { ...root(), folders }); render(); onChange() }
 
     const el = (tag, className, text) => {
@@ -82,18 +85,44 @@ function createFolderBar({ panel, store, isOn, onSelect, onChange }) {
 
     function render() {
         strip.querySelectorAll('.ai-folder, .ai-folder-add, .ai-folder-input').forEach((n) => n.remove())
-        for (const f of folders) {
+        folders.forEach((f, at) => {
             const b = el('button', `ai-folder${isOn(FOLDER_PREFIX + f.id) ? ' is-on' : ''}`, f.name)
             b.type = 'button'
             b.dataset.aiFolder = f.id
-            b.title = `${f.name}: чатов — ${f.chats.length}. Правая кнопка — переименовать или удалить`
+            const hint = `${f.name}: чатов — ${f.chats.length}. Перетащите, чтобы поменять порядок; правая кнопка — переименовать, переставить или удалить`
             dressButton(b, 'folder')
-            b.title = `${f.name}: чатов — ${f.chats.length}. Правая кнопка — переименовать или удалить`
+            b.title = hint
             b.addEventListener('click', () => onSelect(FOLDER_PREFIX + f.id))
+            // the order is the person's (Oleg, 3.15.1): a folder is dragged onto another one, or moved from its menu
+            b.draggable = true
+            b.addEventListener('dragstart', (e) => {
+                dragged = f.id
+                e.dataTransfer.effectAllowed = 'move'
+                e.dataTransfer.setData('text/plain', f.name)
+                b.classList.add('is-dragging')
+            })
+            b.addEventListener('dragend', () => { dragged = null; strip.querySelectorAll('.is-dragging, .is-drop').forEach((n) => n.classList.remove('is-dragging', 'is-drop')) })
+            b.addEventListener('dragover', (e) => {
+                if (!dragged || dragged === f.id) return
+                e.preventDefault()
+                e.dataTransfer.dropEffect = 'move'
+                b.classList.add('is-drop')
+            })
+            b.addEventListener('dragleave', () => b.classList.remove('is-drop'))
+            b.addEventListener('drop', (e) => {
+                e.preventDefault()
+                const id = dragged
+                dragged = null
+                if (id && id !== f.id) save(F.moveFolderTo(folders, id, f.id))
+            })
             b.addEventListener('contextmenu', (e) => {
                 e.preventDefault()
+                const order = []
+                if (at > 0) order.push({ label: 'Переместить выше', icon: ICON_UP, run: () => save(F.moveFolder(folders, f.id, -1)) })
+                if (at < folders.length - 1) order.push({ label: 'Переместить ниже', icon: ICON_DOWN, run: () => save(F.moveFolder(folders, f.id, 1)) })
                 openMenu(e.clientX, e.clientY, [
                     { label: 'Переименовать', run: () => askName(b, f.name, (name) => save(F.renameFolder(folders, f.id, name))) },
+                    ...order,
                     // asked first, as in Telegram: the folder went at once, with no way back (3.8.3 check); its chats stay
                     { label: 'Удалить папку', danger: true, run: () => openMenu(e.clientX, e.clientY, [
                         { label: `Удалить «${f.name}»? Чаты останутся`, danger: true, run: () => {
@@ -105,7 +134,7 @@ function createFolderBar({ panel, store, isOn, onSelect, onChange }) {
                 ])
             })
             strip.append(b)
-        }
+        })
         if (folders.length < F.MAX_FOLDERS) {
             const add = el('button', 'ai-folder-add')
             add.type = 'button'

@@ -1,10 +1,12 @@
 'use strict'
 const { cleanTopicTitle } = require('../../shared/topic-title')
+const { TOPIC_ERRORS } = require('./tg-topic-edit')
 // «Все мессенджеры» (3.8): our own conversation window over the messenger's tab. It only draws what timeline.js gives
 // and hands typed text back; the tab behind it does the real work.
 
 const { renderMessage, paintVoice, patchReactions } = require('./message-view')
 const { createMediaPlayer } = require('./media-player')
+const { createRoundPlayer } = require('./round-player')
 const { sharedDrafts } = require('./drafts')
 const { firstUnreadId } = require('./first-unread')
 const { createComposer } = require('./composer')
@@ -64,7 +66,7 @@ function openingMark() {
     return box
 }
 
-function createChatView({ onNewest = () => {}, onDismissPending = () => {}, host, onSend, onOpenInTab, onClose, onOlder, onLink, onPicture, onPickFiles, onDescribeFiles, onPasteImage, canReply = () => false, onEdit = null, canEdit = () => false, onReact = null, reactionsFor = () => [], onDelete = null, canDelete = () => false, onMedia = () => Promise.resolve(null), canPlay = () => false, onFile = null, canFile = () => false, onInfo = null, canInfo = () => false, onVote = null, canVote = () => false, onTopic = null, onTranscribe = null, canTranscribe = () => false }) {
+function createChatView({ onNewest = () => {}, onDismissPending = () => {}, host, onSend, onOpenInTab, onClose, onOlder, onLink, onPicture, onPickFiles, onDescribeFiles, onPasteImage, canReply = () => false, onEdit = null, canEdit = () => false, onReact = null, reactionsFor = () => [], onDelete = null, canDelete = () => false, onMedia = () => Promise.resolve(null), canPlay = () => false, onFile = null, canFile = () => false, onInfo = null, canInfo = () => false, onVote = null, canVote = () => false, onTopic = null, onTopicEdit = null, canTopicEdit = () => false, onTranscribe = null, canTranscribe = () => false }) {
     const root = el('section', 'aic')
     root.hidden = true
     root.dataset.bg = readBackground()
@@ -121,7 +123,14 @@ function createChatView({ onNewest = () => {}, onDismissPending = () => {}, host
         revoke: (url) => URL.revokeObjectURL(url),
         onChange: (state) => { for (const box of list.querySelectorAll('.aic-voice[data-play]')) paintVoice(box, state) }
     })
+    // a round video message plays in its circle in the chat; a voice message and it do not sound at once
+    // the sharp first frame of a round video once played stands for it from then on (MAX's preview is blurred)
+    const roundFrames = new Map()
+    const round = createRoundPlayer({ revoke: (url) => URL.revokeObjectURL(url), onStart: () => player.reset(),
+        onFrame: (id, pic) => { roundFrames.set(`${chatId}|${id}`, pic); if (roundFrames.size > 40) roundFrames.delete(roundFrames.keys().next().value) } })
+    const withFrame = (r) => (r.round && r.kind === 'video' && roundFrames.has(`${chatId}|${r.id}`) ? { ...r, media: roundFrames.get(`${chatId}|${r.id}`) } : r)
     function onVoice(m) {
+        round.stop()
         const s = player.state()
         // the messenger could not give this one: it is listened to in the messenger itself
         if (s.id === m.id && s.failed) { onOpenInTab(); return }
@@ -138,14 +147,28 @@ function createChatView({ onNewest = () => {}, onDismissPending = () => {}, host
     }
     // a video: taken from the page and played on the whole window; one too big or not given opens in the messenger
     let videoToken = 0
+    const roundData = new Map() // the last few round videos taken, by chat and message
     async function onVideo(m, holder) {
+        const inCircle = !!m.round && holder.classList.contains('aic-photo')
+        // a click on the circle that plays pauses it or lets it go on
+        if (inCircle && round.id() === m.id) { round.toggle(); return }
         const mine = ++videoToken
+        const key = `${chatId}|${m.id}`
         holder.classList.add('is-loading')
-        const got = await Promise.resolve(onMedia(m.id)).catch(() => null)
+        // a round video played once is played again from what was taken, not asked of the messenger anew
+        const got = (inCircle && roundData.get(key)) || await Promise.resolve(onMedia(m.id)).catch(() => null)
         holder.classList.remove('is-loading')
+        if (inCircle && got && got.data) { roundData.delete(key); roundData.set(key, got); for (const k of roundData.keys()) { if (roundData.size <= 4) break; roundData.delete(k) } }
+        // the chat may have been drawn anew while the video came: the circle of the message now
+        const fresh = inCircle ? round.holderIn(list, m.id) : null
+        if (fresh) fresh.classList.remove('is-loading')
         if (mine !== videoToken || root.hidden) return
         if (got && got.gone) { flash(got.gone === 'phone' ? 'WhatsApp просит файл с телефона: откройте WhatsApp на телефоне и нажмите на видео там' : 'WhatsApp уже не хранит это видео, его не открыть и в самом WhatsApp'); return }
+        // a round video stays in the chat: the person is not sent to the web page for it (Oleg, 3.15.1)
+        if (!got && inCircle) { flash('Видеосообщение не загрузилось, нажмите на него ещё раз'); return }
         if (!got) { onOpenInTab(); return }
+        if (inCircle) { round.start(m.id, fresh || holder, dataToBlobUrl(got.data, got.mime)); return }
+        round.stop()
         player.reset()
         lightbox.openVideo(dataToBlobUrl(got.data, got.mime), [m.out ? 'Вы' : (m.author || q('.aic-title').textContent), m.time].filter(Boolean).join(' · '), !!m.round)
     }
@@ -376,7 +399,7 @@ function createChatView({ onNewest = () => {}, onDismissPending = () => {}, host
         if (downloading.has(m.id)) return
         downloading.add(m.id)
         flash('Скачиваю…')
-        const got = await Promise.resolve(onFile(m.id)).catch(() => null).finally(() => downloading.delete(m.id))
+        const got = await Promise.resolve(onFile(m.id, m)).catch(() => null).finally(() => downloading.delete(m.id))
         if (!got) { flash('Не получилось скачать здесь, открываю в мессенджере'); onOpenInTab(); return }
         const name = got.name || m.name || 'Файл'
         // a picture sent as a file is looked at here, like a photo, and saved from the viewer as the file it is; it opened
@@ -419,7 +442,7 @@ function createChatView({ onNewest = () => {}, onDismissPending = () => {}, host
         topicsBar.scrollLeft += Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY
     }, { passive: false })
     let drag = null
-    topicsBar.addEventListener('pointerdown', (e) => { if (e.button === 0) drag = { x: e.clientX, left: topicsBar.scrollLeft, moved: false } })
+    topicsBar.addEventListener('pointerdown', (e) => { if (e.button === 0 && !e.target.closest('input')) drag ={ x: e.clientX, left: topicsBar.scrollLeft, moved: false } })
     window.addEventListener('pointermove', (e) => {
         if (!drag) return
         const dx = e.clientX - drag.x
@@ -436,10 +459,51 @@ function createChatView({ onNewest = () => {}, onDismissPending = () => {}, host
         // a drag is not a click on the chip under the pointer
         if (moved) topicsBar.addEventListener('click', (e) => e.stopPropagation(), { capture: true, once: true })
     })
-    function setTopics(list, activeTitle) {
+    // a name typed right in the row of topics: a new topic («+») or a new name for one (right click on it), 3.15.1
+    let topicTyping = null // the list to draw once the typing is over: the row is not redrawn under the person's hands
+    function askTopicName(anchor, initial, done) {
+        const input = el('input', 'aic-topic-input')
+        input.type = 'text'
+        input.maxLength = 128
+        input.placeholder = 'Название темы'
+        input.value = initial || ''
+        topicTyping = topicTyping || { list: null, active: '' }
+        anchor.replaceWith(input)
+        input.focus()
+        input.select()
+        let finished = false
+        const finish = async (ok) => {
+            if (finished) return
+            finished = true
+            const name = input.value.trim()
+            input.disabled = true
+            if (ok && name && name !== (initial || '')) await done(name)
+            const later = topicTyping
+            topicTyping = null
+            topicsKey = ''
+            if (later && later.list) setTopics(later.list, later.active)
+            else if (input.isConnected) setTopics(lastTopics.list, lastTopics.active, true)
+        }
+        input.addEventListener('keydown', (e) => {
+            e.stopPropagation()
+            if (e.key === 'Enter') { e.preventDefault(); finish(true) }
+            if (e.key === 'Escape') { e.preventDefault(); finish(false) }
+        })
+        input.addEventListener('blur', () => finish(false))
+    }
+    async function editTopic(op, id, name) {
+        const res = await Promise.resolve(onTopicEdit(op, id, name)).catch(() => null)
+        if (res && res.ok) flash(op === 'create' ? `Тема «${name}» создана` : `Тема переименована: «${name}»`)
+        else flash(TOPIC_ERRORS[(res && res.error) || 'failed'] || TOPIC_ERRORS.failed)
+    }
+    let lastTopics = { list: [], active: '' }
+    function setTopics(list, activeTitle, force = false) {
         const items = Array.isArray(list) ? list : []
-        const key = JSON.stringify([items.map((t) => [t.id, t.title, t.unread]), activeTitle || ''])
-        if (key === topicsKey) return
+        lastTopics = { list: items, active: activeTitle || '' }
+        if (topicTyping) { topicTyping.list = items; topicTyping.active = activeTitle || ''; return }
+        const editable = !!onTopicEdit && canTopicEdit()
+        const key = JSON.stringify([items.map((t) => [t.id, t.title, t.unread]), activeTitle || '', editable])
+        if (key === topicsKey && !force) return
         topicsKey = key
         topicsBar.hidden = !items.length || !onTopic
         if (topicsBar.hidden) return
@@ -451,10 +515,27 @@ function createChatView({ onNewest = () => {}, onDismissPending = () => {}, host
             b.append(el('span', 'aic-topic-name', cleanTopicTitle(title)))
             if (unread > 0) b.append(el('span', 'aic-topic-n', unread > 99 ? '99+' : String(unread)))
             b.addEventListener('click', () => { if (!on) onTopic(id) })
+            // a topic is renamed from a right click on it, as in Telegram's own menu
+            if (id && editable) {
+                b.title = 'Правая кнопка — переименовать'
+                b.addEventListener('contextmenu', (e) => {
+                    e.preventDefault()
+                    askTopicName(b, cleanTopicTitle(title), (name) => editTopic('rename', id, name))
+                })
+            }
             return b
         }
         const active = String(activeTitle || '')
-        topicsBar.replaceChildren(chip('', 'Все', 0, !active), ...items.map((t) => chip(t.id, t.title, t.unread, !!active && cleanTopicTitle(active) === cleanTopicTitle(t.title))))
+        const chips = [chip('', 'Все', 0, !active), ...items.map((t) => chip(t.id, t.title, t.unread, !!active && cleanTopicTitle(active) === cleanTopicTitle(t.title)))]
+        if (editable) {
+            const add = el('button', 'aic-topic aic-topic-add', '+')
+            add.type = 'button'
+            add.title = 'Новая тема'
+            add.setAttribute('aria-label', 'Новая тема')
+            add.addEventListener('click', () => askTopicName(add, '', (name) => editTopic('create', '', name)))
+            chips.push(add)
+        }
+        topicsBar.replaceChildren(...chips)
         // the chosen topic is brought into view; the faded edges are set once the row has its width
         requestAnimationFrame(() => {
             const on = topicsBar.querySelector('.aic-topic.is-on')
@@ -559,6 +640,7 @@ function createChatView({ onNewest = () => {}, onDismissPending = () => {}, host
             lastSig = null
             stick = true
             player.reset()
+            round.stop()
             videoToken++
             floatingDay.reset()
             search.reset()
@@ -591,6 +673,7 @@ function createChatView({ onNewest = () => {}, onDismissPending = () => {}, host
             // the card of the previous chat must not stay over this one
             closeInfo()
             topicsKey = ''
+            topicTyping = null
             topicsBar.hidden = true
             hasCard = !!(onInfo && canInfo() && (chat.kind === 'group' || chat.kind === 'channel' || chat.kind === 'user' || chat.kind === 'bot'))
             q('.aic-who').classList.toggle('is-clickable', hasCard)
@@ -641,7 +724,7 @@ function createChatView({ onNewest = () => {}, onDismissPending = () => {}, host
                 if (r.type === 'day') { dayLabel = r.label; const day = el('div', 'aic-day'); day.append(el('span', '', r.label)); frag.append(day); return }
                 // an event in the chat: a small note in the middle, like Telegram's service messages
                 if (r.type === 'note') { const note = el('div', r.topic ? 'aic-note is-topic' : 'aic-note'); note.append(el('span', '', r.text)); frag.append(note); return }
-                const node = renderMessage(r, ctx)
+                const node = renderMessage(withFrame(r), ctx)
                 if (startId && r.id === startId) {
                     startBar = el('div', 'aic-unread-bar')
                     startBar.append(el('span', '', 'Непрочитанные сообщения'))
@@ -657,6 +740,8 @@ function createChatView({ onNewest = () => {}, onDismissPending = () => {}, host
             seenIds = ids
             list.classList.toggle('is-group', isGroup)
             list.replaceChildren(frag)
+            // the circle that plays goes on in the new drawing of its message (moved in the same task, it is not paused)
+            round.reattach(list)
             search.refresh()
             if (!nearBottom && arrived) unseen += arrived
             if (openAtUnread && startBar) {
@@ -681,6 +766,7 @@ function createChatView({ onNewest = () => {}, onDismissPending = () => {}, host
             composer.setBlocked(on)
             if (on) {
                 lastSig = null
+                round.stop()
                 if (openTitle) list.replaceChildren()
                 else if (!list.querySelector('.aic-opening')) list.replaceChildren(openingMark())
             }
@@ -712,7 +798,7 @@ function createChatView({ onNewest = () => {}, onDismissPending = () => {}, host
         prefill: (p) => composer.prefill(p && p.text, p && p.files),
         // a pressed reaction: only that message's reactions change, at once
         showReactions(id, items) { return patchReactions(list, id, items) },
-        hide() { player.reset(); videoToken++; closeZoom(); closeMenu(); closeInfo(); askBox.hidden = true; bgMenu.toggle(false); root.hidden = true; document.body.classList.remove('all-inbox-chat-open') },
+        hide() { player.reset(); round.stop(); videoToken++; closeZoom(); closeMenu(); closeInfo(); askBox.hidden = true; bgMenu.toggle(false); root.hidden = true; document.body.classList.remove('all-inbox-chat-open') },
         setTopics,
         isShown: () => !root.hidden,
         // the person really sees the newest messages: our window on screen, Centrio in focus, the conversation at its end
