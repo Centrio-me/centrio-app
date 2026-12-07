@@ -171,7 +171,11 @@ jobs:
           mkdir -p ~/.ssh
           echo "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
-          ssh-keyscan -H ${{ secrets.SSH_HOST }} >> ~/.ssh/known_hosts
+          # The server's host key is written here instead of fetched with ssh-keyscan: keyscan opens one connection per key
+          # type, fail2ban on the server (aggressive mode, since 2026-12-07) counts those as failed logins and bans the runner,
+          # and a pinned key also means the upload never trusts whatever answers first. Fingerprint
+          # SHA256:b0r7fCkrouX3TWJf4Br6vXkOh0pjHS6tI/xiNGnfu/s. If the server is reinstalled, update this line.
+          echo "${{ secrets.SSH_HOST }} ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIK/WJl0xRfu1Xr57mIJ1QqHQnbY6TlSjdlRoOv922//R" >> ~/.ssh/known_hosts
 
       # Beta testers (since 3.8.1). A tag like v3.8.2-beta.1 builds beta*.yml only: it reaches just the testers (the
       # owner's list on the server, their Centrio reads beta*.yml). An ordinary tag publishes latest*.yml for everyone and
@@ -182,14 +186,14 @@ jobs:
           DEST: ${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}
         run: |
           set -euo pipefail
-          SSH="ssh -i $HOME/.ssh/deploy_key -o StrictHostKeyChecking=no"
+          SSH="ssh -i $HOME/.ssh/deploy_key -o StrictHostKeyChecking=yes"
           # a transfer that breaks half way (the link to the server is slow and drops, 2026-11-22: two releases failed at 113 and 145 of
           # 170 MB) is taken up again where it stopped, a few times, instead of failing the whole release
           put() { # <destination dir on the server> <files...>
             local to="$1" n
             shift
             for n in 1 2 3 4 5 6 7 8; do
-              if rsync -e "ssh -i $HOME/.ssh/deploy_key -o StrictHostKeyChecking=no -o ServerAliveInterval=20 -o ServerAliveCountMax=6" --partial --inplace --timeout=120 "$@" "$DEST:$to"; then return 0; fi
+              if rsync -e "ssh -i $HOME/.ssh/deploy_key -o StrictHostKeyChecking=yes -o ServerAliveInterval=20 -o ServerAliveCountMax=6" --partial --inplace --timeout=120 "$@" "$DEST:$to"; then return 0; fi
               echo "upload to $to broke (try $n of 8), taking it up again"
               sleep 10
             done
@@ -199,7 +203,7 @@ jobs:
           SCP() {
             local n
             for n in 1 2 3 4 5; do
-              if scp -i $HOME/.ssh/deploy_key -o StrictHostKeyChecking=no "$@"; then return 0; fi
+              if scp -i $HOME/.ssh/deploy_key -o StrictHostKeyChecking=yes "$@"; then return 0; fi
               sleep 5
             done
             return 1
