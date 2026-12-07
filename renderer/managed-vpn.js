@@ -101,6 +101,8 @@ function bindManagedVpn({ document, authorizedInvoke, invokeIpc, tGet, onLayout,
     function chooseServer(id, connectWhenOff = true) {
         if (controls.hidden || busy || !rows.has(id) || id === activeServerId) return
         if (activeServerId) {
+            // The row being connected is the one marked while it connects (the old one stayed ticked).
+            selectedServerId = id
             return request(() => authorizedInvoke('vpn-managed-connect', id, source), 'switch')
         }
         if (!connectWhenOff && id === selectedServerId) return

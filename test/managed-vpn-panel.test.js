@@ -22,7 +22,8 @@ function fakeElement(tag) {
         append: (...nodes) => { element.children.push(...nodes) },
         replaceChildren: (...nodes) => { element.children = nodes },
         focus: () => {},
-        click: () => (listeners.click ?? []).map(fn => fn({}))
+        click: () => (listeners.click ?? []).map(fn => fn({})),
+        fire: type => (listeners[type] ?? []).map(fn => fn({}))
     }
     return element
 }
@@ -76,6 +77,22 @@ test('the header reads «Подключение…», then «Проверяем 
     assert.equal(t.header().state, 'on')
     assert.match(t.header().text, /^network\.vpnStatusOn · .*Netherlands/)
     assert.equal(t.order()[0], 'nl', 'the connected server is listed first')
+})
+
+test('while switching, the server being connected is the one marked', async () => {
+    const t = setup({ answers: {
+        'vpn-managed-servers': { success: true, data: { servers, activeServerId: 'nl' } },
+        'vpn-managed-connect': 'hold'
+    } })
+    await t.panel.setEntitlement(true)
+    const row = id => t.nodes.vpnManagedServers.children.find(child => child.children[0].value === id)
+    const radio = row('de').children[0]
+    radio.checked = true
+    radio.fire('change')
+    await tick()
+    assert.equal(row('de').classList.contains('selected'), true)
+    assert.equal(row('nl').classList.contains('selected'), false)
+    assert.equal(t.header().text, 'network.vpnConnecting')
 })
 
 test('a server picked by hand that cannot open the messengers stays yellow and says so', async () => {
