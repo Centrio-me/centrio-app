@@ -53,6 +53,7 @@ const validReceiveChannels = new Set([
     'vpn-unexpected-disconnect',
     'vpn-managed-state-changed',
     'vpn-managed-ping-progress',
+    'vpn-managed-stage',
     // BUGFIX (2026-09-09, "уведомления перестали приходить в последней
     // версии" — live user report, THE actual root cause, not the macOS
     // code-signing red herring): main/services/swNotifPatcher.js and

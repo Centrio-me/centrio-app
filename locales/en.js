@@ -331,6 +331,9 @@ module.exports = {
         managedVpnManualActive: 'Disconnect the manually configured VPN first.',
         vpnManagedConnected: 'Centrio VPN is connected',
         vpnManagedRetry: 'Try again',
+        vpnChecking: 'Checking Telegram…',
+        managedVpnLimited: 'Telegram and WhatsApp do not open through this server. Choose another server.',
+        managedVpnOffline: 'No connection to the Centrio server. Check the internet and try again.',
         vpnTrialExpired: 'Trial access has expired',
         vpnTrialFailed: 'Trial access could not be activated',
         vpnDisconnect:    'Disconnect',
@@ -588,6 +591,7 @@ module.exports = {
     },
 
     errors: {
+        network: 'No connection to the Centrio server. Check your internet and try again.',
         fillAll:  'Please fill in name and URL!',
         httpOnly: 'URL must start with http:// or https://',
         badUrl:   'Invalid URL!',
@@ -1714,6 +1718,8 @@ module.exports = {
 
         oauthOverlayTitle: 'Signing in to "{name}" in a separate window',
         oauthOverlayHint: 'Enter your details there — this tab will refresh itself once sign-in finishes.',
+        vpnStartingTitle: 'Connecting VPN…',
+        vpnStartingHint: '{name} will open in a few seconds.'
     },
 
     startup: {

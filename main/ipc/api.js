@@ -7,9 +7,18 @@ const tracker = require('../services/tracker')
 const entitlement = require('../services/entitlement')
 const SIGNUP_VPN_TRIAL_STATUSES = new Set(['pending', 'active', 'expired', 'failed'])
 
+// No answer at all from the server (DNS, refused, reset, timeout): the raw text was shown to people as
+// "getaddrinfo ENOTFOUND api.centrio.me" on the sign-up screen (2026-12-07, PRO Ultra check).
+const NETWORK_ERROR_CODES = new Set(['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT',
+    'ECONNABORTED', 'ENETUNREACH', 'EHOSTUNREACH', 'EPIPE', 'ERR_NETWORK', 'ERR_SOCKET_CONNECTION_TIMEOUT'])
+
 function normalizeError(error) {
     const status = error?.response?.status
     const data = error?.response?.data || {}
+    if (!error?.response && (NETWORK_ERROR_CODES.has(error?.code) || error?.message === 'request-timeout')) {
+        const { t } = require('../services/i18n')
+        return { success: false, error: t('errors.network', 'No connection to the Centrio server. Check the internet and try again.'), code: 'network', status }
+    }
     const message =
         data?.error ||
         data?.message ||

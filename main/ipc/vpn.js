@@ -11,12 +11,15 @@ const { applyProxyToSession } = require('../services/proxy')
 const api = require('../services/api')
 const { API_URL } = require('../config/constants')
 const { createManagedSignupVpn } = require('../services/managed-signup-vpn')
+const { createManagedCatalogCache } = require('../services/managed-vpn-catalog-cache')
 const { createVpnTunnelLatency } = require('../services/vpn-tunnel-latency')
 const path = require('node:path')
 const store = require('../services/store')
 const orgAssignedPartitions = require('../services/orgAssignedPartitions')
 const { encryptValue, decryptValue } = require('../services/secureStore')
 const log = require('electron-log')
+
+const MANAGED_MESSENGER_URLS = ['https://web.telegram.org/k/', 'https://web.whatsapp.com/']
 
 // Ленивая загрузка vpn-manager (находится в корне проекта)
 let vpnMgr = null
@@ -178,6 +181,12 @@ function registerVpnIpc ({ getMainWindow }) {
         return next
     }
 
+    // 'connecting' → 'checking' (Telegram and WhatsApp through the new tunnel) → 'idle'.
+    function sendManagedStage(stage) {
+        const win = getMainWindow()
+        if (win && !win.isDestroyed()) win.webContents.send('vpn-managed-stage', { stage })
+    }
+
     function emitManagedChange() {
         const win = getMainWindow()
         if (win && !win.isDestroyed()) win.webContents.send('vpn-managed-state-changed', { active: managed.hasActive() })
@@ -195,6 +204,36 @@ function registerVpnIpc ({ getMainWindow }) {
     })
     app.once('before-quit', measureProfiles.close)
 
+    // Saved encrypted: a server link carries the person's access key (secureStore, like vpnActiveLink).
+    function readSecretJson(key) {
+        const value = store.get(key, null)
+        if (!value) return null
+        try { return JSON.parse(decryptValue(value)) } catch { return null }
+    }
+    const catalogCache = createManagedCatalogCache({
+        fetchServers: url => getVpn().fetchManagedSubscription(url),
+        parseLink: link => getVpn().parseVpnLink(link),
+        load: () => readSecretJson('vpnManagedCatalog'),
+        save: value => store.set('vpnManagedCatalog', encryptValue(JSON.stringify(value))),
+        clear: () => store.delete('vpnManagedCatalog')
+    })
+
+    // Messengers are checked as well (2026-12-07): servers with a Moscow exit open api.centrio.me but neither
+    // Telegram nor WhatsApp, so a health check alone let the automatic pick land people on a dead chat.
+    // Any HTTP answer counts: a blocked route never gets one.
+    async function reachesMessenger(probeSession, url, signal) {
+        try {
+            const response = await probeSession.fetch(url, {
+                cache: 'no-store', credentials: 'omit', redirect: 'manual', signal
+            })
+            await response.body?.cancel().catch(() => {})
+            return true
+        } catch (error) {
+            traceManaged('messenger', new URL(url).host, error?.name, String(error?.message).slice(0, 120))
+            return false
+        }
+    }
+
     async function probeManagedTunnel(port) {
         const healthUrl = managedHealthUrl
         const probeSession = session.fromPartition('centrio-managed-vpn-health')
@@ -209,14 +248,46 @@ function registerVpnIpc ({ getMainWindow }) {
                 return false
             }
             stage = 'fetch'
-            const response = await probeSession.fetch(healthUrl, {
-                cache: 'no-store', credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(6000)
-            })
+            // A blocked route hangs as long as a slow one answers late: a far server (2 s round trip to Tokyo,
+            // 2026-12-07) needed more than 6 s and read as blocked. The messengers get 6 s or three times what
+            // Centrio itself took through the same server, whichever is longer, at most 15 s.
+            const startedAt = Date.now()
+            const messengerTimeout = new AbortController()
+            const messengerCap = setTimeout(() => messengerTimeout.abort(), 15000)
+            const messengers = Promise.all(MANAGED_MESSENGER_URLS.map(url =>
+                reachesMessenger(probeSession, url, messengerTimeout.signal)))
+            messengers.catch(() => {}).finally(() => clearTimeout(messengerCap))
+            let response
+            try {
+                response = await probeSession.fetch(healthUrl, {
+                    cache: 'no-store', credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(6000)
+                })
+            } catch (error) {
+                messengerTimeout.abort()
+                throw error
+            }
+            const budget = Math.min(15000, Math.max(6000, 3 * (Date.now() - startedAt)))
+            setTimeout(() => messengerTimeout.abort(), Math.max(0, startedAt + budget - Date.now())).unref?.()
             if (!response.ok) log.warn('[VPN] Managed probe HTTP status', response.status)
             stage = 'body'
             await response.body?.cancel()
-            traceManaged('probe', response.ok ? 'ok' : 'http-error')
-            return response.ok
+            if (!response.ok) {
+                messengerTimeout.abort()
+                traceManaged('probe', 'http-error')
+                return false
+            }
+            stage = 'messengers'
+            const reached = await messengers
+            // A fresh tunnel sometimes drops the first messenger request (Tokyo read as blocked once, then opened
+            // Telegram in 2 s, 2026-12-07): the ones that did not answer get one more try before the verdict.
+            if (!reached.every(Boolean)) {
+                traceManaged('probe', 'messengers retry', reached.map(Number).join(''))
+                await Promise.all(MANAGED_MESSENGER_URLS.map(async (url, index) => {
+                    if (!reached[index]) reached[index] = await reachesMessenger(probeSession, url, AbortSignal.timeout(6000))
+                }))
+            }
+            traceManaged('probe', 'ok', 'messengers', reached.map(Number).join(''))
+            return reached.every(Boolean) ? true : 'limited'
         } catch (error) {
             const code = /\bERR_[A-Z0-9_]{2,45}\b/.exec(String(error?.message))?.[0] ??
                 (/^(?:AbortError|TimeoutError|TypeError)$/.test(error?.name) ? error.name : 'UNKNOWN')
@@ -233,7 +304,12 @@ function registerVpnIpc ({ getMainWindow }) {
         readAccess: token => api.getSignupVpnTrialAccess(token),
         readPaidAccess: token => api.getUltraVpnAccess(token),
         currentToken: () => decryptValue(store.get('cloud.accessToken', null)),
-        fetchServers: url => getVpn().fetchManagedSubscription(url),
+        fetchServers: url => catalogCache.read(url),
+        lastServer: owner => {
+            const saved = readSecretJson('vpnManagedLastServer')
+            return saved?.owner === owner && typeof saved.link === 'string' ? saved.link : null
+        },
+        rememberServer: (owner, link) => store.set('vpnManagedLastServer', encryptValue(JSON.stringify({ owner, link }))),
         engineActive: () => getVpn().getStatus().active,
         isAutostartBlocked: owner => autostartDisabled.has(owner) || Boolean(
             store.get('vpnActiveLink', null) || store.get('globalProxy', null)?.enabled ||
@@ -253,6 +329,8 @@ function registerVpnIpc ({ getMainWindow }) {
         probe: probeManagedTunnel,
         measureProfiles,
         reportTunnelState: state => log.warn('[VPN] Managed tunnel changed during preflight', state),
+        trace: (...details) => traceManaged(...details),
+        onStage: stage => sendManagedStage(stage),
         useProxy: (port) => changeRoutes(async () => {
             const settings = port ? vpnProxyOn(port) : vpnProxyOff()
             const action = port ? 'apply' : 'clear'
@@ -273,8 +351,12 @@ function registerVpnIpc ({ getMainWindow }) {
     revokeManagedVpn = () => managed.invalidate().catch(() => {})
     store.onDidChange('cloud', (next, previous) => {
         const joinedTeam = usesTeamSettings(next?.user) && !usesTeamSettings(previous?.user)
-        if (next?.user?.id !== previous?.user?.id || (!next?.accessToken && previous?.accessToken) ||
-            (joinedTeam && managed.hasAutomaticRoute())) {
+        const accountChanged = next?.user?.id !== previous?.user?.id || (!next?.accessToken && previous?.accessToken)
+        if (accountChanged) {
+            catalogCache.clear()
+            store.delete('vpnManagedLastServer')
+        }
+        if (accountChanged || (joinedTeam && managed.hasAutomaticRoute())) {
             void revokeManagedVpn()
         } else if (next?.user?.id && next.user.proUltra === null && previous?.user?.proUltra !== null) {
             void managed.invalidatePaid().catch(() => {})
@@ -297,9 +379,19 @@ function registerVpnIpc ({ getMainWindow }) {
             const disconnect = channel === 'vpn-managed-disconnect'
             const trace = disconnect || channel === 'vpn-managed-connect' || channel === 'vpn-managed-autostart'
             const requestArgs = disconnect && !args.length ? [managedAccountId()] : args
-            const result = serialize ? managed.run(() => action(...requestArgs)) : action(...requestArgs)
-            return result.then(result => {
-                if (trace) traceManaged(channel, result?.errorCode ?? (result?.data?.activeServerId ? 'active' : 'idle'))
+            // «Отключить» waited behind a running automatic connection (13 s on 2026-12-07). Marking the choice
+            // at once makes that connection stop at its next check, so the queue clears in moments.
+            if (disconnect && requestArgs[0] && requestArgs[0] === managedAccountId()) setAutostartDisabled(requestArgs[0], true)
+            const requestedAt = Date.now()
+            let startedAt = requestedAt
+            const run = () => { startedAt = Date.now(); return action(...requestArgs) }
+            const result = serialize ? managed.run(run) : run()
+            const connecting = channel === 'vpn-managed-connect' || channel === 'vpn-managed-autostart'
+            return result.finally(() => { if (connecting) sendManagedStage('idle') }).then(result => {
+                if (trace || channel === 'vpn-managed-servers') {
+                    traceManaged(channel, result?.errorCode ?? (result?.data?.activeServerId ? 'active' : 'idle'),
+                        `waited ${startedAt - requestedAt} ms, took ${Date.now() - startedAt} ms`)
+                }
                 return result
             }, () => {
                 if (trace) traceManaged(channel, 'internal-error')
