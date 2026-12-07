@@ -370,6 +370,23 @@ webview.inbox-warm:not(.active) { display: flex; opacity: 0; pointer-events: non
 .ai-src:hover { color: var(--text-primary); background: var(--bg-hover); }
 .ai-src.is-on { color: var(--accent); border-color: var(--accent); background: var(--accent-dim); }
 .ai-src.is-dim { opacity: .55; }
+/* a messenger out of its account (3.15.3): its button is greyed and struck through */
+.ai-src.is-off .ai-src-name { text-decoration: line-through; }
+.ai-src.is-off img { filter: grayscale(1); opacity: .6; }
+/* «… вышел из аккаунта» at the top of the list, with «Войти» */
+.ai-notice {
+    display: flex; align-items: center; gap: 10px; margin: 6px 8px; padding: 10px 12px; border-radius: 12px;
+    background: var(--bg-hover); color: var(--text-secondary); font-size: 12.5px; line-height: 1.35;
+}
+.ai-notice-icon { width: 22px; height: 22px; border-radius: 6px; flex: none; filter: grayscale(1); }
+.ai-notice-text { flex: 1; min-width: 0; }
+.ai-notice-btn, .ai-empty-btn {
+    flex: none; padding: 5px 12px; border: 1px solid var(--accent); border-radius: 999px; background: transparent;
+    color: var(--accent); font: inherit; font-size: 12.5px; cursor: pointer;
+}
+.ai-notice-btn:hover, .ai-empty-btn:hover { background: var(--accent-dim); }
+.ai-notice-btn:focus-visible, .ai-empty-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ai-empty-btn { margin-top: 12px; }
 .ai-src:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ai-src-dot {
     min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: #fff;

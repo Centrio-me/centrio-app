@@ -36,12 +36,52 @@ test('the personal filter keeps people, bots and «Избранное», the gro
     assert.deepEqual(mergeInbox(sources, NOW, { kind: 'channels' }).map((c) => c.key), ['c'])
 })
 
-test('pinned chats go first, each part freshest first', () => {
+test('the list of all messengers is freshest first; an old pinned chat does not sit on top (3.15.3)', () => {
     const sources = [
         { messenger: tg, chats: [chat('old-pin', { pinned: true, at: NOW - 9e6 }), chat('new', { at: NOW - 1000 })] },
         { messenger: max, chats: [chat('mid', { at: NOW - 5000 })] }
     ]
-    assert.deepEqual(mergeInbox(sources, NOW).map((c) => c.key), ['old-pin', 'new', 'mid'])
+    assert.deepEqual(mergeInbox(sources, NOW).map((c) => c.key), ['new', 'mid', 'old-pin'])
+})
+
+test('one messenger chosen: its pinned chats first, each part freshest first', () => {
+    const sources = [
+        { messenger: tg, chats: [chat('old-pin', { pinned: true, at: NOW - 9e6 }), chat('pin', { pinned: true, at: NOW - 7e6 }), chat('new', { at: NOW - 1000 })] },
+        { messenger: max, chats: [chat('mid', { at: NOW - 5000 })] }
+    ]
+    assert.deepEqual(mergeInbox(sources, NOW, { messengerId: 'tg' }).map((c) => c.key), ['pin', 'old-pin', 'new'])
+})
+
+test('a chat that showed its clock keeps it once the messenger gives only its day (MAX, 3.15.3)', () => {
+    const { createTimeMemory } = require('../../renderer/all-inbox/time-memory')
+    const times = createTimeMemory()
+    // yesterday 23:15 in MAX, and a Telegram chat of yesterday 10:00
+    const today = new Date(NOW); const midnight = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime()
+    const lateYesterday = midnight - 45 * 60000
+    const tgYesterday = midnight - 14 * 3600000
+    const seenThen = [{ messenger: max, chats: [{ key: 'm', title: 'Олег', time: '23:15' }] }]
+    // seen yesterday at 23:30 with its clock
+    mergeInbox(seenThen, lateYesterday + 15 * 60000, {}, times)
+    const nowSources = [
+        { messenger: max, chats: [{ key: 'm', title: 'Олег', time: 'Вчера' }] },
+        { messenger: tg, chats: [chat('t', { at: tgYesterday })] }
+    ]
+    const list = mergeInbox(nowSources, NOW, {}, times)
+    assert.deepEqual(list.map((c) => c.key), ['m', 't'])
+    assert.equal(list[0].timeLabel, 'Вчера')
+    assert.equal(list[0].at, lateYesterday)
+    // without the memory MAX's «Вчера» is midnight, under the Telegram chat
+    assert.deepEqual(mergeInbox(nowSources, NOW).map((c) => c.key), ['t', 'm'])
+})
+
+test('a remembered clock is not carried to another day', () => {
+    const { createTimeMemory } = require('../../renderer/all-inbox/time-memory')
+    const times = createTimeMemory()
+    const day = 24 * 3600000
+    assert.equal(times.refine('x', 5 * day + 3600000, true), 5 * day + 3600000)
+    assert.equal(times.refine('x', 5 * day, false), 5 * day + 3600000)
+    assert.equal(times.refine('x', 6 * day, false), 6 * day)
+    assert.equal(times.refine('y', 0, false), 0)
 })
 
 test('a search marks where the title matched', () => {

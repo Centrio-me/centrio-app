@@ -63,7 +63,8 @@ function __ciAvatar(key, img) {
     if (/^https?:/i.test(img.src)) return img.src;
     if (__ciAv[key] && __ciAv[key].src === img.src) return __ciAv[key].data;
     try {
-        if (!img.complete || !img.naturalWidth) return '';
+        // a picture drawn anew and not loaded yet (a list re-drawn on scroll gets new blob: addresses): the copy made before
+        if (!img.complete || !img.naturalWidth) return __ciAv[key] ? __ciAv[key].data : '';
         var c = __ciSmooth(img, ${AVATAR_PX});
         if (!c) return '';
         var data = c.toDataURL('image/jpeg', 0.9);
@@ -192,8 +193,12 @@ const telegram = {
             if (/Poll/.test(k)) return 'Опрос';
             return k ? 'Вложение' : '';
         }
-        // a tab that has not been opened yet keeps its store asleep and the call hangs: one waiting call is enough
-        if (window.__ciTgWaiting) return fromDom();
+        // copies, so what the caller does to the rows it got (list-memo.js) does not touch the kept list
+        function copies(list) { return list.map(function (c) { var o = {}; for (var k in c) o[k] = c[k]; return o; }); }
+        // a tab that has not been opened yet keeps its store asleep and the call hangs: one waiting call is enough. Meanwhile
+        // the last full list is given again — the ~20 rows on Telegram's screen made the list of all messengers lose
+        // a thousand chats for a moment and jump (3.15.3)
+        if (window.__ciTgWaiting) return window.__ciTgLast ? copies(window.__ciTgLast) : fromDom();
         window.__ciTgWaiting = true;
         // the main list and the archive
         var asked = Promise.all([m.dialogsStorage.getFolderDialogs(0), Promise.resolve(m.dialogsStorage.getFolderDialogs(1)).catch(function () { return []; })])
@@ -274,9 +279,11 @@ const telegram = {
                         typing: typing[x.peerId] || ''
                     });
                 });
-                return out.length ? out : domList;
+                if (!out.length) return domList;
+                window.__ciTgLast = copies(out);
+                return out;
             });
-        }, function () { return fromDom(); });
+        }, function () { return window.__ciTgLast ? copies(window.__ciTgLast) : fromDom(); });
     })()`,
     locate: (key) => `(function () {${AVATAR_HELPER}
         var key = ${JSON.stringify(String(key))};
@@ -368,9 +375,10 @@ const max = {
             })();
         }
         // the tab shows one of MAX's folders («Работа», «Личные»…): its list holds only the chats of that folder, and the chats of
-        // the others fell out of ours (Oleg, 2026-11-18). «Все» is chosen first, and the next read sees every chat
+        // the others fell out of ours (Oleg, 2026-11-18). «Все» is chosen first, and the next read sees every chat — but only
+        // while the person is not looking at MAX: a folder they chose themselves is not switched under their eyes (3.15.3)
         var folderAll = document.querySelector('.foldersViewport button.button');
-        if (folderAll && !/button--active/.test(folderAll.className)) {
+        if (${sweep ? 1 : 0} && folderAll && !/button--active/.test(folderAll.className)) {
             folderAll.click();
             return Object.keys(cache).map(function (k) { return cache[k].row; });
         }

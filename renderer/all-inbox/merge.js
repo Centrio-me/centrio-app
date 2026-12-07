@@ -8,6 +8,8 @@ const KNOWN_ICONS = new Set(['saved'])
 const KINDS = new Set(['user', 'bot', 'saved', 'group', 'channel'])
 const OUT_STATES = new Set(['sent', 'read'])
 const ACCOUNT_TONES = 4
+// a time label with its clock («23:15»), as opposed to a day («Вчера», «Пн», «5 дек.»)
+const CLOCK = /^\d{1,2}:\d{2}$/
 // list filters by the kind of chat
 const KIND_FILTERS = {
     personal: new Set(['user', 'bot', 'saved']),
@@ -19,8 +21,9 @@ const KIND_FILTERS = {
  * @param {{ messenger: { id: string, name: string, icon?: string }, chats: object[] }[]} sources
  * @param {number} now ms
  * @param {{ unreadOnly?: boolean, query?: string, messengerId?: string, kind?: 'personal'|'groups'|'channels', chatIds?: Set<string> }} [filter]
+ * @param {{ refine: (id: string, at: number, exact: boolean) => number }} [times] the clock of chats seen before (time-memory.js)
  */
-function mergeInbox(sources, now, filter = {}) {
+function mergeInbox(sources, now, filter = {}, times = null) {
     const seen = new Set()
     const list = []
     // two Telegram tabs (work and personal): their chats carry the tab's name so they can be told apart
@@ -42,6 +45,9 @@ function mergeInbox(sources, now, filter = {}) {
             if (seen.has(id)) continue
             seen.add(id)
             const unread = Math.max(0, parseInt(chat.unread, 10) || 0)
+            const exactAt = Number(chat.at) > 0
+            let at = exactAt ? Number(chat.at) : parseListTime(chat.time, now)
+            if (times) at = times.refine(id, at, exactAt || CLOCK.test(String(chat.time || '').trim()))
             list.push({
                 id,
                 key,
@@ -51,8 +57,8 @@ function mergeInbox(sources, now, filter = {}) {
                 title: chat.title.trim().slice(0, MAX_TITLE),
                 preview: String(chat.preview || '').replace(/\s+/g, ' ').trim().slice(0, MAX_PREVIEW),
                 // an exact time from the messenger (Telegram's own data) wins over the label read off the page
-                timeLabel: Number(chat.at) > 0 ? formatListTime(Number(chat.at), now) : String(chat.time || '').trim(),
-                at: Number(chat.at) > 0 ? Number(chat.at) : parseListTime(chat.time, now),
+                timeLabel: exactAt ? formatListTime(Number(chat.at), now) : String(chat.time || '').trim(),
+                at,
                 unread,
                 muted: chat.muted === true,
                 avatar: typeof chat.avatar === 'string' ? chat.avatar : '',
@@ -74,8 +80,10 @@ function mergeInbox(sources, now, filter = {}) {
             })
         }
     }
-    // pinned chats first, as in the messengers themselves
-    list.sort((a, b) => (Number(b.pinned) - Number(a.pinned)) || (b.at - a.at))
+    // freshest first. A pin belongs to one messenger: in the list of all of them the pinned chats of every messenger sat
+    // above today's messages (owner's PC, 2026-12-07: a chat of last Friday on top). They go first only in the list of
+    // one messenger (filterInbox, messengerId), as in that messenger itself.
+    list.sort((a, b) => (b.at - a.at) || (Number(b.pinned) - Number(a.pinned)))
     return filterInbox(list, filter)
 }
 
@@ -87,7 +95,7 @@ function mergeInbox(sources, now, filter = {}) {
 function filterInbox(all, filter = {}) {
     const query = String(filter.query || '').trim().toLowerCase()
     const kinds = KIND_FILTERS[filter.kind]
-    return all
+    const out = all
         .filter((c) => !filter.unreadOnly || c.unread > 0)
         .filter((c) => !filter.messengerId || c.messengerId === filter.messengerId)
         .filter((c) => !kinds || kinds.has(c.kind))
@@ -98,6 +106,9 @@ function filterInbox(all, filter = {}) {
             const start = query ? c.title.toLowerCase().indexOf(query) : -1
             return start >= 0 ? { ...c, match: { start, length: query.length } } : c
         })
+    // one messenger chosen: its pinned chats first, as it shows them itself (the sort keeps the order of the rest)
+    if (filter.messengerId) out.sort((a, b) => Number(b.pinned) - Number(a.pinned))
+    return out
 }
 
 module.exports = { mergeInbox, filterInbox, ACCOUNT_TONES }

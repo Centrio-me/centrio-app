@@ -32,14 +32,19 @@ function resolveListAvatars(chats, cache) {
     let missing = false
     const out = chats.map((c) => {
         const v = c && c.avatar
-        if (typeof v !== 'string' || !v) return c
+        // a row read while its picture was still loading (MAX draws its list anew on every scroll, and its pictures come
+        // a moment later) keeps the picture it had: most MAX chats showed letters instead of photos (owner's PC, 2026-12-07)
+        if (typeof v !== 'string' || !v) {
+            const had = c && c.key != null && !c.icon ? cache.get(String(c.key)) : ''
+            return had ? { ...c, avatar: had } : c
+        }
         if (v.startsWith('@')) {
             const have = cache.get(v.slice(1))
             if (have) return { ...c, avatar: have }
             missing = true
             return { ...c, avatar: '' }
         }
-        if (v.startsWith('data:')) cache.set(String(c.key), v)
+        if (v.startsWith('data:') || v.startsWith('https:')) cache.set(String(c.key), v)
         return c
     })
     return { chats: out, missing }

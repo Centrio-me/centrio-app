@@ -47,6 +47,21 @@ test('keys are filled from what we already have; a key we do not have is reporte
     assert.equal(lost.chats[0].avatar, '')
 })
 
+test('a row read while its picture was loading keeps the picture it had (MAX, 3.15.3)', () => {
+    const cache = new Map()
+    resolveListAvatars([{ key: 'Олег', avatar: PIC }, { key: 'Анна', avatar: 'https://i.example/a.jpg' }], cache)
+    const later = resolveListAvatars([{ key: 'Олег', avatar: '' }, { key: 'Анна' }, { key: 'Пётр', avatar: '' }], cache)
+    assert.equal(later.chats[0].avatar, PIC)
+    assert.equal(later.chats[1].avatar, 'https://i.example/a.jpg')
+    assert.equal(later.chats[2].avatar, '')
+    assert.equal(later.missing, false)
+})
+
+test('a chat drawn with its own icon is not given a picture', () => {
+    const cache = new Map([['me', PIC]])
+    assert.equal(resolveListAvatars([{ key: 'me', avatar: '', icon: 'saved' }], cache).chats[0].avatar, '')
+})
+
 test('a list that is not a list passes through untouched', () => {
     assert.deepEqual(resolveListAvatars(null, new Map()), { chats: null, missing: false })
 })
