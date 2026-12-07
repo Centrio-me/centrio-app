@@ -11,6 +11,12 @@ const { whatsappChat } = require('./whatsapp')
 const { vkChat } = require('./vk')
 const { instagramChat } = require('./instagram')
 const { visiblePoint } = require('../../shared/visible-point')
+const { textWithEmoji, topicTitleOf } = require('./tg-topic-row')
+// the name of a topic with its emoji and without the time of its last message (tg-topic-row.js)
+const TOPIC_HELPER = `
+${textWithEmoji.toString()}
+${topicTitleOf.toString()}
+`
 
 const MAX_MESSAGES = 120
 // scrolling up in our window reads this many more of what the page has loaded, up to the most (3.8.3, owner: in
@@ -155,7 +161,7 @@ function __ciMarked(el, drop) {
 `
 
 const telegram = {
-    CHAT: `(function () {${AVATAR_HELPER}${IMAGE_HELPER}${LIMIT_HELPER}
+    CHAT: `(function () {${AVATAR_HELPER}${IMAGE_HELPER}${LIMIT_HELPER}${TOPIC_HELPER}
         // Telegram keeps the previous chats on the page too: only the active one counts
         var chat = document.querySelector('.chats-container > .chat.active, #column-center .chat.active');
         if (!chat) return { title: '', subtitle: '', messages: [], none: true };
@@ -464,7 +470,7 @@ const telegram = {
         return {
             title: inTopic ? __ciText(titles[titles.length - 1]) : (titles[0] ? __ciText(titles[0]) : ''),
             forum: !!(tgChat && (tgChat.isForum || tgChat.isForumTopic)),
-            topic: inTopic ? __ciText(titles[0]) : '',
+            topic: inTopic ? (textWithEmoji(titles[0]).replace(/\\s+/g, ' ').trim() || __ciText(titles[0])) : '',
             subtitle: __ciText(chat.querySelector('.chat-info .info')),
             // channels and chats where writing is closed have no message field on screen
             canWrite: !!__ciVisible(chat, '.input-message-input[contenteditable="true"]'),
@@ -632,7 +638,7 @@ const telegram = {
     })()`,
     // the topics of the open group with topics: their names and unread counts, read from the list Telegram draws for them
     // in the tab (it is opened for a moment and closed again)
-    TOPICS: `(function () {
+    TOPICS: `(function () {${TOPIC_HELPER}
         var chat = window.appImManager && appImManager.chat, d = window.appDialogsManager;
         if (!chat || !d || !(chat.isForum || chat.isForumTopic) || typeof d.toggleForumTabByPeerId !== 'function') return null;
         var peerId = chat.peerId;
@@ -646,9 +652,9 @@ const telegram = {
                 if (!lines.length) continue;
                 var last = lines[lines.length - 1];
                 // the name is the page's own name element; the first line of the row can be the topic's icon (a letter or an
-                // emoji), which showed as the whole name (3.9.1, Oleg: «только первая буква»)
-                var nameEl = rows[i].querySelector('.peer-title, .dialog-title');
-                var named = nameEl ? String(nameEl.innerText || nameEl.textContent || '').trim() : '';
+                // emoji), which showed as the whole name (3.9.1, Oleg: «только первая буква»). Its emoji are kept and the
+                // time beside it is not (3.15.1, Oleg: «нет смайликов, приклеивается дата»), see tg-topic-row.js
+                var named = topicTitleOf(rows[i]);
                 var shown = named || (lines[0].length <= 2 && lines.length > 1 ? lines[1] : lines[0]);
                 out.push({ id: String(rows[i].getAttribute('data-thread-id')), title: shown.slice(0, 60), unread: lines.length > 3 && /^[0-9]+$/.test(last) ? Number(last) : 0 });
             }
@@ -720,7 +726,12 @@ const telegram = {
         var down = chat.querySelector('.bubbles-go-down:not(.is-hidden)');
         if (down && down.offsetParent) down.click();
         else box.scrollTop = box.scrollHeight;
-        return true;
+        // the page knows whether the chat's newest message is loaded: until it is, the caller asks again — one press only
+        // reached the next part of a channel (3.15.1, Oleg: «кнопка вниз не доводит до последнего, останавливается на
+        // каком-то дне»)
+        var bubbles = window.appImManager && appImManager.chat && appImManager.chat.bubbles;
+        var loaded = bubbles && bubbles.scrollable && bubbles.scrollable.loadedAll;
+        return loaded && loaded.bottom === false ? 'more' : true;
     })()`
 }
 

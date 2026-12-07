@@ -343,6 +343,7 @@ function createSettingsUiApi({
             downloadDir: currentSettings.downloadDir || '',
             askDownload: document.getElementById('settingAskDownload')?.checked ?? (currentSettings.askDownload ?? true),
             pdfViewer: document.getElementById('settingPdfViewer')?.checked ?? (currentSettings.pdfViewer !== false),
+            rememberSaveDir: document.getElementById('settingRememberSaveDir')?.checked ?? (currentSettings.rememberSaveDir !== false),
             adblockEnabled: document.getElementById('extAdblockToggle')?.checked ?? (currentSettings.adblockEnabled !== false)
         }
     }
@@ -470,6 +471,9 @@ function createSettingsUiApi({
 
         const pdfViewerCheckbox = document.getElementById('settingPdfViewer')
         if (pdfViewerCheckbox) pdfViewerCheckbox.checked = settings.pdfViewer !== false
+
+        const rememberSaveDirCheckbox = document.getElementById('settingRememberSaveDir')
+        if (rememberSaveDirCheckbox) rememberSaveDirCheckbox.checked = settings.rememberSaveDir !== false
 
         updateDownloadDirUI(settings.downloadDir || '')
         initProxySection()

@@ -7,6 +7,7 @@ const { toggleReaction, overlayReactions } = require('./quick-reactions')
 const { setEmojiSet } = require('./emoji-images')
 const { buildTimeline, signature } = require('./timeline')
 const { mergeHistory } = require('./history-memory')
+const { keepMediaSizes } = require('./media-size-memory')
 const { createChatView } = require('./chat-view')
 const { sameChat } = require('./same-chat')
 const { createPending, withPending } = require('./pending')
@@ -28,6 +29,9 @@ const READ_TIMEOUT_MS = 2500
 // a group with topics: how often the list of topics is asked again (new messages move the unread counts)
 const TOPICS_EVERY_MS = 25 * 1000
 const OLDER_THROTTLE_MS = 1500
+// the «down» button: the page is sent to its newest message at most this many times, this far apart
+const BOTTOM_TRIES = 5
+const BOTTOM_AGAIN_MS = 900
 const NEWEST_EVERY_MS = 3000
 // after an edit MAX is looked at this often, this many times, to see that its field left the editing
 const EDIT_LOOK_MS = 600
@@ -256,7 +260,8 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
             // a picture whose answer was lost: a new session, so the next read brings every picture again
             if (missingImages(data.messages, cur.images)) cur.script = withImageMemo(cur.adapter.CHAT, newSession())
             // the page keeps only a window of the history: what was read before and lies outside it stays (history-memory.js)
-            cur.history = mergeHistory(cur.history || [], data.messages)
+            // a photo keeps the largest box it has had: the feed does not jump when the page measures it again (media-size-memory.js)
+            cur.history = mergeHistory(cur.history || [], keepMediaSizes(cur.history || [], data.messages))
             lastRows = buildTimeline(resolveImages(cur.history, current.images), Date.now())
             redraw()
             // a group with topics: the list of topics is asked now and then, and the chips show which one is open
@@ -287,12 +292,16 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
     // earlier messages loaded above make the page drop its newest: while the person is at the newest ones in our window,
     // the tab is brought back to its own, or what arrives after would never be read
     // the «down» button: the page behind goes to its newest messages and the next reads bring them
-    function jumpToNewest() {
+    // a page that says it has not reached the newest message yet ('more') is sent down again, a few times
+    function jumpToNewest(tries = 0) {
         const w = tab()
         if (!w || !current || typeof current.adapter.BOTTOM !== 'string') return
+        const mine = current
         current.wentUp = false
         lastNewest = Date.now()
-        w.executeJavaScript(current.adapter.BOTTOM).catch(() => {})
+        w.executeJavaScript(current.adapter.BOTTOM).then((said) => {
+            if (said === 'more' && tries + 1 < BOTTOM_TRIES && current === mine) setTimeout(() => { if (current === mine) jumpToNewest(tries + 1) }, BOTTOM_AGAIN_MS)
+        }).catch(() => {})
         setTimeout(poll, 350)
         setTimeout(poll, 1200)
     }

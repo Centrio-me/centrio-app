@@ -14,6 +14,7 @@ const { isPdfDownload, isPdfUrl } = require('../../shared/pdf-detect')
 const { isWordDownload } = require('../../shared/doc-detect')
 const { saveChoices, saveKind } = require('../../shared/reader-save')
 const { printOptions, isDuplexOn } = require('../../shared/pdf-print')
+const { dialogFolder, rememberFolder } = require('./saveFolder')
 
 // a top-level key: the renderer saves the whole 'settings' object from its own copy and would wipe a key kept inside it
 const DUPLEX_KEY = 'pdfDuplex'
@@ -100,13 +101,15 @@ function registerIpc() {
         const original = entry.source.original && fs.existsSync(entry.source.original) ? entry.source.original : ''
         const choices = saveChoices(base, !!original)
         const result = await dialog.showSaveDialog(entry.win, {
-            defaultPath: path.join(app.getPath('downloads'), choices.defaultName),
+            // the folder saved to last time (Oleg, 3.15.1), see saveFolder.js
+            defaultPath: path.join(dialogFolder(), choices.defaultName),
             filters: choices.filters
         })
         if (result.canceled || !result.filePath) return { ok: false, canceled: true }
         try {
             if (saveKind(result.filePath, !!original) === 'original') await fs.promises.copyFile(original, result.filePath)
             else await fs.promises.writeFile(result.filePath, Buffer.from(bytes))
+            rememberFolder(result.filePath)
             return { ok: true, path: result.filePath }
         } catch (err) {
             return { ok: false, error: String((err && err.message) || err) }
@@ -149,9 +152,11 @@ function registerIpc() {
         return { ok: !error, error }
     })
 
+    // the cross of the toolbar closes the reader, every document in it (each tab has its own cross in the strip). It
+    // closed only the open tab, and with several documents the window stayed (3.15.1, Oleg: «крестик не закрывает»)
     ipcMain.on('pdfv:close', (event) => {
         const entry = ownerWindow(event)
-        if (entry) closeTab(entry)
+        if (entry && !entry.win.isDestroyed()) entry.win.close()
     })
 
     ipcMain.on('pdfv:title', (event, title) => {

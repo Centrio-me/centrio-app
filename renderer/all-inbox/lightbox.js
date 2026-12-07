@@ -9,6 +9,7 @@ const DOUBLE_SCALE = 2.2
 
 const ICON_PREV = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg>'
 const ICON_NEXT = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>'
+const ICON_SAVE = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg>'
 const ICON_CLOSE = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>'
 
 /**
@@ -67,7 +68,13 @@ function createLightbox({ root, onPicture }) {
     const close = el('button', 'aic-lb-btn aic-lb-close', ICON_CLOSE)
     close.type = 'button'
     close.title = 'Закрыть'
-    top.append(who, counter, close)
+    // a picture sent as a file can be saved as that file (openPicture)
+    const save = el('button', 'aic-lb-btn aic-lb-save', ICON_SAVE)
+    save.type = 'button'
+    save.title = 'Сохранить как…'
+    save.hidden = true
+    let onSave = null
+    top.append(who, counter, save, close)
     const prev = el('button', 'aic-lb-nav is-prev', ICON_PREV)
     const next = el('button', 'aic-lb-nav is-next', ICON_NEXT)
     prev.type = next.type = 'button'
@@ -110,6 +117,7 @@ function createLightbox({ root, onPicture }) {
 
     /** @param {string} [name] who the photos are from when a message names no author (a private chat, a channel) */
     function open(gallery, src, name = '', picture = '') {
+        dropPicture()
         fallbackName = name
         items = gallery.length ? gallery : [{ src, picture, author: '', time: '', out: false }]
         const start = Math.max(0, items.findIndex((g) => (picture && g.picture === picture) || (src && g.src === src)))
@@ -117,12 +125,42 @@ function createLightbox({ root, onPicture }) {
         box.focus()
         show(start)
     }
-    function hide() { box.hidden = true; img.removeAttribute('src'); dropVideo(); items = []; shownToken++ }
+    let pictureUrl = ''
+    function dropPicture() {
+        if (pictureUrl) { URL.revokeObjectURL(pictureUrl); pictureUrl = '' }
+        onSave = null
+        save.hidden = true
+    }
+    function hide() { box.hidden = true; img.removeAttribute('src'); dropVideo(); dropPicture(); items = []; shownToken++ }
+
+    /**
+     * A picture sent as a file (3.15.1, Oleg: «свой jpg, отправленный файлом, открывается как PDF»): shown here like a photo,
+     * with «Сохранить как…» for the file itself. The blob: address is given back on close.
+     */
+    function openPicture(url, label, saveFile = null) {
+        shownToken++
+        dropVideo()
+        dropPicture()
+        if (/^blob:/.test(url)) pictureUrl = url
+        onSave = typeof saveFile === 'function' ? saveFile : null
+        save.hidden = !onSave
+        items = [{ src: url, picture: '', author: '', time: '', out: false }]
+        at = 0
+        img.hidden = false
+        resetZoom()
+        img.src = url
+        who.textContent = label || ''
+        counter.textContent = ''
+        prev.hidden = next.hidden = true
+        box.hidden = false
+        box.focus()
+    }
 
     /** A video (a blob: address made by our window): plays at once; the address is given back on close. */
     function openVideo(url, label, round = false) {
         shownToken++
         dropVideo()
+        dropPicture()
         videoUrl = url
         items = []
         img.hidden = true
@@ -140,6 +178,7 @@ function createLightbox({ root, onPicture }) {
     }
 
     close.addEventListener('click', hide)
+    save.addEventListener('click', (e) => { e.stopPropagation(); if (onSave) onSave() })
     prev.addEventListener('click', (e) => { e.stopPropagation(); show(at - 1) })
     next.addEventListener('click', (e) => { e.stopPropagation(); show(at + 1) })
     // a click on the dark around the photo closes it, a click on the photo does not
@@ -168,7 +207,7 @@ function createLightbox({ root, onPicture }) {
     img.addEventListener('pointermove', (e) => { if (drag) { dx = e.clientX - drag.x; dy = e.clientY - drag.y; apply() } })
     img.addEventListener('pointerup', () => { drag = null })
 
-    return { open, openVideo, hide, isOpen: () => !box.hidden }
+    return { open, openVideo, openPicture, hide, isOpen: () => !box.hidden }
 }
 
 module.exports = { createLightbox, galleryOf }

@@ -8,6 +8,7 @@ const { checkFiles, dropFiles, startDrag, finishDrag } = require('../services/in
 const { parseFilePayload, parsePicturePayload, autoSavePath, savedRecord } = require('../services/inboxSaveFile')
 const { addDownloadRecord } = require('./downloads')
 const store = require('../services/store')
+const { dialogFolder, rememberFolder } = require('../services/saveFolder')
 
 const THUMB_PX = 96
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp|heic)$/i
@@ -129,11 +130,11 @@ function registerAllInboxIpc({ getMainWindow }) {
         const name = IMAGE_EXT.test(base) ? base : `${base}.${ext}`
         const win = BrowserWindow.fromWebContents(event.sender)
         const { canceled, filePath } = await dialog.showSaveDialog(win, {
-            defaultPath: path.join(app.getPath('downloads'), name),
+            defaultPath: path.join(dialogFolder(), name),
             filters: [{ name: 'Изображение', extensions: [ext] }]
         })
         if (canceled || !filePath) return false
-        try { fs.writeFileSync(filePath, bytes); return true } catch { return false }
+        try { fs.writeFileSync(filePath, bytes); rememberFolder(filePath); return true } catch { return false }
     })
 
     // A picture of a note on its way to a chat (3.8.7, Oleg: «переслать заметку со всеми картинками одним кликом»): put
@@ -160,19 +161,22 @@ function registerAllInboxIpc({ getMainWindow }) {
         if (!file) return false
         // a PDF, Word file or picture is read in Centrio's own reader: no dialog, no entry in the downloads list (Oleg, 2026-11-22)
         const pdfViewer = require('../services/pdfViewer')
-        if (pdfViewer.isEnabled()) {
+        // «Сохранить как…» of our photo viewer (a picture sent as a file) asks for the file itself
+        if (pdfViewer.isEnabled() && payload.save !== true) {
             const kind = await pdfViewer.openBytes(file.bytes, file.name).catch(() => null)
             if (kind) return { opened: kind }
         }
         // the setting of Settings → Downloads decides: a chosen folder with «ask» off takes the file without a question
         const folder = store.get('settings.downloadDir', '')
-        const auto = autoSavePath({ askDownload: store.get('settings.askDownload', true), downloadDir: folder, name: file.name, exists: (p) => fs.existsSync(p) })
+        // «Сохранить как…» always asks where
+        const auto = payload.save === true ? null : autoSavePath({ askDownload: store.get('settings.askDownload', true), downloadDir: folder, name: file.name, exists: (p) => fs.existsSync(p) })
         let filePath = auto
         if (!filePath) {
             const win = BrowserWindow.fromWebContents(event.sender)
-            const picked = await dialog.showSaveDialog(win, { defaultPath: path.join(folder || app.getPath('downloads'), file.name) })
+            const picked = await dialog.showSaveDialog(win, { defaultPath: path.join(dialogFolder(), file.name) })
             if (picked.canceled || !picked.filePath) return null
             filePath = picked.filePath
+            rememberFolder(filePath)
         }
         try {
             // a folder chosen in the settings may be gone: made again, rather than a failure the person cannot understand

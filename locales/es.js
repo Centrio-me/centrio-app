@@ -268,6 +268,8 @@ module.exports = {
         downloadAskHint:  'Si está desactivado — guarda directamente en la carpeta',
         pdfViewer: "PDF y Word en el lector integrado",
         pdfViewerHint: "Abrir los PDF y documentos de Word (.docx) de los mensajeros en una ventana de Centrio en lugar de descargarlos o abrirlos en el navegador",
+        rememberSaveDir: "Abrir la última carpeta al guardar",
+        rememberSaveDirHint: "La ventana «Guardar como» del lector y de «Todos los mensajeros» se abre en la carpeta donde guardó la última vez",
         folders:          'Carpetas',
         foldersEnable:    'Activar carpetas',
         foldersEnableHint:'Desactivado — todos los messengers sin carpetas',

@@ -268,6 +268,8 @@ module.exports = {
         downloadAskHint:  'If off — saves directly to folder',
         pdfViewer: "PDF and Word in the built-in reader",
         pdfViewerHint: "Open PDFs and Word documents (.docx) from messengers in a Centrio window instead of downloading or sending them to the browser",
+        rememberSaveDir: "Open the last folder when saving",
+        rememberSaveDirHint: "The «Save as» window of the reader and of «All messengers» opens in the folder you saved to last time",
         folders:          'Folders',
         foldersEnable:    'Enable folders',
         foldersEnableHint:'Off — all messengers shown without folders',
