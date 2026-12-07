@@ -51,6 +51,8 @@ const validReceiveChannels = new Set([
     // above would be silently swallowed here, same class of bug this
     // allowlist's own 2026-09-06 comment already documents.
     'vpn-unexpected-disconnect',
+    'vpn-managed-state-changed',
+    'vpn-managed-ping-progress',
     // BUGFIX (2026-09-09, "уведомления перестали приходить в последней
     // версии" — live user report, THE actual root cause, not the macOS
     // code-signing red herring): main/services/swNotifPatcher.js and
@@ -167,6 +169,7 @@ const validInvokeChannels = new Set([
     'api-login',
     'api-logout',
     'api-me',
+    'api-signup-vpn-trial',
     'api-beta-set',
     'api-email-attach-start',
     'api-email-attach-confirm',
@@ -368,6 +371,11 @@ const validInvokeChannels = new Set([
     'vpn-download-and-connect',
     'vpn-get-app-modes',
     'vpn-get-subscription',
+    'vpn-managed-servers',
+    'vpn-managed-ping',
+    'vpn-managed-autostart',
+    'vpn-managed-connect',
+    'vpn-managed-disconnect',
     'vpn-ping',
     'vpn-refresh-subscription',
     'vpn-set-app-vpn',
@@ -524,6 +532,7 @@ const electronAPI = {
     },
 
     openPopupWindow: (url, opts) => ipcRenderer.invoke('open-popup-window', url, opts),
+    managedVpnAutostart: process.platform === 'win32',
 
     // The real Chromium version of this Electron. The tabs build their user-agent from it (renderer/webview-tabs-bind.js):
     // a frozen literal next to the genuine Client Hints is exactly what anti-bot systems catch.

@@ -4,26 +4,31 @@ const { IPC_CHANNELS } = require('../config/constants')
 const { t } = require('./i18n')
 const store = require('./store')
 const { updateChannelFor } = require('./update-channel')
+const { centrioUpdateMode } = require('../../package.json')
+
+const automaticUpdatesEnabled = centrioUpdateMode !== 'pinned'
 
 let autoUpdater = null
 let log = null
 let updaterInitialized = false
 
-try {
-    autoUpdater = require('electron-updater').autoUpdater
-    log = require('electron-log')
+if (automaticUpdatesEnabled) {
+    try {
+        autoUpdater = require('electron-updater').autoUpdater
+        log = require('electron-log')
 
-    log.transports.file.level = 'info'
-    log.transports.console.level = 'info'
+        log.transports.file.level = 'info'
+        log.transports.console.level = 'info'
 
-    autoUpdater.logger = log
-    autoUpdater.autoDownload = true
-    autoUpdater.autoInstallOnAppQuit = true
-    autoUpdater.disableWebInstaller = true
-} catch (error) {
-    console.error('[updater] Failed to initialize electron-updater:', error)
-    autoUpdater = null
-    log = null
+        autoUpdater.logger = log
+        autoUpdater.autoDownload = true
+        autoUpdater.autoInstallOnAppQuit = true
+        autoUpdater.disableWebInstaller = true
+    } catch (error) {
+        console.error('[updater] Failed to initialize electron-updater:', error)
+        autoUpdater = null
+        log = null
+    }
 }
 
 function writeLog(...args) {
@@ -91,6 +96,7 @@ function scheduleAutoInstall(getMainWindow, version) {
 }
 
 function initUpdater(getMainWindow) {
+    if (!automaticUpdatesEnabled) return
     if (!autoUpdater) {
         writeError('autoUpdater is not available')
         return
@@ -214,6 +220,7 @@ function applyUpdateChannel() {
 }
 
 async function checkForUpdates() {
+    if (!automaticUpdatesEnabled) return null
     if (!autoUpdater) {
         writeError('checkForUpdates aborted: autoUpdater is not available')
         return null
@@ -247,6 +254,7 @@ async function checkForUpdates() {
 }
 
 function installUpdate({ auto = false } = {}) {
+    if (!automaticUpdatesEnabled) return
     if (!autoUpdater) {
         writeError('installUpdate aborted: autoUpdater is not available')
         return
@@ -312,6 +320,7 @@ function installDiagnostics() {
 }
 
 function checkPendingUpdateOutcome({ appendCrashLog, reportCrashToServer } = {}) {
+    if (!automaticUpdatesEnabled) return
     try {
         const pending = store.get('pendingUpdate', null)
         if (!pending) return
@@ -354,6 +363,7 @@ function checkPendingUpdateOutcome({ appendCrashLog, reportCrashToServer } = {})
 }
 
 module.exports = {
+    automaticUpdatesEnabled,
     initUpdater,
     checkForUpdates,
     installUpdate,

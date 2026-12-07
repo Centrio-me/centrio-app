@@ -6,7 +6,11 @@ const { PATHS, IPC_CHANNELS, API_URL } = require('./config/constants')
 const { isWindowAlive, safeSendToWindow, raiseWindow } = require('./utils/window')
 const { createMainBrowserWindow } = require('./factory/browserWindow')
 
-async function _tryRestoreVpn(win) {
+function _tryRestoreVpn(win) {
+    return require('./ipc/vpn').runVpnEngineOperation(() => restoreManualVpn(win))
+}
+
+async function restoreManualVpn(win) {
     try {
         const { session } = require('electron')
         const fs2 = require('fs')

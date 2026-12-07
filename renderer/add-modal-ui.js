@@ -41,7 +41,8 @@ function createAddModalUiApi({
     getFreeLimit,
     showUpgrade,
     requirePro,
-    getLanguage
+    getLanguage,
+    getDefaultVpn = defaultVpnFor
 }) {
     const prefersReducedMotion = typeof window.matchMedia === 'function'
         && window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -299,7 +300,7 @@ function createAddModalUiApi({
     // ---- side card --------------------------------------------------------
     function selectMessenger(messenger) {
         ui.selected = messenger
-        ui.options = { name: messenger.name, folderId: '', vpn: defaultVpnFor(messenger.url) }
+        ui.options = { name: messenger.name, folderId: '', vpn: getDefaultVpn(messenger.url) }
         renderSide()
         fillMessengerGrid()
     }
@@ -390,7 +391,7 @@ function createAddModalUiApi({
     async function commit(messenger, { keepOpen, quick = false }) {
         if (messenger.custom && requirePro && !requirePro('customMessenger')) return
         const options = quick
-            ? { name: messenger.name, folderId: '', vpn: defaultVpnFor(messenger.url) }
+            ? { name: messenger.name, folderId: '', vpn: getDefaultVpn(messenger.url) }
             : { ...ui.options, name: (ui.options.name || '').trim() || messenger.name }
         const payload = { ...messenger }
         delete payload.custom

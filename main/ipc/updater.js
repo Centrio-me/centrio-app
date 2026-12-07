@@ -1,5 +1,5 @@
 const { ipcMain } = require('electron')
-const { installUpdate, checkForUpdates, takeJustUpdated } = require('../services/updater')
+const { automaticUpdatesEnabled, installUpdate, checkForUpdates, takeJustUpdated } = require('../services/updater')
 
 function safeHandle(channel, handler) {
     try {
@@ -10,6 +10,7 @@ function safeHandle(channel, handler) {
 
 function registerUpdaterIpc() {
     safeHandle('install-update', async () => {
+        if (!automaticUpdatesEnabled) return { success: false, disabled: true }
         try {
             installUpdate()
             return { success: true }
@@ -22,6 +23,7 @@ function registerUpdaterIpc() {
     safeHandle('update:just-updated', async () => takeJustUpdated())
 
     safeHandle('check-for-updates', async () => {
+        if (!automaticUpdatesEnabled) return { success: true, disabled: true, updateInfo: null, available: false }
         try {
             const result = await checkForUpdates()
             return {
@@ -37,6 +39,7 @@ function registerUpdaterIpc() {
     })
 
     safeHandle('app:checkForUpdates', async () => {
+        if (!automaticUpdatesEnabled) return { success: true, disabled: true, updateInfo: null, available: false }
         try {
             const result = await checkForUpdates()
             return {

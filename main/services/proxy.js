@@ -1,8 +1,9 @@
 // Прокси-сервис главного процесса
 // applyAllSessionsProxy — применяет прокси к defaultSession + всем partition мессенджеров
 
-const { session } = require('electron')
+const { app, session, webContents } = require('electron')
 const store = require('./store')
+const proxiedSessions = new WeakSet()
 
 function buildProxyRules (proxySettings) {
     const { type, host, port } = proxySettings || {}
@@ -33,11 +34,23 @@ function buildProxyRules (proxySettings) {
 // (непроксированный) UDP для WebRTC, оставляя только TURN-релеи/относящиеся
 // к прокси пути. Возвращаем 'default' при выключении VPN, чтобы не портить
 // WebRTC для пользователей, которые VPN вообще не используют.
-function applyWebRtcLeakProtection (targetSession, enabled) {
+function setWebRtcPolicy (contents, enabled) {
     try {
-        targetSession.setWebRTCIPHandlingPolicy(enabled ? 'disable_non_proxied_udp' : 'default')
+        contents.setWebRTCIPHandlingPolicy(enabled ? 'disable_non_proxied_udp' : 'default')
     } catch (e) {
         console.warn('[proxy] setWebRTCIPHandlingPolicy failed:', e.message)
+    }
+}
+
+app.on('web-contents-created', (_event, contents) => {
+    if (proxiedSessions.has(contents.session)) setWebRtcPolicy(contents, true)
+})
+
+function applyWebRtcLeakProtection (targetSession, enabled) {
+    if (enabled) proxiedSessions.add(targetSession)
+    else if (!proxiedSessions.delete(targetSession)) return
+    for (const contents of webContents.getAllWebContents()) {
+        if (!contents.isDestroyed() && contents.session === targetSession) setWebRtcPolicy(contents, enabled)
     }
 }
 

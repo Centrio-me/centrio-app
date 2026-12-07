@@ -58,7 +58,7 @@ function isProtocolUrl(str) {
 function handleProtocolUrl(url, getMainWindow, showMainWindow) {
     if (!url) return
 
-    log.info('[protocol] handleProtocolUrl:', url)
+    log.info('[protocol] Received a deep link')
 
     try {
         // ── centrio://auth?accessToken=...&refreshToken=...&state=... ─────
@@ -139,8 +139,8 @@ function handleProtocolUrl(url, getMainWindow, showMainWindow) {
             safeSendToWindow(getMainWindow, IPC_CHANNELS.DEEP_LINK_ROUTE, { service: 'max', href: httpsUrl })
             return
         }
-    } catch (e) {
-        log.error('[protocol] handleProtocolUrl parse error:', e)
+    } catch {
+        log.error('[protocol] Failed to handle deep link')
     }
 
     // ── All other protocol URLs → send to renderer ────────────────

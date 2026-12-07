@@ -5,15 +5,24 @@
 // мессенджеров, у которых VPN реально включён (+ defaultSession) — см.
 // BUGFIX-комментарий у notifyProxyChanged о том, почему НЕ ко всем подряд.
 
-const { ipcMain, session } = require('electron')
+const { app, ipcMain, session } = require('electron')
 const fs   = require('fs')
 const { applyProxyToSession } = require('../services/proxy')
+const api = require('../services/api')
+const { API_URL } = require('../config/constants')
+const { createManagedSignupVpn } = require('../services/managed-signup-vpn')
+const { createVpnTunnelLatency } = require('../services/vpn-tunnel-latency')
+const path = require('node:path')
 const store = require('../services/store')
 const orgAssignedPartitions = require('../services/orgAssignedPartitions')
 const { encryptValue, decryptValue } = require('../services/secureStore')
+const log = require('electron-log')
 
 // Ленивая загрузка vpn-manager (находится в корне проекта)
 let vpnMgr = null
+let revokeManagedVpn = async () => {}
+let runVpnEngineOperation = async (operation) => operation()
+let ownsManagedRoute = () => false
 function getVpn () {
     if (!vpnMgr) vpnMgr = require('../../vpn-manager')
     return vpnMgr
@@ -45,6 +54,12 @@ function subEmptyError () {
 // Прокси-настройки для включения/выключения VPN
 function vpnProxyOn  (port) { return { enabled: true, type: 'socks5', host: '127.0.0.1', port } }
 function vpnProxyOff ()     { return { enabled: false } }
+
+function savedGlobalProxy () {
+    const settings = store.get('globalProxy', null)
+    if (!settings?.enabled) return vpnProxyOff()
+    return { ...settings, password: settings.password ? decryptValue(settings.password) : null }
+}
 
 // BUGFIX (2026-09-16, "ВПН сломали... визуально включается но ВА и ТГ сразу
 // отваливаются, не переподключаются" — live user report): reproduced with a
@@ -105,12 +120,12 @@ function setAppMode (id, enabled)   { const m = getAppModes(); m[id] = enabled; 
 // alone entirely (their session never had this proxy applied, so there's
 // nothing to change and no reason to make their webview reload — see the
 // notifyProxyChanged BUGFIX comment above).
-async function applyVpnToEnabledSessions (proxySettings) {
+async function applyVpnToEnabledSessions (proxySettings, strict = false, defaultSettings = proxySettings) {
     const modes = getAppModes()
     const affected = []
     try {
         const messengers = store.get('messengers', [])
-        await applyProxyToSession(session.defaultSession, proxySettings)
+        if (!strict) await applyProxyToSession(session.defaultSession, defaultSettings)
         // Team-assigned messengers are never in the personal list (see orgAssignedPartitions.js), yet their
         // sessions need the same proxy — otherwise a Telegram added by hand works through the VPN and the
         // one assigned by the owner does not (2026-11-16).
@@ -124,16 +139,193 @@ async function applyVpnToEnabledSessions (proxySettings) {
                 try {
                     const ses = session.fromPartition(`persist:${m.id}`)
                     return applyProxyToSession(ses, proxySettings)
-                } catch (e) { return Promise.resolve() }
+                } catch (e) { return strict ? Promise.reject(e) : Promise.resolve() }
             })
-        await Promise.all(tasks)
+        if (strict) {
+            // Wait for all writes before falling back, otherwise a late session write can overwrite the reset.
+            const results = await Promise.allSettled([applyProxyToSession(session.defaultSession, defaultSettings), ...tasks])
+            if (results.some(result => result.status === 'rejected')) throw new Error('managed VPN session change failed')
+        } else await Promise.all(tasks)
     } catch (e) {
+        if (strict) throw e
         console.error('[VPN] applyVpnToEnabledSessions error:', e.message)
     }
     return affected
 }
 
 function registerVpnIpc ({ getMainWindow }) {
+    let proxyChanges = Promise.resolve()
+    const traceManaged = (...details) => {
+        if (process.env.CENTRIO_VPN_DIAGNOSTICS === '1') log.info('[VPN] Managed diagnostics', ...details)
+    }
+    const savedAutostartDisabled = store.get('vpnManagedAutostartDisabled', [])
+    const autostartDisabled = new Set(Array.isArray(savedAutostartDisabled) ? savedAutostartDisabled : [])
+    const usesTeamSettings = user => user?.plan === 'TEAM' || Boolean(user?.orgSummary?.orgId)
+    const managedAccountId = () => store.get('cloud.user', null)?.id
+
+    function setAutostartDisabled(owner, disabled) {
+        if (autostartDisabled.has(owner) === disabled) return
+        if (disabled) autostartDisabled.add(owner)
+        else autostartDisabled.delete(owner)
+        try { store.set('vpnManagedAutostartDisabled', [...autostartDisabled]) } catch {
+            console.error('[VPN] Could not save the managed VPN preference')
+        }
+    }
+
+    function changeRoutes(operation) {
+        const next = proxyChanges.then(operation)
+        proxyChanges = next.catch(() => {})
+        return next
+    }
+
+    function emitManagedChange() {
+        const win = getMainWindow()
+        if (win && !win.isDestroyed()) win.webContents.send('vpn-managed-state-changed', { active: managed.hasActive() })
+    }
+
+    const managedHealthUrl = new URL('/health', API_URL).href
+    const measureProfiles = createVpnTunnelLatency({
+        session,
+        probeUrl: managedHealthUrl,
+        getEnginePath(engine) {
+            if (!app.isPackaged) return engine === 'xray' ? getVpn().getXrayPath() : getVpn().getSingboxPath()
+            const name = engine === 'xray' ? 'xray' : 'sing-box'
+            return path.join(process.resourcesPath, 'engines', engine, name + (process.platform === 'win32' ? '.exe' : ''))
+        }
+    })
+    app.once('before-quit', measureProfiles.close)
+
+    async function probeManagedTunnel(port) {
+        const healthUrl = managedHealthUrl
+        const probeSession = session.fromPartition('centrio-managed-vpn-health')
+        let stage = 'close'
+        try {
+            await probeSession.closeAllConnections()
+            stage = 'proxy'
+            await probeSession.setProxy({ proxyRules: `socks5://127.0.0.1:${port}`, proxyBypassRules: '<-loopback>' })
+            stage = 'resolve'
+            if (await probeSession.resolveProxy(healthUrl) !== `SOCKS5 127.0.0.1:${port}`) {
+                log.warn('[VPN] Managed probe resolved an unexpected route')
+                return false
+            }
+            stage = 'fetch'
+            const response = await probeSession.fetch(healthUrl, {
+                cache: 'no-store', credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(6000)
+            })
+            if (!response.ok) log.warn('[VPN] Managed probe HTTP status', response.status)
+            stage = 'body'
+            await response.body?.cancel()
+            traceManaged('probe', response.ok ? 'ok' : 'http-error')
+            return response.ok
+        } catch (error) {
+            const code = /\bERR_[A-Z0-9_]{2,45}\b/.exec(String(error?.message))?.[0] ??
+                (/^(?:AbortError|TimeoutError|TypeError)$/.test(error?.name) ? error.name : 'UNKNOWN')
+            log.warn('[VPN] Managed probe failed', stage, code)
+            return false
+        } finally {
+            try { await probeSession.closeAllConnections() }
+            catch { log.warn('[VPN] Managed probe cleanup failed') }
+        }
+    }
+
+    const managed = createManagedSignupVpn({
+        accountId: managedAccountId,
+        readAccess: token => api.getSignupVpnTrialAccess(token),
+        readPaidAccess: token => api.getUltraVpnAccess(token),
+        currentToken: () => decryptValue(store.get('cloud.accessToken', null)),
+        fetchServers: url => getVpn().fetchManagedSubscription(url),
+        engineActive: () => getVpn().getStatus().active,
+        isAutostartBlocked: owner => autostartDisabled.has(owner) || Boolean(
+            store.get('vpnActiveLink', null) || store.get('globalProxy', null)?.enabled ||
+            usesTeamSettings(store.get('cloud.user', null))
+        ),
+        setAutostartDisabled,
+        startEngine: async parsed => {
+            const vpn = getVpn()
+            try { return await vpn.startProxy(parsed, undefined, { managed: true }) }
+            catch (error) {
+                const code = /^(?:VPN_[A-Z0-9_]{2,45}|EACCES|EPERM|ENOENT|EADDRINUSE)$/.test(error?.code)
+                    ? error.code : 'UNKNOWN'
+                traceManaged('engine', vpn.engineForOutbound(parsed.outbound), code)
+                throw error
+            }
+        },
+        probe: probeManagedTunnel,
+        measureProfiles,
+        reportTunnelState: state => log.warn('[VPN] Managed tunnel changed during preflight', state),
+        useProxy: (port) => changeRoutes(async () => {
+            const settings = port ? vpnProxyOn(port) : vpnProxyOff()
+            const action = port ? 'apply' : 'clear'
+            try {
+                const affected = await applyVpnToEnabledSessions(settings, true, port ? settings : savedGlobalProxy())
+                notifyProxyChanged(getMainWindow, affected)
+                traceManaged('routes', action, 'ok', affected.length)
+            } catch (error) {
+                traceManaged('routes', action, 'failed')
+                throw error
+            }
+        }),
+        stopEngine: () => getVpn().stopProxy(),
+        changed: emitManagedChange
+    })
+    runVpnEngineOperation = managed.run
+    ownsManagedRoute = (messengerId) => managed.hasActive() && (messengerId === undefined || getAppModes()[messengerId] !== false)
+    revokeManagedVpn = () => managed.invalidate().catch(() => {})
+    store.onDidChange('cloud', (next, previous) => {
+        const joinedTeam = usesTeamSettings(next?.user) && !usesTeamSettings(previous?.user)
+        if (next?.user?.id !== previous?.user?.id || (!next?.accessToken && previous?.accessToken) ||
+            (joinedTeam && managed.hasAutomaticRoute())) {
+            void revokeManagedVpn()
+        } else if (next?.user?.id && next.user.proUltra === null && previous?.user?.proUltra !== null) {
+            void managed.invalidatePaid().catch(() => {})
+        }
+    })
+    let quitting = false
+    app.on('will-quit', (event) => {
+        if (quitting || !managed.hasActive()) return
+        quitting = true
+        event.preventDefault()
+        const timeout = setTimeout(() => app.quit(), 3500)
+        void revokeManagedVpn().finally(() => { clearTimeout(timeout); app.quit() })
+    })
+
+    function handleManaged(channel, action, serialize = true) {
+        ipcMain.handle(channel, (event, ...args) => {
+            if (event.sender !== getMainWindow()?.webContents || event.senderFrame !== event.sender.mainFrame) {
+                return { success: false, errorCode: 'VPN_MANAGED_UNAVAILABLE' }
+            }
+            const disconnect = channel === 'vpn-managed-disconnect'
+            const trace = disconnect || channel === 'vpn-managed-connect' || channel === 'vpn-managed-autostart'
+            const requestArgs = disconnect && !args.length ? [managedAccountId()] : args
+            const result = serialize ? managed.run(() => action(...requestArgs)) : action(...requestArgs)
+            return result.then(result => {
+                if (trace) traceManaged(channel, result?.errorCode ?? (result?.data?.activeServerId ? 'active' : 'idle'))
+                return result
+            }, () => {
+                if (trace) traceManaged(channel, 'internal-error')
+                return { success: false, errorCode: 'VPN_MANAGED_UNAVAILABLE' }
+            })
+        })
+    }
+
+    function handleManualConnection(channel, action) {
+        ipcMain.handle(channel, (event, ...args) => managed.run(() => {
+            if (managed.hasActive()) return { success: false, errorCode: 'VPN_MANAGED_ACTIVE' }
+            return action(event, ...args)
+        }))
+    }
+
+    handleManaged('vpn-managed-servers', managed.list)
+    handleManaged('vpn-managed-ping', (token, source, missingOnly, requestId) => {
+        return managed.measure(token, source, missingOnly, sample => {
+            if (!Number.isSafeInteger(requestId) || requestId < 0) return
+            const win = getMainWindow()
+            if (win && !win.isDestroyed()) win.webContents.send('vpn-managed-ping-progress', { requestId, samples: [sample] })
+        })
+    }, false)
+    handleManaged('vpn-managed-autostart', managed.autostart)
+    handleManaged('vpn-managed-connect', managed.connect)
+    handleManaged('vpn-managed-disconnect', managed.disconnect)
 
     // BUGFIX (2026-09-09, live user reports, "VPN постоянно отваливается...
     // не пропускает трафик"): see the matching BUGFIX comment in
@@ -146,11 +338,17 @@ function registerVpnIpc ({ getMainWindow }) {
     // (if open) refreshes instead of silently showing a stale "connected"
     // state while every tab is actually broken.
     getVpn().setUnexpectedExitHandler(() => {
-        applyVpnToEnabledSessions(vpnProxyOff()).then((affected) => {
-            notifyProxyChanged(getMainWindow, affected)
-        }).catch((e) => {
-            console.error('[VPN] failed to reset sessions after unexpected exit:', e.message)
-        })
+        if (managed.ownsEngine()) {
+            // A local port is not a connection. A failed acceptance probe never routed app sessions.
+            if (!managed.hasActive()) return
+            void managed.engineExited().catch(() => {})
+        } else {
+            applyVpnToEnabledSessions(vpnProxyOff()).then((affected) => {
+                notifyProxyChanged(getMainWindow, affected)
+            }).catch((e) => {
+                console.error('[VPN] failed to reset sessions after unexpected exit:', e.message)
+            })
+        }
         const win = getMainWindow()
         if (win) win.webContents.send('vpn-unexpected-disconnect')
     })
@@ -158,8 +356,9 @@ function registerVpnIpc ({ getMainWindow }) {
     // ── Получить текущий статус (БЕЗ авто-восстановления — оно теперь в window.js after did-finish-load) ──
     ipcMain.handle('vpn-status', async () => {
         try {
-            const vpn = getVpn()
-            return vpn.getStatus()
+            const status = getVpn().getStatus()
+            if (managed.hasActive()) return { ...status, managed: true }
+            return managed.ownsEngine() ? { ...status, active: false, name: null } : status
         } catch (e) {
             return { active: false, port: 7890, name: null, configs: [] }
         }
@@ -176,7 +375,7 @@ function registerVpnIpc ({ getMainWindow }) {
     }
 
     // ── Подключить (ссылка или URL подписки) ──────────────────────
-    ipcMain.handle('vpn-connect', async (event, link) => {
+    handleManualConnection('vpn-connect', async (event, link) => {
         try {
             const vpn = getVpn()
 
@@ -232,7 +431,7 @@ function registerVpnIpc ({ getMainWindow }) {
     })
 
     // ── Скачать движок (Xray-core или sing-box, по ссылке) и подключить ──
-    ipcMain.handle('vpn-download-and-connect', async (event, link) => {
+    handleManualConnection('vpn-download-and-connect', async (event, link) => {
         try {
             const vpn = getVpn()
             const win = getMainWindow()
@@ -287,7 +486,7 @@ function registerVpnIpc ({ getMainWindow }) {
     })
 
     // ── Подключить по сохранённой ссылке (из списка) ──────────────
-    ipcMain.handle('vpn-connect-saved', async (event, link) => {
+    handleManualConnection('vpn-connect-saved', async (event, link) => {
         try {
             const vpn     = getVpn()
             const parsed  = vpn.parseVpnLink(link)
@@ -308,17 +507,26 @@ function registerVpnIpc ({ getMainWindow }) {
     })
 
     // ── Отключить VPN ─────────────────────────────────────────────
-    ipcMain.handle('vpn-disconnect', async () => {
-        try {
-            const vpn = getVpn()
-            await vpn.stopProxy()
-            const affected = await applyVpnToEnabledSessions(vpnProxyOff())  // только те, у кого реально был включён VPN
-            notifyProxyChanged(getMainWindow, affected)
-            saveActiveLink(null)
-            return { success: true, status: vpn.getStatus() }
-        } catch (e) {
-            return errResult(e)
-        }
+    ipcMain.handle('vpn-disconnect', () => {
+        const owner = managedAccountId()
+        const managedAtRequest = managed.hasActive()
+        return managed.run(async () => {
+            if (owner !== managedAccountId()) return { success: false, errorCode: 'VPN_MANAGED_UNAVAILABLE' }
+            try {
+                const vpn = getVpn()
+                if (managedAtRequest || managed.hasActive()) {
+                    const result = await managed.disconnect(owner)
+                    return result.success ? { success: true, status: vpn.getStatus() } : result
+                }
+                await vpn.stopProxy()
+                const affected = await applyVpnToEnabledSessions(vpnProxyOff())  // только те, у кого реально был включён VPN
+                notifyProxyChanged(getMainWindow, affected)
+                saveActiveLink(null)
+                return { success: true, status: vpn.getStatus() }
+            } catch (e) {
+                return errResult(e)
+            }
+        })
     })
 
     // ── Пинг конфига (TCP-замер до сервера) ──────────────────────
@@ -386,13 +594,13 @@ function registerVpnIpc ({ getMainWindow }) {
         return { success: true, modes: getAppModes() }
     })
 
-    ipcMain.handle('vpn-set-app-vpn', async (event, messengerId, enabled) => {
+    ipcMain.handle('vpn-set-app-vpn', (_event, messengerId, enabled) => managed.run(() => changeRoutes(async () => {
         try {
             setAppMode(messengerId, !!enabled)
             const vpn = getVpn()
             const st  = vpn.getStatus()
             if (st.active) {
-                const proxy = enabled ? vpnProxyOn(vpn.PROXY_PORT) : vpnProxyOff()
+                const proxy = enabled ? vpnProxyOn(st.port) : vpnProxyOff()
                 const ses = session.fromPartition(`persist:${messengerId}`)
                 await applyProxyToSession(ses, proxy)
                 notifyProxyChanged(getMainWindow, [messengerId])
@@ -401,7 +609,10 @@ function registerVpnIpc ({ getMainWindow }) {
         } catch (e) {
             return errResult(e)
         }
-    })
+    })))
 }
 
 module.exports = registerVpnIpc
+module.exports.revokeManagedVpn = () => revokeManagedVpn()
+module.exports.runVpnEngineOperation = (operation) => runVpnEngineOperation(operation)
+module.exports.ownsManagedRoute = (messengerId) => ownsManagedRoute(messengerId)

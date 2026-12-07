@@ -1,4 +1,7 @@
 const { reachMilestone } = require('./milestones')
+const { bindSignupVpnTrialStatus } = require('./signup-vpn-trial')
+const { bindManagedVpn } = require('./managed-vpn')
+const { splitFlag, flagImgUrl } = require('./vpn-country-flag')
 // VPN Panel — полный рефактор UI
 // UX: список конфигов с выбором → одна кнопка Connect/Disconnect сверху
 // Пинг: TCP-замер запускается фоном при открытии панели
@@ -23,10 +26,41 @@ function friendlyVpnError (tGet, result, fallbackKey) {
   return result?.error || tGet(fallbackKey || 'network.vpnError')
 }
 
-function bindVpnUi ({ invokeIpc, tGet, ipcRenderer, onVpnStatusChange, state }) {
+function bindVpnUi ({
+  invokeIpc, tGet, ipcRenderer, onVpnStatusChange, state, authorizedInvoke, getAccountId, getLanguage,
+  onSignupVpnTrialStatus
+}) {
   const btn   = document.getElementById('vpnBtn')
   const panel = document.getElementById('vpnPanel')
   if (!btn || !panel) return
+  const trialCard = document.getElementById('vpnSignupTrial')
+  const trialStatus = document.getElementById('vpnSignupTrialStatus')
+  const pingButton = document.getElementById('vpnRefreshPing')
+  let manualPingCount = 0
+  let managedPingBusy = false
+  function updatePingButton () {
+    if (!pingButton) return
+    const busy = manualPingCount > 0 || managedPingBusy
+    pingButton.disabled = busy
+    pingButton.setAttribute('aria-busy', String(busy))
+  }
+  const autoStart = window.electronAPI?.managedVpnAutostart === true
+  const managed = bindManagedVpn({ document, authorizedInvoke, invokeIpc, tGet, autoStart, getAccountId, getLanguage,
+    onPingBusy: active => { managedPingBusy = active; updatePingButton() },
+    onLayout: () => requestAnimationFrame(positionPanel)
+  })
+  const trial = trialCard && trialStatus && bindSignupVpnTrialStatus({
+    card: trialCard,
+    status: trialStatus,
+    fetchTrial: () => authorizedInvoke('api-signup-vpn-trial'),
+    getAccountId,
+    getLanguage,
+    watchInBackground: true,
+    onEntitlement: (entitled) => managed?.setEntitlement(entitled),
+    onStatus: onSignupVpnTrialStatus,
+    tGet,
+    onLayout: () => requestAnimationFrame(positionPanel)
+  })
 
   // BUGFIX (2026-09-10, same audit as media-player-ui.js's VK Video icon
   // fix): inline onerror="..." on .vpn-flag-img is silently blocked by this
@@ -44,40 +78,12 @@ function bindVpnUi ({ invokeIpc, tGet, ipcRenderer, onVpnStatusChange, state }) 
   let pings        = {}     // { [id]: ms | null | 'pending' }
   let connectedAt  = null   // Date.now() при подключении
   let timerIv      = null   // setInterval для таймера
-  let subUrl       = null   // сохранённый URL подписки (для обновления списка серверов)
 
   // ── Экранирование ─────────────────────────────────────────────────
   function esc (s) {
     return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
   }
 
-
-  // ── Парсинг флага из имени ────────────────────────────────────────
-  // Emoji-флаги = два Regional Indicator Symbol (0x1F1E6–0x1F1FF).
-  // Возвращает { emoji, label } — emoji может быть '', если флага нет.
-  function splitFlag (raw) {
-    const chars = [...(raw || '')]
-    if (chars.length >= 2) {
-      const c1 = chars[0].codePointAt(0)
-      const c2 = chars[1].codePointAt(0)
-      if (c1 >= 0x1F1E6 && c1 <= 0x1F1FF && c2 >= 0x1F1E6 && c2 <= 0x1F1FF) {
-        return {
-          emoji: chars[0] + chars[1],
-          label: raw.slice(chars[0].length + chars[1].length).trim() || raw
-        }
-      }
-    }
-    return { emoji: '', label: raw }
-  }
-
-  // ── Локальный путь к SVG-флагу ────────────────────────────────────
-  // Regional Indicator Symbol (0x1F1E6 = 'A') → ISO 3166-1 alpha-2 код,
-  // картинки лежат в assets/flags/{code}.svg (пакет flag-icons, офлайн).
-  function flagImgUrl (emoji) {
-    const chars = [...emoji]
-    const code = chars.map(c => String.fromCharCode(c.codePointAt(0) - 0x1F1E6 + 65).toLowerCase()).join('')
-    return `assets/flags/${code}.svg`
-  }
 
   // ── HTML имени конфига (флаг-картинка + текст) ───────────────────
   function nameHtml (name) {
@@ -122,7 +128,7 @@ function bindVpnUi ({ invokeIpc, tGet, ipcRenderer, onVpnStatusChange, state }) 
       const cls = p < 100 ? 'good' : p < 250 ? 'ok' : 'bad'
       return `<span class="vpn-ping vpn-ping-${cls}">${esc(tGet('network.vpnPingMs', { ms: p }))}</span>`
     }
-    return ''
+    return '<span class="vpn-ping" aria-hidden="true"></span>'
   }
 
   // ── Пересортировка строк по пингу ────────────────────────────────
@@ -188,11 +194,7 @@ function bindVpnUi ({ invokeIpc, tGet, ipcRenderer, onVpnStatusChange, state }) 
   }
 
   // ── Репинг одного конфига ─────────────────────────────────────────
-  function repingOne (id) {
-    const conf = (status.configs || []).find(c => c.id === id)
-    if (!conf) return
-    pings[id] = 'pending'
-    // Обновить бейдж сразу (показать "pinging")
+  function renderPingBadge (id) {
     const row = panel.querySelector(`.vpn-config-item[data-id="${id}"]`)
     if (row) {
       const existing = row.querySelector('[class^="vpn-ping"]')
@@ -202,15 +204,27 @@ function bindVpnUi ({ invokeIpc, tGet, ipcRenderer, onVpnStatusChange, state }) 
         if (right) right.insertAdjacentHTML('afterbegin', pingBadge(id))
       }
     }
-    invokeIpc('vpn-ping', conf.link).then(res => {
-      pings[id] = (res && res.ms !== undefined) ? res.ms : null
-      const r2 = panel.querySelector(`.vpn-config-item[data-id="${id}"]`)
-      if (r2) {
-        const b = r2.querySelector('[class^="vpn-ping"]')
-        if (b) b.outerHTML = pingBadge(id)
-      }
-      reorderConfigRows()
-    }).catch(() => { pings[id] = null; reorderConfigRows() })
+  }
+
+  async function repingOne (id) {
+    const conf = findConfig(id)
+    if (!conf || pings[id] === 'pending') return
+    pings[id] = 'pending'
+    manualPingCount++
+    updatePingButton()
+    let ms = null
+    try {
+      renderPingBadge(id)
+      ms = (await invokeIpc('vpn-ping', conf.link))?.ms ?? null
+    } catch { /* An unsuccessful measurement is shown without a value. */ }
+    finally {
+      manualPingCount--
+      updatePingButton()
+    }
+    if (findConfig(id)?.link !== conf.link) return
+    pings[id] = ms
+    renderPingBadge(id)
+    reorderConfigRows()
   }
 
   // ── Репинг всех сохранённых конфигов сразу (кнопка "Обновить пинг") ──
@@ -218,45 +232,49 @@ function bindVpnUi ({ invokeIpc, tGet, ipcRenderer, onVpnStatusChange, state }) 
     for (const c of (status.configs || [])) repingOne(c.id)
   }
 
+  pingButton?.addEventListener('click', event => {
+    event.stopPropagation()
+    if (pingButton.disabled) return
+    void managed?.refreshLatency?.()
+    repingAll()
+  })
+
   // ── Рендер панели ─────────────────────────────────────────────────
   function render () {
     const body = panel.querySelector('.vpn-panel-body')
-    if (!body) return
+    const footer = panel.querySelector('.vpn-panel-footer')
+    const actions = panel.querySelector('.vpn-manual-actions')
+    if (!body || !footer || !actions) return
 
     const configs = status.configs || []
 
     // Выбранный по умолчанию — активный конфиг (если подключены) или первый
     if (!selectedId || !findConfig(selectedId)) {
-      const activeConf = configs.find(c => status.active && c.name === status.name)
+      const activeConf = configs.find(c => status.active && !status.managed && c.name === status.name)
       selectedId = activeConf?.id || configs[0]?.id || null
     }
 
     const selConf  = findConfig(selectedId)
-    const isActive = status.active
+    const isActive = status.active && !status.managed
+    panel.classList.toggle('vpn-manual-active', Boolean(isActive))
+    const managedControls = document.getElementById('vpnManagedControls')
+    const panelStatus = document.getElementById('vpnPanelStatus')
+    const statusText = document.getElementById('vpnPanelStatusText')
+    if (panelStatus && statusText && (isActive || managedControls?.hidden !== false)) {
+      panelStatus.dataset.state = isActive ? 'on' : 'off'
+      statusText.textContent = tGet(isActive ? 'network.vpnStatusOn' : 'network.vpnStatusOff')
+    }
+    if (pingButton) {
+      const label = tGet('network.vpnRefreshPing')
+      pingButton.title = label
+      pingButton.setAttribute('aria-label', label)
+    }
 
     // ─── Статусная строка + главная кнопка ───────────────────────
-    // Кнопки «Обновить пинг» / «Обновить» — доступны независимо от того,
-    // подключён ли VPN сейчас (по запросу: раньше показывались только при
-    // активном подключении, но обновить пинг серверов или список из
-    // подписки полезно и заранее, до выбора/подключения).
-    const topActionsHtml = `
-        <div class="vpn-top-actions">
-          <button class="vpn-top-action-btn" id="vpnRepingAllBtn" title="${esc(tGet('network.vpnRefreshPing'))}">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M23 4v6h-6M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
-            </svg>
-            <span>${esc(tGet('network.vpnRefreshPing'))}</span>
-          </button>
-          <button class="vpn-top-action-btn" id="vpnRefreshServersBtn" title="${esc(tGet('network.vpnRefresh'))}">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/>
-            </svg>
-            <span>${esc(tGet('network.vpnRefresh'))}</span>
-          </button>
-        </div>`
-
     let topHtml
-    if (isActive) {
+    if (status.managed) {
+      topHtml = ''
+    } else if (isActive) {
       const timerStr = connectedAt ? formatDuration(Date.now() - connectedAt) : '00:00'
       topHtml = `
         <div class="vpn-status-block connected">
@@ -265,14 +283,7 @@ function bindVpnUi ({ invokeIpc, tGet, ipcRenderer, onVpnStatusChange, state }) 
             <span class="vpn-status-label">${nameHtml(status.name || 'VPN')}</span>
             <span class="vpn-status-port">SOCKS5 :${status.port} · <span id="vpnTimer" class="vpn-timer">${timerStr}</span></span>
           </div>
-        </div>
-        <button class="vpn-main-btn vpn-main-disconnect" id="vpnMainBtn">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-            <rect x="3" y="3" width="18" height="18" rx="3"/>
-          </svg>
-          ${esc(tGet('network.vpnDisconnect'))}
-        </button>
-        ${topActionsHtml}`
+        </div>`
     } else if (selConf) {
       topHtml = `
         <div class="vpn-status-block disconnected">
@@ -287,11 +298,10 @@ function bindVpnUi ({ invokeIpc, tGet, ipcRenderer, onVpnStatusChange, state }) 
             <polygon points="5,3 19,12 5,21"/>
           </svg>
           ${esc(tGet('network.vpnConnect'))}
-        </button>
-        ${topActionsHtml}`
+        </button>`
     } else {
       topHtml = `
-        <div class="vpn-status-block disconnected">
+        <div class="vpn-status-block disconnected vpn-empty-configs">
           <span class="vpn-dot-grey"></span>
           <div class="vpn-status-info">
             <span class="vpn-status-label" style="color:var(--text-muted)">${esc(tGet('network.vpnNoConfigs'))}</span>
@@ -322,50 +332,30 @@ function bindVpnUi ({ invokeIpc, tGet, ipcRenderer, onVpnStatusChange, state }) 
                       <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
                     </svg>
                   </button>
+                  <span class="vpn-saved-choice-state" aria-hidden="true"></span>
                 </div>
               </div>`
           }).join('')}
         </div>`
     }
 
-    // ─── Подписка: показываем источник + кнопка «Обновить список» ──
-    let subHtml = ''
-    if (subUrl) {
-      subHtml = `
-        <div class="vpn-sub-row">
-          <div class="vpn-sub-info" title="${esc(subUrl)}">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
-              <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
-            </svg>
-            <span class="vpn-sub-url">${esc(prettySubUrl(subUrl))}</span>
-          </div>
-          <button class="vpn-sub-refresh" id="vpnSubRefreshBtn" title="${esc(tGet('network.vpnRefresh'))}">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M23 4v6h-6M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
-            </svg>
-            <span>${esc(tGet('network.vpnRefresh'))}</span>
-          </button>
-        </div>`
-    }
-
     // ─── Кнопка «Добавить» → открывает настройки на вкладке Сеть ──
     const addBtnHtml = `
       <div class="vpn-add-hint">
-        <button class="vpn-add-settings-btn" id="vpnAddSettingsBtn">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-            <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
-          </svg>
-          ${esc(tGet('network.vpnAddLink'))}
+        <button type="button" class="vpn-add-settings-btn" id="vpnAddSettingsBtn"
+                aria-label="${esc(tGet('network.vpnAddLink'))}" title="${esc(tGet('network.vpnAddLink'))}">
+          ${esc(tGet('modal.addBtn'))}
         </button>
       </div>`
 
     body.innerHTML = `
-      <div class="vpn-top-section">
-        ${topHtml}
-      </div>
-      <div class="vpn-scroll">${listHtml}</div>
-      <div class="vpn-foot">${subHtml}${addBtnHtml}</div>
+      ${topHtml ? `<div class="vpn-top-section">${topHtml}</div>` : ''}
+      ${listHtml}`
+    actions.innerHTML = `${isActive ? `
+      <button type="button" class="vpn-main-btn vpn-main-disconnect" id="vpnMainBtn">
+        ${esc(tGet('network.vpnDisconnect'))}
+      </button>` : ''}${addBtnHtml}`
+    footer.innerHTML = `
       <div class="vpn-status-bar" id="vpnStatusBar" style="display:none"></div>
       <div class="vpn-download-area" id="vpnDownloadArea" style="display:none">
         <div class="vpn-download-label">${esc(tGet('network.vpnDownloading'))}</div>
@@ -412,22 +402,6 @@ function bindVpnUi ({ invokeIpc, tGet, ipcRenderer, onVpnStatusChange, state }) 
       })
     })
 
-    // Кнопка «Обновить список» из подписки
-    document.getElementById('vpnSubRefreshBtn')?.addEventListener('click', (e) => {
-      e.stopPropagation()
-      refreshSubscription()
-    })
-
-    // Кнопки сверху под активным VPN: «Обновить пинг» / «Обновить сервера по ссылке»
-    document.getElementById('vpnRepingAllBtn')?.addEventListener('click', (e) => {
-      e.stopPropagation()
-      repingAll()
-    })
-    document.getElementById('vpnRefreshServersBtn')?.addEventListener('click', (e) => {
-      e.stopPropagation()
-      refreshSubscription()
-    })
-
     // Восстановить порядок по пингу после полного ре-рендера
     reorderConfigRows()
 
@@ -441,39 +415,12 @@ function bindVpnUi ({ invokeIpc, tGet, ipcRenderer, onVpnStatusChange, state }) 
       setTimeout(() => {
         const networkTab = document.querySelector('.settings-nav-item[data-section="network"]')
         networkTab?.click()
+        if (document.getElementById('settingsVpnBody')?.style.display === 'none') {
+          document.getElementById('settingsVpnToggle')?.click()
+        }
         document.getElementById('settingsVpnInput')?.focus()
       }, 80)
     })
-  }
-
-  // ── Подписка: красивое имя из URL + обновление списка серверов ──
-  function prettySubUrl (u) {
-    try { return new URL(u).host || u } catch { return String(u || '') }
-  }
-
-  async function refreshSubscription () {
-    const b = document.getElementById('vpnSubRefreshBtn')
-    if (b) { b.disabled = true; b.classList.add('vpn-sub-refreshing') }
-    setStatus(tGet('network.vpnRefreshing'), false)
-    try {
-      const result = await invokeIpc('vpn-refresh-subscription')
-      if (result.success) {
-        status = result.status
-        // Сбросить пинги для исчезнувших конфигов; существующие сохраняют id → пинг
-        const ids = new Set((status.configs || []).map(c => c.id))
-        for (const id in pings) { if (!ids.has(id)) delete pings[id] }
-        setStatus(tGet('network.vpnRefreshed', { n: result.imported }), false)
-        updateBtn()
-        render()
-        startPings(status.configs)
-      } else {
-        setStatus(friendlyVpnError(tGet, result, 'network.vpnError'), true)
-        if (b) { b.disabled = false; b.classList.remove('vpn-sub-refreshing') }
-      }
-    } catch (e) {
-      setStatus(e.message || tGet('network.vpnError'), true)
-      if (b) { b.disabled = false; b.classList.remove('vpn-sub-refreshing') }
-    }
   }
 
   // ── Статусная строка ──────────────────────────────────────────────
@@ -499,21 +446,7 @@ function bindVpnUi ({ invokeIpc, tGet, ipcRenderer, onVpnStatusChange, state }) 
     if (!configs || !configs.length) return
     for (const c of configs) {
       if (pings[c.id] !== undefined) continue   // уже pinging/пинговали
-      pings[c.id] = 'pending'
-      invokeIpc('vpn-ping', c.link).then(res => {
-        pings[c.id] = (res && res.ms !== undefined) ? res.ms : null
-        // Обновляем только строку конфига (не весь рендер)
-        const row = panel.querySelector(`.vpn-config-item[data-id="${c.id}"]`)
-        if (row) {
-          const badge = row.querySelector('.vpn-ping, [class*="vpn-ping"]')
-          if (badge) badge.outerHTML = pingBadge(c.id)
-          else {
-            const right = row.querySelector('.vpn-config-right')
-            if (right) right.insertAdjacentHTML('afterbegin', pingBadge(c.id))
-          }
-        }
-        reorderConfigRows()
-      }).catch(() => { pings[c.id] = null; reorderConfigRows() })
+      void repingOne(c.id)
     }
   }
 
@@ -644,6 +577,18 @@ function bindVpnUi ({ invokeIpc, tGet, ipcRenderer, onVpnStatusChange, state }) 
   }
 
   // ── Открыть/закрыть панель ────────────────────────────────────────
+  function positionPanel () {
+    if (panel.style.display === 'none') return
+    const rect = btn.getBoundingClientRect()
+    // Measure the layout box so the opening animation does not shift the final anchor.
+    const width = panel.offsetWidth
+    const height = panel.offsetHeight
+    const left = Math.min(rect.right + 10, window.innerWidth - width - 12)
+    const top = Math.min(rect.bottom - height, window.innerHeight - height - 12)
+    panel.style.left = `${Math.max(12, left)}px`
+    panel.style.top = `${Math.max(12, top)}px`
+  }
+
   async function openPanel () {
     document.dispatchEvent(new CustomEvent('close-all-popups'))
 
@@ -654,24 +599,16 @@ function bindVpnUi ({ invokeIpc, tGet, ipcRenderer, onVpnStatusChange, state }) 
       updateBtn()
       // Если VPN уже активен — запустить таймер (если ещё не тикает)
       if (status.active && !timerIv) startTimer()
-      // Подтягиваем сохранённый URL подписки (для кнопки «Обновить»)
-      try { const sub = await invokeIpc('vpn-get-subscription'); subUrl = sub?.url || null } catch {}
     } catch {}
 
     render()
 
-    const rect = btn.getBoundingClientRect()
     panel.style.display = 'flex'
-    panel.style.left    = `${rect.right + 14}px`
-    panel.style.top     = '0px'
-
-    requestAnimationFrame(() => {
-      const pRect = panel.getBoundingClientRect()
-      let top = rect.bottom - pRect.height
-      if (top < 12) top = 12
-      if (top + pRect.height > window.innerHeight - 12) top = window.innerHeight - pRect.height - 12
-      panel.style.top = `${Math.max(12, top)}px`
-    })
+    positionPanel()
+    const serverScroll = panel.querySelector('.vpn-server-scroll')
+    if (serverScroll) serverScroll.scrollTop = 0
+    void trial?.open()
+    void managed?.refresh()
 
     document.dispatchEvent(new CustomEvent('popup-opened'))
 
@@ -681,8 +618,10 @@ function bindVpnUi ({ invokeIpc, tGet, ipcRenderer, onVpnStatusChange, state }) 
 
   function closePanel () {
     panel.style.display = 'none'
+    trial?.close()
   }
 
+  window.addEventListener('resize', positionPanel)
   document.addEventListener('close-all-popups', closePanel)
 
   btn.addEventListener('click', (e) => {
@@ -724,6 +663,12 @@ function bindVpnUi ({ invokeIpc, tGet, ipcRenderer, onVpnStatusChange, state }) 
   ipcRenderer?.on('vpn-unexpected-disconnect', () => {
     invokeIpc('vpn-status').then(s => { status = s; updateBtn(); if (panel.style.display !== 'none') render() }).catch(() => {})
   })
+  ipcRenderer?.on('vpn-managed-state-changed', (payload) => {
+    managed?.routeChanged?.(payload)
+    void managed?.refresh()
+    invokeIpc('vpn-status').then(s => { status = s; updateBtn(); if (panel.style.display !== 'none') render() }).catch(() => {})
+  })
+  ipcRenderer?.on('vpn-managed-ping-progress', (payload) => managed?.pingProgress(payload))
 
   // BUGFIX (2026-09-16, "ВПН сломали... визуально включается но ВА и ТГ
   // сразу отваливаются, не переподключаются" — live user report, reproduced
@@ -766,6 +711,11 @@ function bindVpnUi ({ invokeIpc, tGet, ipcRenderer, onVpnStatusChange, state }) 
       }
     })
   })
+  return (profile) => {
+    const managedRefresh = managed?.setProfile(profile)
+    void trial?.accountChanged()
+    return managedRefresh
+  }
 }
 
 // ── Инициализация VPN-секции в настройках ────────────────────────────────
@@ -775,6 +725,9 @@ function bindVpnSettings ({ invokeIpc, tGet, applyI18n, getActiveMessengers, onA
   const input    = document.getElementById('settingsVpnInput')
   const importBtn= document.getElementById('settingsVpnImportBtn')
   const statusEl = document.getElementById('settingsVpnStatus')
+  const subRow = document.getElementById('settingsVpnSubscription')
+  const subHost = document.getElementById('settingsVpnSubscriptionHost')
+  const subRefresh = document.getElementById('settingsVpnSubscriptionRefresh')
   if (!listEl || !importBtn) return
 
   // BUGFIX (2026-09-10, same as bindVpnUi above) — delegated fallback for
@@ -794,22 +747,38 @@ function bindVpnSettings ({ invokeIpc, tGet, applyI18n, getActiveMessengers, onA
     statusEl.style.display = msg ? 'block' : 'none'
   }
 
-  // Разбор флага из имени (дублируем логику для этого контекста)
-  function splitFlag (raw) {
-    const chars = [...(raw || '')]
-    if (chars.length >= 2) {
-      const c1 = chars[0].codePointAt(0), c2 = chars[1].codePointAt(0)
-      if (c1 >= 0x1F1E6 && c1 <= 0x1F1FF && c2 >= 0x1F1E6 && c2 <= 0x1F1FF) {
-        return { emoji: chars[0]+chars[1], label: raw.slice(chars[0].length+chars[1].length).trim() || raw }
-      }
-    }
-    return { emoji: '', label: raw }
+  async function renderSubscription () {
+    if (!subRow || !subHost) return
+    const saved = await invokeIpc('vpn-get-subscription').catch(() => null)
+    if (!saved?.success) return
+    let hostname = ''
+    try {
+      const url = new URL(saved.url)
+      if (url.protocol === 'https:' || url.protocol === 'http:') hostname = url.hostname
+    } catch {}
+    subHost.textContent = hostname
+    subRow.hidden = !hostname
   }
 
-  function flagImgUrl (emoji) {
-    const c = [...emoji]
-    const code = c.map(ch => String.fromCharCode(ch.codePointAt(0) - 0x1F1E6 + 65).toLowerCase()).join('')
-    return `assets/flags/${code}.svg`
+  async function refreshSubscription () {
+    if (!subRefresh || !subRow || subRow.hidden || subRefresh.disabled || importBtn.disabled) return
+    subRefresh.disabled = true
+    importBtn.disabled = true
+    setStatus(tGet('network.vpnRefreshing'), false)
+    try {
+      const result = await invokeIpc('vpn-refresh-subscription')
+      if (!result?.success) {
+        setStatus(friendlyVpnError(tGet, result, 'network.vpnError'), true)
+        return
+      }
+      renderList(result.status?.configs || [])
+      setStatus(tGet('network.vpnRefreshed', { n: result.imported }), false)
+    } catch {
+      setStatus(tGet('network.vpnError'), true)
+    } finally {
+      subRefresh.disabled = false
+      importBtn.disabled = false
+    }
   }
 
   function renderList (configs) {
@@ -882,14 +851,16 @@ function bindVpnSettings ({ invokeIpc, tGet, applyI18n, getActiveMessengers, onA
   async function refresh () {
     const st = await invokeIpc('vpn-status').catch(() => ({ configs: [] }))
     renderList(st.configs || [])
+    void renderSubscription()
     refreshAppsList()
     applyI18n(listEl.parentElement)
   }
 
   async function doImport () {
     const link = input?.value?.trim()
-    if (!link) return
+    if (!link || importBtn.disabled) return
     importBtn.disabled = true
+    if (subRefresh) subRefresh.disabled = true
     setStatus(tGet('network.vpnConnecting'), false)
 
     try {
@@ -907,6 +878,7 @@ function bindVpnSettings ({ invokeIpc, tGet, applyI18n, getActiveMessengers, onA
           : tGet('network.vpnConnected', { name: result.status?.name || '' })
         setStatus(msg, false)
         renderList(result.status?.configs || [])
+        void renderSubscription()
         // Обновить кнопку VPN в сайдбаре
         const vpnBtn = document.getElementById('vpnBtn')
         if (vpnBtn && result.status?.active) vpnBtn.classList.add('vpn-active')
@@ -917,10 +889,12 @@ function bindVpnSettings ({ invokeIpc, tGet, applyI18n, getActiveMessengers, onA
       setStatus(e.message || tGet('network.vpnError'), true)
     } finally {
       importBtn.disabled = false
+      if (subRefresh) subRefresh.disabled = false
     }
   }
 
   importBtn.addEventListener('click', doImport)
+  subRefresh?.addEventListener('click', refreshSubscription)
   input?.addEventListener('keydown', e => {
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) doImport()
   })

@@ -20,7 +20,7 @@ function initSingleInstance({ getMainWindow, showMainWindow, handleProtocolUrl }
         // SUPPORTED_PROTOCOLS in main/config/constants.js.
         const protocolArg = commandLine.find(isProtocolUrl)
 
-        log.info('[singleInstance] second-instance commandLine:', commandLine, 'protocolArg:', protocolArg || '(none)')
+        log.info('[singleInstance] Second instance received, deep link present:', Boolean(protocolArg))
 
         if (protocolArg) {
             handleProtocolUrl(protocolArg, getMainWindow, showMainWindow)

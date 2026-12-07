@@ -1240,6 +1240,33 @@
         <section class="cl-main" id="clMain" tabindex="-1"></section>
     </div>
     <div class="changelog-popup-body changelog-source" hidden aria-hidden="true">
+        <div class="changelog-entry" data-hl="zap|Пинг VPN работает точнее|Результаты появляются по мере проверки серверов">
+            <div class="changelog-version">v3.15.2</div>
+            <ul class="changelog-list">
+                <li>Исправили замер пинга в Centrio VPN. Рабочие серверы реже остаются без результата, если отвечают чуть дольше.</li>
+                <li>Пока идёт проверка, стрелки обновления вращаются, а рядом с каждым сервером появляется кружок. Как только сервер отвечает, видно его пинг.</li>
+                <li>Можно переключаться между серверами, пока замер продолжается.</li>
+            </ul>
+        </div>
+        <div class="changelog-entry" data-hl="shield|Пробный PRO Ultra|Три дня после подтверждения первой регистрации; zap|VPN Centrio|Понятный статус подготовки серверов; user|Профиль|PRO Ultra и дата окончания триала">
+            <div class="changelog-version">v3.15.1</div>
+            <ul class="changelog-list">
+                <li>Исправлено: после первой подтверждённой регистрации автоматически применяется Ultra3. Пробный PRO Ultra действует три дня.</li>
+                <li>Улучшено: экран регистрации показывает срок доступа и статус подготовки VPN. В профиле отображается PRO Ultra и его дата окончания.</li>
+                <li>Исправлено: вход в существующий аккаунт больше не активирует старый промокод. PRO7 можно ввести вручную.</li>
+            </ul>
+        </div>
+        <div class="changelog-entry" data-hl="shield|PRO Ultra|Сетевое подключение для мессенджеров в Centrio; zap|Серверы и пинг|Автовыбор, флаги стран и быстрый переход между серверами; messages|Подсказка Telegram|Откройте панель VPN прямо из вкладки">
+            <div class="changelog-version">v3.15.0</div>
+            <ul class="changelog-list">
+                <li>Новое: в PRO Ultra входит встроенное сетевое подключение для мессенджеров. Серверы появляются в Centrio после входа в аккаунт с активной подпиской.</li>
+                <li>Новое: при новой регистрации Centrio даёт 3 дня PRO Ultra. В личном кабинете доступен переход с PRO с зачётом оставшегося оплаченного времени.</li>
+                <li>Улучшено: серверы Centrio и серверы, добавленные вручную, отображаются в отдельных списках. В списке Centrio есть флаги, сортировка по пингу и обновление замеров.</li>
+                <li>Улучшено: при автоподключении Centrio учитывает пинг и проверяет, проходит ли трафик. Нажатие на страну сразу переключает сервер.</li>
+                <li>Улучшено: Centrio запоминает, включён ли VPN, для каждого аккаунта. При сетевой ошибке загрузки Telegram появляется кнопка «Открыть VPN».</li>
+                <li>Исправлено: кратковременный сбой замера пинга больше не стирает сразу последний успешный результат.</li>
+            </ul>
+        </div>
         <div class="changelog-entry" data-date="2026-11-29">
             <div class="changelog-version">v3.11.0</div>
             <ul class="changelog-list">
@@ -3705,7 +3732,14 @@
                                     </svg>
                                     <span data-i18n="network.vpnImport"></span>
                                 </button>
-                                <div id="settingsVpnStatus" class="settings-vpn-status" style="display:none"></div>
+                                <div id="settingsVpnSubscription" class="vpn-sub-row" hidden>
+                                    <div class="vpn-sub-info">
+                                        <span data-i18n="network.vpnSubscription"></span>
+                                        <span id="settingsVpnSubscriptionHost" class="vpn-sub-url"></span>
+                                    </div>
+                                    <button type="button" id="settingsVpnSubscriptionRefresh" class="vpn-sub-refresh" data-i18n="network.vpnRefresh"></button>
+                                </div>
+                                <div id="settingsVpnStatus" class="settings-vpn-status" role="status" style="display:none"></div>
                             </div>
                         </div>
                     </div>
@@ -4144,7 +4178,7 @@
                 <!-- Шаг 1: почта и пароль -->
                 <div id="onbRegForm" class="onb-reg-step">
                     <div class="onb-card-title" data-i18n="onb.regTitle">Создать аккаунт</div>
-                    <p class="onb-card-sub" data-i18n="onb.regSub">Аккаунт хранит сервисы и настройки на всех устройствах. Начните с Pro на 7 дней.</p>
+                    <p class="onb-card-sub" data-i18n="onb.regSub">Аккаунт хранит сервисы и настройки на всех устройствах.</p>
 
                     <div id="onbRegOauthWait" style="display:none;flex-direction:column;align-items:center;gap:14px;padding:18px 0;">
                         <div class="onb-spinner"></div>
@@ -4226,7 +4260,7 @@
     </div>
 </div>
 
-<!-- ===== ОНБОРДИНГ: ЭКРАН 3 — ПРО НА 14 ДНЕЙ ===== -->
+<!-- ===== ОНБОРДИНГ: ЭКРАН 3 — ПРОБНЫЙ PRO ===== -->
 <div id="onbTrialScreen" class="onb-screen" style="display:none;">
     <div class="onb-glow"></div>
     <button class="onb-back-btn" id="onbTrialBackBtn" aria-label="Назад" data-i18n-aria="html.k002">
@@ -4234,18 +4268,19 @@
     </button>
     <div class="onb-trial-body">
         <h1 class="onb-services-title">
-            <span data-i18n="onb.trialTitle1">Всё разблокировано.</span><br>
-            <span data-i18n="onb.trialTitle2">На 7 дней.</span>
+            <span id="onbTrialTitle" data-i18n="onb.ultraTrialTitle">PRO Ultra бесплатно на 3 дня</span><br>
+            <span id="onbTrialExpiry"></span>
         </h1>
-        <p class="onb-services-sub" data-i18n="onb.trialSub">Мы включили Pro на этом аккаунте — вот что это значит.</p>
+        <p class="onb-services-sub" id="onbTrialVpnStatus" role="status"></p>
 
         <div class="onb-trial-card">
-            <div class="onb-trial-badge" data-i18n="onb.trialBadge">ПРО · ВКЛЮЧЕНО НА 7 ДНЕЙ</div>
+            <div class="onb-trial-badge" data-i18n="onb.ultraTrialBadge">Что входит в PRO Ultra</div>
             <ul class="onb-trial-list">
                 <li data-i18n="onb.trialF1">Неограниченное количество сервисов</li>
-                <li data-i18n="onb.trialF2">Встроенный VPN на каждый мессенджер</li>
+                <li data-i18n="onb.ultraTrialVpnIncluded">VPN Centrio для мессенджеров на одном устройстве</li>
                 <li data-i18n="onb.trialF3">Сплит-экран и расширения</li>
-                <li data-i18n="onb.trialF4">Карта не нужна — просто пользуйся</li>
+                <li data-i18n="onb.ultraTrialCloud">Папки и синхронизация настроек</li>
+                <li data-i18n="onb.ultraTrialNoCard">Карта не нужна. Платная подписка подключается отдельно.</li>
             </ul>
         </div>
 
@@ -5054,9 +5089,41 @@
 <div id="vpnPanel" class="vpn-panel" style="display:none;">
     <div class="vpn-panel-header">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-        <span>VPN</span>
+        <span id="vpnPanelTitle">VPN</span>
+        <span id="vpnPanelStatus" class="vpn-panel-status" data-state="off" role="status" aria-atomic="true">
+            <span id="vpnPanelStatusText"></span>
+        </span>
+        <button type="button" id="vpnRefreshPing" class="vpn-panel-ping" data-i18n-title="network.vpnRefreshPing">
+            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M23 4v6h-6M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
+            </svg>
+        </button>
     </div>
-    <div class="vpn-panel-body"></div>
+    <div class="vpn-signup-trial">
+        <div id="vpnSignupTrial" hidden>
+            <div class="vpn-status-label" data-i18n="network.vpnTrialTitle"></div>
+            <div id="vpnSignupTrialStatus" class="vpn-status-port" role="status"></div>
+        </div>
+    </div>
+    <div class="vpn-scroll vpn-server-scroll" role="region" aria-labelledby="vpnPanelTitle" tabindex="0">
+        <div id="vpnManagedControls" class="vpn-managed-controls" hidden>
+            <fieldset id="vpnManagedPicker" class="vpn-managed-picker" disabled>
+                <legend class="vpn-section-label" data-i18n="network.vpnManagedServers"></legend>
+                <div id="vpnManagedServers" class="vpn-managed-servers"></div>
+            </fieldset>
+        </div>
+        <div class="vpn-panel-body"></div>
+    </div>
+    <div class="vpn-panel-actions">
+        <div id="vpnManagedResult" class="vpn-status-port vpn-managed-feedback" role="status"></div>
+        <div class="vpn-panel-action-row">
+            <div class="vpn-managed-actions">
+                <button type="button" id="vpnManagedAction" class="vpn-main-btn vpn-main-connect" disabled></button>
+            </div>
+            <div class="vpn-manual-actions"></div>
+        </div>
+        <div class="vpn-panel-footer"></div>
+    </div>
 </div>
 
 <!-- Панель уведомлений приложения -->
