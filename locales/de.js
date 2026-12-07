@@ -268,6 +268,8 @@ module.exports = {
         downloadAskHint:  'Wenn aus — direkt in Ordner speichern',
         pdfViewer: "PDF und Word im integrierten Reader",
         pdfViewerHint: "PDFs und Word-Dokumente (.docx) aus Messengern in einem Centrio-Fenster öffnen, statt sie herunterzuladen oder im Browser zu öffnen",
+        rememberSaveDir: "Beim Speichern den letzten Ordner öffnen",
+        rememberSaveDirHint: "Das Fenster «Speichern unter» im Reader und in «Alle Messenger» öffnet den Ordner, in dem Sie zuletzt gespeichert haben",
         folders:          'Ordner',
         foldersEnable:    'Ordner aktivieren',
         foldersEnableHint:'Aus — alle Messenger ohne Ordner anzeigen',

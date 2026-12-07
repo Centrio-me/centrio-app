@@ -268,6 +268,8 @@ module.exports = {
         downloadAskHint:  '关闭后直接保存到文件夹',
         pdfViewer: "使用内置阅读器打开 PDF 和 Word",
         pdfViewerHint: "在 Centrio 窗口中打开聊天应用里的 PDF 和 Word 文档（.docx），而不是下载或交给浏览器",
+        rememberSaveDir: "保存时打开上次的文件夹",
+        rememberSaveDirHint: "阅读器和“所有聊天应用”的“另存为”窗口会打开您上次保存的文件夹",
         folders:          '文件夹',
         foldersEnable:    '启用文件夹',
         foldersEnableHint:'关闭后所有应用不使用文件夹',

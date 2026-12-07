@@ -268,6 +268,8 @@ module.exports = {
         downloadAskHint:  'Se disattivato — salva direttamente nella cartella',
         pdfViewer: "PDF e Word nel lettore integrato",
         pdfViewerHint: "Apri i PDF e i documenti Word (.docx) dei messenger in una finestra di Centrio invece di scaricarli o aprirli nel browser",
+        rememberSaveDir: "Apri l’ultima cartella al salvataggio",
+        rememberSaveDirHint: "La finestra «Salva con nome» del lettore e di «Tutti i messenger» si apre nella cartella usata l’ultima volta",
         folders:          'Cartelle',
         foldersEnable:    'Abilita cartelle',
         foldersEnableHint:'Disattivato — tutti i messenger senza cartelle',

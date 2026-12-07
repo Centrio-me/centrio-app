@@ -268,6 +268,8 @@ module.exports = {
         downloadAskHint:  'Si désactivé — enregistre directement dans le dossier',
         pdfViewer: "PDF et Word dans le lecteur intégré",
         pdfViewerHint: "Ouvrir les PDF et les documents Word (.docx) des messageries dans une fenêtre Centrio au lieu de les télécharger ou de les ouvrir dans le navigateur",
+        rememberSaveDir: "Ouvrir le dernier dossier à l’enregistrement",
+        rememberSaveDirHint: "La fenêtre «Enregistrer sous» du lecteur et de «Toutes les messageries» s’ouvre dans le dossier utilisé la dernière fois",
         folders:          'Dossiers',
         foldersEnable:    'Activer les dossiers',
         foldersEnableHint:'Désactivé — tous les messengers sans dossiers',
