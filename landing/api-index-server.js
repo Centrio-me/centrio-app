@@ -21,7 +21,8 @@ app.use('/api/telegram/webhook', (req, res, next) => {
   next()
 })
 
-app.use(express.json({ limit: '10mb' }))
+// rawBody is kept only for signed webhooks (FRIDE checks its HMAC over the exact bytes).
+app.use(express.json({ limit: '10mb', verify: (req, _res, buf) => { if (req.originalUrl.startsWith('/api/payments/')) req.rawBody = buf } }))
 app.use(express.urlencoded({ extended: true, limit: '10mb' }))
 
 // CORS
@@ -126,7 +127,15 @@ app.use('/api/org', require('./routes/org'))
 // требует вообще (публичный виджет на чужом сайте) — см. routes/widget.js.
 app.use('/api/chat-sites', require('./routes/chat-sites'))
 app.use('/api/widget', require('./routes/widget'))
-app.use('/uploads', require('express').static('/var/www/centrio-api/uploads'))
+// SECURITY (audit 2026-12-07): uploads are served as plain files only. Anything
+// that is not a picture is refused, and even a picture is sandboxed, so an
+// uploaded .html/.svg/.js can never run as a page or script on api.centrio.me.
+app.use('/uploads', (req, res, next) => {
+  if (!/\.(png|jpe?g|gif|webp|svg)$/i.test(req.path)) return res.status(404).end()
+  res.set('Content-Security-Policy', "default-src 'none'; img-src 'self'; sandbox")
+  res.set('X-Content-Type-Options', 'nosniff')
+  next()
+}, require('express').static('/var/www/centrio-api/uploads', { dotfiles: 'deny', index: false }))
 
 // Health check
 app.get('/health', (req, res) => {

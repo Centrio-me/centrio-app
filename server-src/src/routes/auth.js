@@ -19,6 +19,8 @@ const authMiddleware = require('../middleware/auth')
 const { OAuth2Client } = require('google-auth-library')
 const axios = require('axios')
 const crypto = require('crypto')
+const telegramWidget = require('../lib/telegram-widget')
+const { googleEmailVerified, yandexTokenIsOurs } = require('../lib/oauth-checks')
 const { sendWelcomeEmail, sendVerificationEmail, sendPasswordResetEmail, sendRegistrationCodeEmail, sendEmailAttachCodeEmail } = require('../lib/email')
 const { rateLimit } = require('../middleware/rateLimit')
 const { grantSignupTrial } = require('../lib/signup-trial')
@@ -474,6 +476,8 @@ router.post('/reset-password', async (req, res) => {
       where: { id: user.id },
       data: { passwordHash, passwordResetTokenHash: null, passwordResetTokenExpiresAt: null }
     })
+    // Audit 2026-12-07: a new password signs out every device, including whoever knew the old one.
+    await prisma.session.deleteMany({ where: { userId: user.id } })
     res.json({ message: 'Пароль обновлён' })
   } catch (err) {
     console.error('Reset-password error:', err)
@@ -497,7 +501,8 @@ router.post('/refresh', async (req, res) => {
 router.post('/logout', authMiddleware, async (req, res) => {
   try {
     const { refreshToken } = req.body
-    if (refreshToken) await prisma.session.deleteMany({ where: { refreshToken } })
+    // Only the caller's own session can be ended with its refresh token.
+    if (refreshToken) await prisma.session.deleteMany({ where: { refreshToken: String(refreshToken), userId: req.user.id } })
     res.json({ message: 'Выход выполнен успешно' })
   } catch (err) {
     res.status(500).json({ error: 'Ошибка при выходе' })
@@ -670,6 +675,7 @@ router.get('/google/callback', async (req, res) => {
     googleWebClient.setCredentials(tokens)
     const ticket  = await googleWebClient.verifyIdToken({ idToken: tokens.id_token, audience: process.env.GOOGLE_CLIENT_ID })
     const payload = ticket.getPayload()
+    if (!googleEmailVerified(payload)) throw new Error('Google email is not verified')
     const { sub: googleId, email, name, picture } = payload
     let user = await prisma.user.findFirst({ where: { OR: [{ googleId }, { email }] } })
     if (!user) {
@@ -716,6 +722,7 @@ router.post('/google/electron-code', async (req, res) => {
     googleDesktopClient.setCredentials(tokens)
     const ticket  = await googleDesktopClient.verifyIdToken({ idToken: tokens.id_token, audience: process.env.GOOGLE_DESKTOP_CLIENT_ID })
     const payload = ticket.getPayload()
+    if (!googleEmailVerified(payload)) throw new Error('Google email is not verified')
     const { sub: googleId, email, name, picture } = payload
     let user = await prisma.user.findFirst({ where: { OR: [{ googleId }, { email }] } })
     if (!user) {
@@ -752,6 +759,7 @@ router.post('/google/mobile', async (req, res) => {
     if (!idToken) return res.status(400).json({ error: 'idToken обязателен' })
     const ticket = await googleWebClient.verifyIdToken({ idToken, audience: process.env.GOOGLE_CLIENT_ID })
     const payload = ticket.getPayload()
+    if (!googleEmailVerified(payload)) throw new Error('Google email is not verified')
     const { sub: googleId, email, name, picture } = payload
     let user = await prisma.user.findFirst({ where: { OR: [{ googleId }, { email }] } })
     if (!user) {
@@ -837,6 +845,10 @@ router.post('/yandex/electron', async (req, res) => {
     const userRes = await axios.get('https://login.yandex.ru/info', {
       headers: { Authorization: `OAuth ${yandexToken}` }, params: { format: 'json' }
     })
+    if (!yandexTokenIsOurs(userRes.data)) {
+      console.warn('[auth] Yandex token from another app rejected, client_id=', userRes.data && userRes.data.client_id)
+      return res.status(401).json({ error: 'Ошибка Яндекс авторизации' })
+    }
     const { id: yandexId, default_email: email, real_name: name, default_avatar_id } = userRes.data
     const avatar = default_avatar_id ? `https://avatars.yandex.net/get-yapic/${default_avatar_id}/islands-200` : null
     let user = await prisma.user.findFirst({ where: { OR: [{ yandexId }, { email }] } })
@@ -872,6 +884,10 @@ router.post('/yandex/mobile', async (req, res) => {
     const userRes = await axios.get('https://login.yandex.ru/info', {
       headers: { Authorization: `OAuth ${yandexToken}` }, params: { format: 'json' }
     })
+    if (!yandexTokenIsOurs(userRes.data)) {
+      console.warn('[auth] Yandex token from another app rejected, client_id=', userRes.data && userRes.data.client_id)
+      return res.status(401).json({ error: 'Ошибка Яндекс авторизации' })
+    }
     const { id: yandexId, default_email: email, real_name: name, default_avatar_id } = userRes.data
     const avatar = default_avatar_id ? `https://avatars.yandex.net/get-yapic/${default_avatar_id}/islands-200` : null
     let user = await prisma.user.findFirst({ where: { OR: [{ yandexId }, { email }] } })
@@ -1002,21 +1018,17 @@ router.get('/telegram/electron', (req, res) => {
   res.setHeader('Content-Security-Policy',
     "default-src 'self'; script-src 'self' 'unsafe-inline' https://telegram.org; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; connect-src 'self' https://oauth.telegram.org; frame-src https://oauth.telegram.org;"
   )
-  const callback = req.query.callback || ''
+  // SECURITY (audit 2026-12-07): `callback` used to be pasted into the page as raw
+  // text: any link could run script on api.centrio.me or send the signed Telegram
+  // data to another site. Only the desktop app's own return addresses are accepted.
+  const callback = req.query.callback
   const botUsername = process.env.TELEGRAM_BOT_USERNAME || ''
-  const sep = callback.includes('?') ? '&' : '?'
-  res.send('<!DOCTYPE html>' +
-    '<html><head><meta charset="utf-8"><title>Centrio — Войти через Telegram</title>' +
-    '<style>body{background:#17212b;display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh;margin:0;font-family:sans-serif;color:#fff}h3{margin-bottom:24px;font-weight:400;font-size:20px}</style>' +
-    '</head><body><h3>Войти через Telegram</h3>' +
-    '<script>function onTelegramAuth(u){var p=new URLSearchParams();Object.keys(u).forEach(function(k){p.set(k,u[k])});window.location.href="' + callback + sep + '"+p.toString()}</script>' +
-    '<script async src="https://telegram.org/js/telegram-widget.js?22"' +
-    ' data-telegram-login="' + botUsername + '"' +
-    ' data-size="large" data-radius="5"' +
-    ' data-onauth="onTelegramAuth(user)"></script>' +
-    '</body></html>')
+  if (!telegramWidget.isAllowedCallback(callback)) return res.status(400).send('Bad callback')
+  if (!telegramWidget.isValidBotUsername(botUsername)) return res.status(503).send('Telegram sign-in is not configured')
+  res.send(telegramWidget.renderLoginPage({ callback, botUsername }))
 })
 
+const telegramFirstUse = telegramWidget.createReplayGuard()
 
 router.post('/telegram/electron', async (req, res) => {
   try {
@@ -1032,7 +1044,8 @@ router.post('/telegram/electron', async (req, res) => {
     const hashBuf = Buffer.from(String(hash), 'hex')
     const isValidHmac = hmacBuf.length === hashBuf.length && crypto.timingSafeEqual(hmacBuf, hashBuf)
     if (!isValidHmac) return res.status(401).json({ error: 'Невалидная подпись Telegram' })
-    if (Date.now() / 1000 - Number(rest.auth_date) > 86400) return res.status(401).json({ error: 'Данные авторизации устарели' })
+    if (!telegramWidget.isFreshAuthDate(rest.auth_date)) return res.status(401).json({ error: 'Данные авторизации устарели' })
+    if (!telegramFirstUse(hash)) return res.status(401).json({ error: 'Данные авторизации уже использованы' })
 
     const telegramId = String(rest.id)
     const name = [rest.first_name, rest.last_name].filter(Boolean).join(' ') || 'Telegram User'

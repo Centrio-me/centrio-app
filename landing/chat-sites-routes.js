@@ -1,6 +1,6 @@
 const router = require('express').Router()
 const multer = require('multer')
-const path = require('path')
+const { extForImageMime } = require('../lib/image-sniff')
 const authMiddleware = require('../middleware/auth')
 const prisma = require('../utils/prisma')
 const { rateLimit } = require('../middleware/rateLimit')
@@ -132,16 +132,16 @@ router.patch('/:siteId', authMiddleware, requireOwnSite, async (req, res) => {
 const logoStorage = multer.diskStorage({
     destination: (req, file, cb) => cb(null, '/var/www/centrio-api/uploads/chat-widget-logos'),
     filename: (req, file, cb) => {
-        const ext = path.extname(file.originalname) || '.png'
-        cb(null, `${req.params.siteId}${ext}`)
+        // Audit 2026-12-07: extension from the allowlisted type, not from the client's file name.
+        cb(null, `${req.params.siteId}.${extForImageMime(file.mimetype) || 'png'}`)
     }
 })
 const uploadLogo = multer({
     storage: logoStorage,
     limits: { fileSize: 5 * 1024 * 1024 },
     fileFilter: (req, file, cb) => {
-        if (file.mimetype.startsWith('image/')) cb(null, true)
-        else cb(new Error('Только изображения'))
+        if (extForImageMime(file.mimetype)) cb(null, true)
+        else cb(new Error('Только изображения PNG, JPEG, GIF, WebP или SVG'))
     }
 })
 
