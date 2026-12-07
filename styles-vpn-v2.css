@@ -14,7 +14,9 @@
 #vpnPanel .vpn-panel-status { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--vpn-muted); font: 500 12px/1.3 var(--vpn-font); }
 #vpnPanel .vpn-panel-status::before { content: ''; width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--vpn-muted); opacity: .7; }
 #vpnPanel .vpn-panel-status:is([data-state="on"], [data-state="active"], [data-state="connected"])::before { background: var(--success); opacity: 1; }
-#vpnPanel .vpn-panel-status:is([data-state="connecting"], [data-state="switching"], [data-state="disconnecting"], [data-state="busy"])::before { background: var(--warning); opacity: 1; }
+#vpnPanel .vpn-panel-status:is([data-state="connecting"], [data-state="switching"], [data-state="disconnecting"], [data-state="busy"], [data-state="checking"], [data-state="limited"])::before { background: var(--warning); opacity: 1; }
+#vpnPanel .vpn-panel-status { overflow: hidden; }
+#vpnPanel #vpnPanelStatusText { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #vpnPanelStatusText { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #vpnPanel .vpn-panel-ping {
     display: grid; place-items: center; width: 28px; height: 28px; padding: 0; flex: none;
@@ -55,6 +57,9 @@
 .vpn-panel-actions { display: flex; flex-direction: column; flex: none; padding: 9px 12px; border-top: 1px solid var(--border); }
 #vpnPanel .vpn-panel-action-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; width: min(100%, 264px); align-self: flex-end; }
 #vpnPanel .vpn-manual-actions { display: contents; }
+/* No own configs: «Подключить» for the Centrio servers takes the row, «Добавить» stays compact beside it. */
+#vpnPanel.vpn-no-manual:not(.vpn-manual-active):has(#vpnManagedControls:not([hidden])) .vpn-panel-action-row { width: 100%; grid-template-columns: minmax(0, 1fr) auto; }
+#vpnPanel.vpn-no-manual:not(.vpn-manual-active):has(#vpnManagedControls:not([hidden])) .vpn-panel-action-row .vpn-add-settings-btn { width: auto; padding: 0 14px; }
 #vpnPanel .vpn-panel-action-row :is(.vpn-managed-actions, .vpn-main-disconnect) { grid-column: 1; }
 #vpnPanel .vpn-panel-action-row .vpn-add-hint { grid-column: 2; min-width: 0; margin: 0; padding: 0; }
 #vpnPanel .vpn-panel-action-row .vpn-managed-actions { min-width: 0; }

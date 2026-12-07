@@ -567,6 +567,7 @@ module.exports = {
     },
 
     errors: {
+        network: 'Keine Verbindung zum Centrio-Server. Prüfen Sie Ihr Internet und versuchen Sie es erneut.',
         fillAll:  'Bitte Name und URL ausfüllen!',
         httpOnly: 'URL muss mit http:// oder https:// beginnen',
         badUrl:   'Ungültige URL!',
@@ -1688,6 +1689,8 @@ module.exports = {
 
         oauthOverlayTitle: 'Anmeldung bei „{name}" läuft in einem separaten Fenster',
         oauthOverlayHint: 'Geben Sie Ihre Daten dort ein — dieser Tab aktualisiert sich automatisch, sobald die Anmeldung abgeschlossen ist.',
+        vpnStartingTitle: 'VPN wird verbunden…',
+        vpnStartingHint: '{name} öffnet sich in wenigen Sekunden.'
     },
 
 

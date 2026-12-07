@@ -257,6 +257,8 @@ function bindVpnUi ({
     const selConf  = findConfig(selectedId)
     const isActive = status.active && !status.managed
     panel.classList.toggle('vpn-manual-active', Boolean(isActive))
+    // Without own configs the Centrio VPN button takes the whole row (styles-vpn-v2.css).
+    panel.classList.toggle('vpn-no-manual', configs.length === 0)
     const managedControls = document.getElementById('vpnManagedControls')
     const panelStatus = document.getElementById('vpnPanelStatus')
     const statusText = document.getElementById('vpnPanelStatusText')
@@ -669,6 +671,7 @@ function bindVpnUi ({
     invokeIpc('vpn-status').then(s => { status = s; updateBtn(); if (panel.style.display !== 'none') render() }).catch(() => {})
   })
   ipcRenderer?.on('vpn-managed-ping-progress', (payload) => managed?.pingProgress(payload))
+  ipcRenderer?.on('vpn-managed-stage', (payload) => managed?.stageChanged?.(payload))
 
   // BUGFIX (2026-09-16, "ВПН сломали... визуально включается но ВА и ТГ
   // сразу отваливаются, не переподключаются" — live user report, reproduced

@@ -10,6 +10,7 @@ const AUTO_PING_BUDGET_MS = 2200
 const PING_BUDGET_MS = 14000
 const MAX_PING_AGE_MS = 180000
 const MAX_PING_SERVERS = 128
+const RETRYABLE_AUTOSTART = new Set(['VPN_MANAGED_TUNNEL_FAILED', 'VPN_MANAGED_LIMITED'])
 const failure = (errorCode, status) => ({ success: false, errorCode, status, code: status === 401 ? 'unauthorized' : undefined })
 const deadline = access => Math.min(access?.expiresAt ?? 0, access?.verifiedUntil ?? Infinity)
 const allowedByHealth = (keys, profile) => keys === undefined || keys.has(hexProfileKey(profile))
@@ -45,6 +46,8 @@ function createManagedSignupVpn({ accountId, readAccess, readPaidAccess, current
     isAutostartBlocked = () => false, setAutostartDisabled = () => {},
     reportTunnelState = () => {},
     measureProfiles = async () => {},
+    trace = () => {}, onStage = () => {},
+    lastServer = () => null, rememberServer = () => {},
     now = Date.now, schedule = setTimeout, cancel = clearTimeout }) {
     let tail = Promise.resolve()
     let cleanup = Promise.resolve()
@@ -82,7 +85,9 @@ function createManagedSignupVpn({ accountId, readAccess, readPaidAccess, current
             id: server.id, name: server.name, ...pingSample(server)
         })) : [],
         activeServerId: active?.id ?? null,
-        activeSource: active?.source ?? null
+        activeSource: active?.source ?? null,
+        // A server picked by hand that opens Centrio but not Telegram and WhatsApp (a Moscow exit).
+        activeLimited: active?.limited === true
     } })
 
     function withCurrentCatalog(result, owner, revision) {
@@ -188,12 +193,16 @@ function createManagedSignupVpn({ accountId, readAccess, readPaidAccess, current
             return { error: failure('VPN_MANAGED_UNAVAILABLE') }
         }
         let response
+        const askedAt = now()
         try { response = await (source === 'paid' ? readPaidAccess(token) : readAccess(token)) } catch (error) {
+            trace('grant', source, error?.response?.status ?? 'failed', now() - askedAt)
             if (revision !== generation || owner !== accountId()) return { error: failure('VPN_MANAGED_UNAVAILABLE') }
             const status = error?.response?.status
             if (status === 404 || status === 410) return { unavailable: true }
-            return { error: failure('VPN_MANAGED_UNAVAILABLE', status), transient: !status || status === 429 || status >= 500 }
+            // No answer at all: the panel says «Нет связи с сервером Centrio» instead of «Серверы недоступны».
+            return { error: failure(status ? 'VPN_MANAGED_UNAVAILABLE' : 'VPN_MANAGED_OFFLINE', status), transient: !status || status === 429 || status >= 500 }
         }
+        trace('grant', source, response?.status, now() - askedAt)
         if (revision !== generation || owner !== accountId()) return { error: failure('VPN_MANAGED_UNAVAILABLE') }
         const body = response?.data
         const grant = source === 'paid' ? body?.data : body
@@ -270,7 +279,12 @@ function createManagedSignupVpn({ accountId, readAccess, readPaidAccess, current
         if (access.error || access.unavailable) return access.error ?? snapshot()
 
         let items
-        try { items = await fetchServers(access.subscriptionUrl) } catch {
+        const fetchedAt = now()
+        try {
+            items = await fetchServers(access.subscriptionUrl)
+            trace('catalog', items?.length, now() - fetchedAt)
+        } catch {
+            trace('catalog', 'failed', now() - fetchedAt)
             return hasCurrentConnection() ? snapshot() : failure('VPN_MANAGED_UNAVAILABLE')
         }
         if (revision !== generation || owner !== accountId() || deadline(access) <= now()) return failure('VPN_MANAGED_UNAVAILABLE')
@@ -329,7 +343,7 @@ function createManagedSignupVpn({ accountId, readAccess, readPaidAccess, current
         const result = await activate(serverId, owner, revision)
         if (result.success || owner !== accountId() || revision !== generation) return result
         if (previous && !active && previous.id !== serverId && previous.source === catalog?.source) {
-            await activate(previous.id, owner, revision, previous.automatic)
+            await activate(previous.id, owner, revision, previous.automatic, { allowLimited: true })
         }
         return withCurrentCatalog(result, owner, revision)
     }
@@ -381,19 +395,37 @@ function createManagedSignupVpn({ accountId, readAccess, readPaidAccess, current
         if (owner !== accountId() || revision !== generation) return failure('VPN_MANAGED_UNAVAILABLE')
         if (engineActive() || isAutostartBlocked(owner)) return result
 
-        await measureCatalog(owner, revision)
+        // The server that worked last time is tried first, without waiting for a fresh latency scan (2.2 s).
+        let lastLink = null
+        try { lastLink = lastServer(owner) } catch { /* no saved server */ }
+        const remembered = typeof lastLink === 'string'
+            ? [...catalog.servers.values()].find(server => server.link === lastLink) ?? null : null
+        if (!remembered) await measureCatalog(owner, revision)
         if (owner !== accountId() || revision !== generation || !catalog?.servers.size || deadline(catalog) <= now()) {
             return failure('VPN_MANAGED_UNAVAILABLE')
         }
-        const candidates = [...catalog.servers.values()].sort((a, b) => pingScore(a) - pingScore(b))
+        const byPing = () => [...catalog.servers.values()].sort((a, b) => pingScore(a) - pingScore(b))
+        const first = remembered && catalog.servers.get(remembered.id) === remembered ? remembered : byPing()[0]
         autostartAttempted = true
-        let connected = await activate(candidates[0].id, owner, revision, true)
+        let limited = null
+        let connected = await activate(first.id, owner, revision, true)
+        if (connected.errorCode === 'VPN_MANAGED_LIMITED') limited = first.id
         if (!trial) {
-            for (const candidate of candidates.slice(1, MAX_INITIAL_ATTEMPTS)) {
-                if (connected.errorCode !== 'VPN_MANAGED_TUNNEL_FAILED' || owner !== accountId() ||
-                    revision !== generation || isAutostartBlocked(owner)) break
+            const canRetry = () => RETRYABLE_AUTOSTART.has(connected.errorCode) && owner === accountId() &&
+                revision === generation && !isAutostartBlocked(owner) && catalog?.servers.size
+            // The remembered server stopped working: rank the others by latency before trying them.
+            if (first === remembered && canRetry()) await measureCatalog(owner, revision)
+            const others = canRetry() ? byPing().filter(server => server.id !== first.id) : []
+            for (const candidate of others.slice(0, MAX_INITIAL_ATTEMPTS - 1)) {
+                if (!canRetry()) break
                 connected = await activate(candidate.id, owner, revision, true)
+                if (connected.errorCode === 'VPN_MANAGED_LIMITED') limited ??= candidate.id
             }
+        }
+        // Only servers that cannot reach the messengers answered: better a limited route than none at all.
+        if (!connected.success && limited && RETRYABLE_AUTOSTART.has(connected.errorCode) &&
+            owner === accountId() && revision === generation && !isAutostartBlocked(owner)) {
+            connected = await activate(limited, owner, revision, true, { allowLimited: true })
         }
         if (connected.success || owner !== accountId() || revision !== generation) return connected
 
@@ -415,7 +447,9 @@ function createManagedSignupVpn({ accountId, readAccess, readPaidAccess, current
         return restored.success ? restored : withCatalog()
     }
 
-    async function activate(serverId, owner, revision, automatic = false) {
+    // A probe answers true (Centrio and the messengers are reachable), 'limited' (Centrio only: a Moscow exit,
+    // 2026-12-07) or false. A person's own choice may use a limited server; the automatic pick avoids it.
+    async function activate(serverId, owner, revision, automatic = false, { allowLimited = !automatic } = {}) {
         const server = catalog?.servers.get(serverId)
         const isCurrent = () => revision === generation && owner === accountId() && deadline(catalog) > now() &&
             (!automatic || !isAutostartBlocked(owner))
@@ -423,6 +457,8 @@ function createManagedSignupVpn({ accountId, readAccess, readPaidAccess, current
             return failure('VPN_MANAGED_UNAVAILABLE')
         }
         if (active?.id === serverId && engineActive()) return snapshot()
+        // Telegram and WhatsApp are covered with «Подключаем VPN…» until the connect request ends (main/ipc/vpn.js).
+        try { onStage('connecting') } catch { /* only the panel text */ }
         if (active) {
             try { await stopActive() }
             catch { return failure('VPN_MANAGED_ROUTE_FAILED') }
@@ -432,7 +468,11 @@ function createManagedSignupVpn({ accountId, readAccess, readPaidAccess, current
 
         let port
         ownsEngine = true
-        try { port = await startEngine(server.parsed) } catch (error) {
+        const startedAt = now()
+        try {
+            port = await startEngine(server.parsed)
+            trace('engine', now() - startedAt)
+        } catch (error) {
             ownsEngine = false
             const engineCode = error?.code
             return failure(engineCode === 'VPN_NOT_INSTALLED' || engineCode === 'VPN_PORT_IN_USE' || engineCode === 'VPN_MANAGED_MANUAL_ACTIVE'
@@ -442,14 +482,20 @@ function createManagedSignupVpn({ accountId, readAccess, readPaidAccess, current
             try { await stopEngine() } catch {} finally { ownsEngine = false }
         }
         const currentBeforeProbe = isCurrent()
-        const reachable = currentBeforeProbe && await probe(port).catch(() => false)
+        // The panel reads «Проверяем Telegram…» while the messengers are checked through the new tunnel.
+        if (currentBeforeProbe) try { onStage('checking') } catch { /* only the panel text */ }
+        const probedAt = now()
+        const verdict = currentBeforeProbe ? await probe(port).catch(() => false) : false
+        const reachable = verdict === true || (verdict === 'limited' && allowLimited)
+        trace('probe', verdict === true ? 'ok' : verdict === 'limited' ? 'limited' : 'failed', now() - probedAt)
         const currentAfterProbe = isCurrent()
         const runningAfterProbe = engineActive()
         if (!reachable || !currentAfterProbe || !runningAfterProbe) {
             if (!currentAfterProbe) reportTunnelState(currentBeforeProbe ? 'lease-after' : 'lease-before')
             else if (!runningAfterProbe) reportTunnelState('engine-exit')
             await discard()
-            return failure('VPN_MANAGED_TUNNEL_FAILED')
+            return failure(verdict === 'limited' && currentAfterProbe && runningAfterProbe
+                ? 'VPN_MANAGED_LIMITED' : 'VPN_MANAGED_TUNNEL_FAILED')
         }
         try {
             await useProxy(port)
@@ -458,7 +504,10 @@ function createManagedSignupVpn({ accountId, readAccess, readPaidAccess, current
             try { await useProxy(null) } catch {} finally { await discard() }
             return failure('VPN_MANAGED_ROUTE_FAILED')
         }
-        active = { id: serverId, automatic, source: catalog.source }
+        active = { id: serverId, automatic, source: catalog.source, limited: verdict !== true }
+        if (verdict === true) {
+            try { rememberServer(owner, server.link) } catch { /* the next start measures again */ }
+        }
         armExpiry()
         changed()
         return snapshot()

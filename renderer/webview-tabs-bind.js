@@ -656,6 +656,24 @@ function createWebviewTabsApi({
         }
     }
 
+    // While Centrio VPN connects, Telegram and WhatsApp would load straight past it and stay black where they are
+    // blocked (first start, 2026-12-07). They are covered with «Подключаем VPN…» until the connection ends; the
+    // tab then reloads through the tunnel ('vpn-proxy-changed' in renderer/vpn-bind.js).
+    const VPN_COVER_MAX_MS = 30000
+    let vpnStarting = false
+    let vpnStartingTimer = null
+    function needsVpnCover(messenger) {
+        return /^https:\/\/web\.(?:telegram\.org|whatsapp\.com)(?:\/|$)/.test(messenger?.url || '')
+    }
+    ipcRenderer.on('vpn-managed-stage', (payload) => {
+        const starting = payload?.stage === 'connecting' || payload?.stage === 'checking'
+        clearTimeout(vpnStartingTimer)
+        vpnStartingTimer = starting ? setTimeout(() => { vpnStarting = false; updateOAuthOverlay() }, VPN_COVER_MAX_MS) : null
+        if (starting === vpnStarting) return
+        vpnStarting = starting
+        updateOAuthOverlay()
+    })
+
     function ensureOAuthOverlay() {
         if (oauthOverlayEl && oauthOverlayEl.isConnected) return oauthOverlayEl
         oauthOverlayEl = document.createElement('div')
@@ -676,13 +694,21 @@ function createWebviewTabsApi({
             : null
 
         const isFinishing = !!activeId && oauthFinishingMessengerIds.has(activeId)
-        if (!activeId || !(oauthPendingMessengerIds.has(activeId) || isFinishing)) {
+        const messenger = activeId ? state.activeMessengers.find((m) => m.id === activeId) : null
+        const oauthCover = !!activeId && (oauthPendingMessengerIds.has(activeId) || isFinishing)
+        const vpnCover = !oauthCover && vpnStarting && needsVpnCover(messenger)
+        if (!oauthCover && !vpnCover) {
             if (oauthOverlayEl) oauthOverlayEl.classList.remove('show')
             return
         }
 
         const overlay = ensureOAuthOverlay()
-        const messenger = state.activeMessengers.find((m) => m.id === activeId)
+        if (vpnCover) {
+            setTextIfChanged(overlay.querySelector('[data-role="title"]'), tGet('webview.vpnStartingTitle'))
+            setTextIfChanged(overlay.querySelector('[data-role="hint"]'), tGet('webview.vpnStartingHint', { name: messenger.name || '' }))
+            overlay.classList.add('show')
+            return
+        }
         // BUGFIX (2026-08-26, "в момент открытия окна с гугл авторизацией
         // Centrio намертво зависает, в диспетчере никаких зависаний нет" —
         // live-reproduced: renderer главного окна крутил 100% одного ядра).
