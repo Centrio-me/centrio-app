@@ -349,6 +349,9 @@ module.exports = {
         managedVpnManualActive: 'Сначала отключите вручную настроенное VPN-подключение.',
         vpnManagedConnected: 'Centrio VPN подключён',
         vpnManagedRetry: 'Повторить',
+        vpnChecking: 'Проверяем Telegram…',
+        managedVpnLimited: 'Через этот сервер не открываются Telegram и WhatsApp. Выберите другой сервер.',
+        managedVpnOffline: 'Нет связи с сервером Centrio. Проверьте интернет и попробуйте ещё раз.',
         vpnTrialExpired: 'Пробный доступ истёк',
         vpnTrialFailed: 'Не удалось активировать пробный доступ',
         vpnDisconnect:    'Отключить',
@@ -606,6 +609,7 @@ module.exports = {
     },
 
     errors: {
+        network: 'Нет связи с сервером Centrio. Проверьте интернет и попробуйте ещё раз.',
         fillAll: 'Заполните название и URL!',
         httpOnly: 'URL должен начинаться с http:// или https://',
         badUrl: 'Неверный URL!'
@@ -1772,7 +1776,9 @@ module.exports = {
         oauthFinishingHint: "Это займёт несколько секунд.",
 
         oauthOverlayTitle: 'Вход в «{name}» открыт в отдельном окне',
-        oauthOverlayHint: 'Введите данные там — эта вкладка обновится сама, как только вход завершится.'
+        oauthOverlayHint: 'Введите данные там — эта вкладка обновится сама, как только вход завершится.',
+        vpnStartingTitle: 'Подключаем VPN…',
+        vpnStartingHint: '«{name}» откроется через несколько секунд.'
     },
 
     startup: {

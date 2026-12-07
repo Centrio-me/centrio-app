@@ -567,6 +567,7 @@ module.exports = {
     },
 
     errors: {
+        network: '无法连接到 Centrio 服务器。请检查网络后重试。',
         fillAll:  '请填写名称和网址！',
         httpOnly: '网址必须以 http:// 或 https:// 开头',
         badUrl:   '无效的网址！',
@@ -1688,6 +1689,8 @@ module.exports = {
 
         oauthOverlayTitle: '正在另一个窗口中登录"{name}"',
         oauthOverlayHint: '请在那边输入登录信息——登录完成后此标签页会自动刷新。',
+        vpnStartingTitle: '正在连接 VPN…',
+        vpnStartingHint: '{name} 将在几秒后打开。'
     },
 
 

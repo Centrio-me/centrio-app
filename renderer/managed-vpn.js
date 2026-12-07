@@ -3,8 +3,8 @@ const { flagCountryCode, flagImgUrl, splitFlag } = require('./vpn-country-flag')
 const { formatVpnDisplayName } = require('./vpn-display-name')
 const MAX_TIMEOUT_MS = 2147483647
 const CATALOG_REFRESH_MS = 90000
+const EMPTY_CATALOG_RETRY_MS = 20000
 const PING_RETRY_MS = 30000
-const PING_SORT_INTERVAL_MS = 180
 const UNKNOWN_FLAG = 'assets/flags/xx.svg'
 const MANAGED_ERROR_KEYS = {
     VPN_MANAGED_ENGINE_FAILED: 'network.managedVpnEngineFailed',
@@ -13,6 +13,8 @@ const MANAGED_ERROR_KEYS = {
     VPN_PORT_IN_USE: 'network.managedVpnPortInUse',
     VPN_MANAGED_MANUAL_ACTIVE: 'network.managedVpnManualActive',
     VPN_NOT_INSTALLED: 'network.vpnErrNotInstalled',
+    VPN_MANAGED_LIMITED: 'network.managedVpnLimited',
+    VPN_MANAGED_OFFLINE: 'network.managedVpnOffline',
 }
 
 function bindManagedVpn({ document, authorizedInvoke, invokeIpc, tGet, onLayout, onPingBusy, autoStart = false, getAccountId, getLanguage,
@@ -40,6 +42,9 @@ function bindManagedVpn({ document, authorizedInvoke, invokeIpc, tGet, onLayout,
     let generation = 0
     let busy = false
     let phase = null
+    // 'checking' while Telegram and WhatsApp are tried through the new tunnel (main/services/managed-signup-vpn.js).
+    let stage = null
+    let activeLimited = false
     let switching = false
     let owner = null
     let trialEntitled = false
@@ -75,11 +80,21 @@ function bindManagedVpn({ document, authorizedInvoke, invokeIpc, tGet, onLayout,
                 : connected ? 'network.vpnDisconnect' : rows.size ? 'network.vpnConnect' : 'network.vpnManagedRetry'
         action.textContent = tGet(actionKey)
         if (headerStatus && headerStatusText) {
-            headerStatus.setAttribute('data-state', phase ?? (connected ? 'on' : 'off'))
-            headerStatusText.textContent = tGet(connected ? 'network.vpnStatusOn' : 'network.vpnStatusOff')
+            // Green «Подключён · Нидерланды» only once Telegram and WhatsApp opened through the server; while it
+            // connects the header said «Отключён» (2026-12-07).
+            const limited = connected && activeLimited
+            headerStatus.setAttribute('data-state', phase ? (phase === 'connecting' && stage === 'checking' ? 'checking' : phase)
+                : limited ? 'limited' : connected ? 'on' : 'off')
+            // «Беларусь · Minsk» in the list, «Подключён · Беларусь» in the header.
+            const country = connected ? rows.get(activeServerId)?.displayName?.split(' · ')[0] : null
+            const statusText = phase === 'disconnecting' ? tGet('network.vpnDisconnecting')
+                : phase === 'connecting' ? tGet(stage === 'checking' ? 'network.vpnChecking' : 'network.vpnConnecting')
+                    : connected ? tGet('network.vpnStatusOn') + (country ? ' · ' + country : '') : tGet('network.vpnStatusOff')
+            if (headerStatusText.textContent !== statusText) headerStatusText.textContent = statusText
         }
         message.textContent = phase ? '' : messageKey ? tGet(messageKey)
-            : (connected && !headerStatusText ? tGet('network.vpnManagedConnected') : '')
+            : connected && activeLimited ? tGet('network.managedVpnLimited')
+                : (connected && !headerStatusText ? tGet('network.vpnManagedConnected') : '')
         onLayout()
     }
 
@@ -127,11 +142,13 @@ function bindManagedVpn({ document, authorizedInvoke, invokeIpc, tGet, onLayout,
         const displayName = formatVpnDisplayName(shortName, emoji ? flagCountryCode(emoji) : countryCode, locale)
         const flagUrl = emoji ? flagImgUrl(emoji) : countryCode ? `assets/flags/${countryCode}.svg` : UNKNOWN_FLAG
         title.title = displayName
+        const row = { id, element, input, name, countryCode, locale, latency: null, displayName: shortName || name }
         if (flagUrl !== UNKNOWN_FLAG) {
             flag.addEventListener('load', () => {
                 if (flag.getAttribute('src') === flagUrl) {
                     flag.alt = emoji
                     title.textContent = displayName
+                    row.displayName = displayName
                 }
             })
             flag.addEventListener('error', () => {
@@ -150,7 +167,8 @@ function bindManagedVpn({ document, authorizedInvoke, invokeIpc, tGet, onLayout,
         state.className = 'vpn-managed-choice-state'
         state.setAttribute('aria-hidden', 'true')
         element.append(input, label, latency, state)
-        return { id, element, input, name, countryCode, locale, latency }
+        row.latency = latency
+        return row
     }
 
     function setServers(servers, seenPingRevision = pingRevision) {
@@ -173,8 +191,9 @@ function bindManagedVpn({ document, authorizedInvoke, invokeIpc, tGet, onLayout,
         orderServers(next)
     }
 
+    // The connected server stays on top; the rest by latency.
     function orderServers(next = rows) {
-        const rank = row => typeof row.pingMs === 'number' ? (row.pingStale ? 1 : 0) : 2
+        const rank = row => row.id === activeServerId ? -1 : typeof row.pingMs === 'number' ? (row.pingStale ? 1 : 0) : 2
         const ordered = [...next].sort(([, a], [, b]) => rank(a) - rank(b) || (a.pingMs ?? 0) - (b.pingMs ?? 0))
         const previousRows = [...rows.values()]
         if (next.size !== rows.size || ordered.some(([, row], index) => row !== previousRows[index])) {
@@ -191,6 +210,7 @@ function bindManagedVpn({ document, authorizedInvoke, invokeIpc, tGet, onLayout,
         catalogRevision++
         activeServerId = snapshot.activeServerId
         activeSource = snapshot.activeSource
+        activeLimited = snapshot.activeLimited === true
         setServers(snapshot.servers, seenPingRevision)
     }
 
@@ -200,14 +220,18 @@ function bindManagedVpn({ document, authorizedInvoke, invokeIpc, tGet, onLayout,
         const seenPingRevision = pingRead?.startRevision ?? pingRevision
         busy = true
         switching = operation === 'switch'
-        phase = switching || operation === 'disconnect' ? 'disconnecting' : (operation === 'connect' ? 'connecting' : null)
-        render(listRequest ? 'network.vpnManagedLoading' : null)
+        // A switch reads «Подключение…»: «Отключение…» made people think the VPN was being turned off.
+        phase = operation === 'disconnect' ? 'disconnecting' : (switching || operation === 'connect' ? 'connecting' : null)
+        stage = null
+        // A list kept from the last time (main/services/managed-vpn-catalog-cache.js) stays in view while it refreshes.
+        render(listRequest && !rows.size ? 'network.vpnManagedLoading' : listRequest ? statusMessageKey : null)
         let result
         try { result = await run() } catch {}
         if (requestGeneration !== generation || controls.hidden) return
 
         busy = false
         phase = null
+        stage = null
         switching = false
         const snapshot = result?.data
         const hasSnapshot = Array.isArray(snapshot?.servers)
@@ -239,11 +263,18 @@ function bindManagedVpn({ document, authorizedInvoke, invokeIpc, tGet, onLayout,
         const read = { generation, seenPingRevision: pingRead?.startRevision ?? pingRevision }
         catalogRead = read
         try {
+            const wasEmpty = !rows.size && !activeServerId
             const result = await authorizedInvoke('vpn-managed-servers', source)
             if (catalogRead !== read || read.generation !== generation || controls.hidden ||
                 !result?.success || !Array.isArray(result.data?.servers)) return
             applySnapshot(result.data, read.seenPingRevision)
             const available = Boolean(rows.size || activeServerId)
+            // Right after a Centrio server restart the list is empty for a minute or two (2026-12-07). The
+            // automatic connection gave up then; it runs as soon as servers appear.
+            if (autoStart && wasEmpty && available && !activeServerId) {
+                catalogRead = null
+                return request(() => authorizedInvoke('vpn-managed-autostart', owner, source))
+            }
             const messageKey = !available ? 'network.vpnManagedUnavailable'
                 : statusMessageKey === 'network.vpnManagedUnavailable' ? null : statusMessageKey
             render(messageKey)
@@ -289,13 +320,8 @@ function bindManagedVpn({ document, authorizedInvoke, invokeIpc, tGet, onLayout,
         const { requestId, samples } = update ?? {}
         const read = pingRead
         if (!read || requestId !== read.id || !Array.isArray(samples) || !isCurrentPing(read)) return
-        let changed = false
-        for (const sample of samples) if (receivePing(read, sample)) changed = true
-        if (!changed || read.sortTimer !== null) return
-        read.sortTimer = schedulePing(() => {
-            read.sortTimer = null
-            if (isCurrentPing(read)) orderServers()
-        }, PING_SORT_INTERVAL_MS)
+        // Rows stay in place while the latency is measured (they jumped every 180 ms); they are sorted once it ends.
+        for (const sample of samples) receivePing(read, sample)
     }
 
     function maybeRefreshLatency() {
@@ -353,7 +379,7 @@ function bindManagedVpn({ document, authorizedInvoke, invokeIpc, tGet, onLayout,
                 const pending = refreshCatalog()
                 arm()
                 return pending
-            }, CATALOG_REFRESH_MS)
+            }, rows.size || activeServerId ? CATALOG_REFRESH_MS : EMPTY_CATALOG_RETRY_MS)
             catalogTimer?.unref?.()
         }
         arm()
@@ -422,6 +448,12 @@ function bindManagedVpn({ document, authorizedInvoke, invokeIpc, tGet, onLayout,
         refresh,
         refreshLatency,
         pingProgress,
+        stageChanged(payload) {
+            const next = payload?.stage === 'checking' ? 'checking' : null
+            if (phase !== 'connecting' || next === stage) return
+            stage = next
+            render(null)
+        },
         routeChanged(change) {
             if (phase === 'disconnecting' && change?.active === false) {
                 activeServerId = null

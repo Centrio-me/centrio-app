@@ -83,8 +83,11 @@ function parseResponseBody(raw) {
 const REQUEST_TIMEOUT_MS = 15000
 
 function isRetryableNetworkError(err) {
+    // ENOTFOUND/EAI_AGAIN: a name lookup that fails for a moment behind a system VPN (Happ and the like, 2026-12-07).
+    // The request never left the computer, so asking again is safe for every method.
     return err && (err.code === 'ECONNRESET' || err.code === 'ETIMEDOUT' ||
-        err.code === 'ECONNREFUSED' || err.message === 'request-timeout')
+        err.code === 'ECONNREFUSED' || err.code === 'ENOTFOUND' || err.code === 'EAI_AGAIN' ||
+        err.message === 'request-timeout')
 }
 
 function requestOnce(method, path, body, token) {
