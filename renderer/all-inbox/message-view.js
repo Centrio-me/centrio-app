@@ -242,8 +242,12 @@ function pollCard(m, ctx) {
     return box
 }
 
+// a round video message is a circle of this size whatever its picture's sides (MAX's preview came wider: an oval); it
+// grows when it plays (styles-all-inbox.css), like in Telegram (owner 2026-12-07: «меньше, а когда запускаешь — больше»)
+const ROUND_SIZE = 200
+
 function photo(m, onZoom, ctx = {}) {
-    const box = mediaBox(m.mediaW, m.mediaH)
+    const box = m.round && m.kind === 'video' ? { width: ROUND_SIZE, height: ROUND_SIZE } : mediaBox(m.mediaW, m.mediaH)
     const wrap = el('div', 'aic-photo')
     wrap.style.width = `${box.width}px`
     wrap.style.aspectRatio = `${box.width} / ${box.height}`
@@ -260,7 +264,7 @@ function photo(m, onZoom, ctx = {}) {
         if (m.round) wrap.classList.add('is-round')
         if (ctx.onVideo) {
             wrap.classList.add('is-zoomable')
-            wrap.title = 'Смотреть'
+            wrap.title = m.round ? 'Воспроизвести' : 'Смотреть'
             wrap.addEventListener('click', () => ctx.onVideo(m, wrap))
         }
     }

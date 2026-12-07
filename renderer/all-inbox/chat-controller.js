@@ -393,6 +393,17 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         return true
     }
 
+    // the field's text selected and the words pasted in its place; true when the field took them
+    async function pasteAt(w, point, script) {
+        clickAt(w, point)
+        await wait(FOCUS_SETTLE_MS)
+        selectAll(w)
+        await wait(TYPE_SETTLE_MS)
+        const took = (await run(w, script)) === true
+        if (took) await wait(TYPE_SETTLE_MS)
+        return took
+    }
+
     // Telegram and MAX: bold, italic, underline and strikethrough typed with the messenger's own keys, run by run — the
     // mark is turned on before its words and off after them (both fields keep it for what is typed next)
     async function typeRuns(w, runs) {
@@ -560,7 +571,12 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
             if (await openMessageMenu(w, id) && await run(w, cur.adapter.MENU_ITEM('Редактировать'))) {
                 await wait(FOCUS_SETTLE_MS * 3)
                 const point = await run(w, cur.adapter.COMPOSER)
-                ok = !!point && typeof point.x === 'number' && await typeAt(w, point, text)
+                // words of several lines go in as one paste where the messenger takes it: a typed line break saved MAX's
+                // edit after the first paragraph (Oleg, 3.15.1)
+                const runs = runsOf(text)
+                const pasted = !!point && typeof point.x === 'number' && /\n/.test(text) && typeof cur.adapter.PASTE_TEXT === 'function'
+                    && !runs.some((r) => r.marks.length) && await pasteAt(w, point, cur.adapter.PASTE_TEXT(runs.map((r) => r.text).join('')))
+                ok = pasted || (!!point && typeof point.x === 'number' && await typeAt(w, point, text))
                 if (ok) pressEnter(w)
             } else pressEscape(w)
             // the field still in editing after a few looks means the messenger did not take the words (too long, an error):

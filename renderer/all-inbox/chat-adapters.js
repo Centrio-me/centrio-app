@@ -919,6 +919,8 @@ const max = {
                             for (var q = 0; q < px.length; q += 4) if (px[q] + px[q + 1] + px[q + 2] > 30) lit++;
                             roundPic = lit > 4 ? roundCanvas.toDataURL('image/jpeg', 0.82) : '';
                         }
+                        // once played, MAX swaps its preview for the player: the preview seen is kept for the message
+                        if (!kept && /^data:image\\//.test(roundPic)) (window.__ciMxRoundPic || (window.__ciMxRoundPic = {}))[id] = roundPic;
                     } catch (e) { roundPic = ''; }
                 }
                 if (videoEl || roundCanvas) kind = 'video';
@@ -1070,6 +1072,22 @@ const max = {
         }
         return null;
     })()`,
+    // the words of an edited message, given to the field as one pasted text: typed line by line, the line break of a long
+    // message of paragraphs saved the edit in the middle — MAX kept only the first paragraph and the rest stayed in its
+    // field (Oleg, 3.15.1: «длинное сообщение не редактируется»; checked live 2026-12-07). The field's own text is selected
+    // before (Ctrl+A), so the paste takes its place
+    PASTE_TEXT: (text) => `(function () {
+        var el = document.activeElement;
+        if (!el || !el.isContentEditable || !el.closest('.openedChat')) return false;
+        var text = ${JSON.stringify(String(text))};
+        var dt = new DataTransfer();
+        dt.setData('text/plain', text);
+        el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+        // taken when the field ends with the end of the words (spaces and line breaks aside)
+        var flat = function (s) { return String(s || '').replace(/\\s+/g, ''); };
+        var tail = flat(text).slice(-24);
+        return new Promise(function (done) { setTimeout(function () { done(flat(el.innerText).slice(-tail.length) === tail); }, 200); });
+    })()`,
     // MAX sends a dropped file at once, with no window of its own: our window is the preview, the drop is «send»
     DROP: `(function () {
         var chat = document.querySelector('.openedChat');
@@ -1200,7 +1218,16 @@ const max = {
         // a round video message: its player gets the file once pressed — pressed silently, the address taken, paused
         var round = !vd && w && w.querySelector('div.videoMessage');
         if (round) {
-            return new Promise(function (resolve) {
+            // once played, MAX's message holds its player and not the button any more: a second press gave nothing and
+            // sent the person to the web page. What was taken is kept for the next play (the last few, in this chat)
+            var keep = window.__ciMxRoundData || (window.__ciMxRoundData = { keys: [], by: {} });
+            var key = location.pathname + '|' + ${JSON.stringify(String(id))};
+            if (keep.by[key]) return Promise.resolve(keep.by[key]);
+            return new Promise(function (done) {
+                var resolve = function (v) {
+                    if (v && v.data) { keep.by[key] = v; keep.keys.push(key); while (keep.keys.length > 4) delete keep.by[keep.keys.shift()]; }
+                    done(v);
+                };
                 // MAX plays it aloud in the hidden tab once pressed (Oleg heard only its sound, 2026-11-13; 3.15.1 again:
                 // «клик проигрывает звук и перекидывает в веб-версию»). MAX's round player is not inside the message: it
                 // draws the frames on a canvas from a video element of its own, kept elsewhere or off the page. So the
@@ -1237,7 +1264,8 @@ const max = {
                     // its frame from now on stands for the round message (MAX draws none until it plays)
                     try {
                         var shot = function () {
-                            if (!got.v.videoWidth) return;
+                            // a preview already seen is better than a frame of a paused, maybe undrawn video (a black one)
+                            if (!got.v.videoWidth || (window.__ciMxRoundPic || {})[${JSON.stringify(String(id))}]) return;
                             var c = document.createElement('canvas'); c.width = 240; c.height = 240;
                             var side = Math.min(got.v.videoWidth, got.v.videoHeight);
                             c.getContext('2d').drawImage(got.v, (got.v.videoWidth - side) / 2, (got.v.videoHeight - side) / 2, side, side, 0, 0, 240, 240);

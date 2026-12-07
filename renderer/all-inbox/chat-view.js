@@ -6,6 +6,7 @@ const { TOPIC_ERRORS } = require('./tg-topic-edit')
 
 const { renderMessage, paintVoice, patchReactions } = require('./message-view')
 const { createMediaPlayer } = require('./media-player')
+const { createRoundPlayer } = require('./round-player')
 const { sharedDrafts } = require('./drafts')
 const { firstUnreadId } = require('./first-unread')
 const { createComposer } = require('./composer')
@@ -122,7 +123,14 @@ function createChatView({ onNewest = () => {}, onDismissPending = () => {}, host
         revoke: (url) => URL.revokeObjectURL(url),
         onChange: (state) => { for (const box of list.querySelectorAll('.aic-voice[data-play]')) paintVoice(box, state) }
     })
+    // a round video message plays in its circle in the chat; a voice message and it do not sound at once
+    // the sharp first frame of a round video once played stands for it from then on (MAX's preview is blurred)
+    const roundFrames = new Map()
+    const round = createRoundPlayer({ revoke: (url) => URL.revokeObjectURL(url), onStart: () => player.reset(),
+        onFrame: (id, pic) => { roundFrames.set(`${chatId}|${id}`, pic); if (roundFrames.size > 40) roundFrames.delete(roundFrames.keys().next().value) } })
+    const withFrame = (r) => (r.round && r.kind === 'video' && roundFrames.has(`${chatId}|${r.id}`) ? { ...r, media: roundFrames.get(`${chatId}|${r.id}`) } : r)
     function onVoice(m) {
+        round.stop()
         const s = player.state()
         // the messenger could not give this one: it is listened to in the messenger itself
         if (s.id === m.id && s.failed) { onOpenInTab(); return }
@@ -139,14 +147,28 @@ function createChatView({ onNewest = () => {}, onDismissPending = () => {}, host
     }
     // a video: taken from the page and played on the whole window; one too big or not given opens in the messenger
     let videoToken = 0
+    const roundData = new Map() // the last few round videos taken, by chat and message
     async function onVideo(m, holder) {
+        const inCircle = !!m.round && holder.classList.contains('aic-photo')
+        // a click on the circle that plays pauses it or lets it go on
+        if (inCircle && round.id() === m.id) { round.toggle(); return }
         const mine = ++videoToken
+        const key = `${chatId}|${m.id}`
         holder.classList.add('is-loading')
-        const got = await Promise.resolve(onMedia(m.id)).catch(() => null)
+        // a round video played once is played again from what was taken, not asked of the messenger anew
+        const got = (inCircle && roundData.get(key)) || await Promise.resolve(onMedia(m.id)).catch(() => null)
         holder.classList.remove('is-loading')
+        if (inCircle && got && got.data) { roundData.delete(key); roundData.set(key, got); for (const k of roundData.keys()) { if (roundData.size <= 4) break; roundData.delete(k) } }
+        // the chat may have been drawn anew while the video came: the circle of the message now
+        const fresh = inCircle ? round.holderIn(list, m.id) : null
+        if (fresh) fresh.classList.remove('is-loading')
         if (mine !== videoToken || root.hidden) return
         if (got && got.gone) { flash(got.gone === 'phone' ? 'WhatsApp просит файл с телефона: откройте WhatsApp на телефоне и нажмите на видео там' : 'WhatsApp уже не хранит это видео, его не открыть и в самом WhatsApp'); return }
+        // a round video stays in the chat: the person is not sent to the web page for it (Oleg, 3.15.1)
+        if (!got && inCircle) { flash('Видеосообщение не загрузилось, нажмите на него ещё раз'); return }
         if (!got) { onOpenInTab(); return }
+        if (inCircle) { round.start(m.id, fresh || holder, dataToBlobUrl(got.data, got.mime)); return }
+        round.stop()
         player.reset()
         lightbox.openVideo(dataToBlobUrl(got.data, got.mime), [m.out ? 'Вы' : (m.author || q('.aic-title').textContent), m.time].filter(Boolean).join(' · '), !!m.round)
     }
@@ -618,6 +640,7 @@ function createChatView({ onNewest = () => {}, onDismissPending = () => {}, host
             lastSig = null
             stick = true
             player.reset()
+            round.stop()
             videoToken++
             floatingDay.reset()
             search.reset()
@@ -701,7 +724,7 @@ function createChatView({ onNewest = () => {}, onDismissPending = () => {}, host
                 if (r.type === 'day') { dayLabel = r.label; const day = el('div', 'aic-day'); day.append(el('span', '', r.label)); frag.append(day); return }
                 // an event in the chat: a small note in the middle, like Telegram's service messages
                 if (r.type === 'note') { const note = el('div', r.topic ? 'aic-note is-topic' : 'aic-note'); note.append(el('span', '', r.text)); frag.append(note); return }
-                const node = renderMessage(r, ctx)
+                const node = renderMessage(withFrame(r), ctx)
                 if (startId && r.id === startId) {
                     startBar = el('div', 'aic-unread-bar')
                     startBar.append(el('span', '', 'Непрочитанные сообщения'))
@@ -717,6 +740,8 @@ function createChatView({ onNewest = () => {}, onDismissPending = () => {}, host
             seenIds = ids
             list.classList.toggle('is-group', isGroup)
             list.replaceChildren(frag)
+            // the circle that plays goes on in the new drawing of its message (moved in the same task, it is not paused)
+            round.reattach(list)
             search.refresh()
             if (!nearBottom && arrived) unseen += arrived
             if (openAtUnread && startBar) {
@@ -741,6 +766,7 @@ function createChatView({ onNewest = () => {}, onDismissPending = () => {}, host
             composer.setBlocked(on)
             if (on) {
                 lastSig = null
+                round.stop()
                 if (openTitle) list.replaceChildren()
                 else if (!list.querySelector('.aic-opening')) list.replaceChildren(openingMark())
             }
@@ -772,7 +798,7 @@ function createChatView({ onNewest = () => {}, onDismissPending = () => {}, host
         prefill: (p) => composer.prefill(p && p.text, p && p.files),
         // a pressed reaction: only that message's reactions change, at once
         showReactions(id, items) { return patchReactions(list, id, items) },
-        hide() { player.reset(); videoToken++; closeZoom(); closeMenu(); closeInfo(); askBox.hidden = true; bgMenu.toggle(false); root.hidden = true; document.body.classList.remove('all-inbox-chat-open') },
+        hide() { player.reset(); round.stop(); videoToken++; closeZoom(); closeMenu(); closeInfo(); askBox.hidden = true; bgMenu.toggle(false); root.hidden = true; document.body.classList.remove('all-inbox-chat-open') },
         setTopics,
         isShown: () => !root.hidden,
         // the person really sees the newest messages: our window on screen, Centrio in focus, the conversation at its end
