@@ -221,14 +221,17 @@ function registerVpnIpc ({ getMainWindow }) {
     // Messengers are checked as well (2026-12-07): servers with a Moscow exit open api.centrio.me but neither
     // Telegram nor WhatsApp, so a health check alone let the automatic pick land people on a dead chat.
     // Any HTTP answer counts: a blocked route never gets one.
-    async function reachesMessenger(probeSession, url) {
+    async function reachesMessenger(probeSession, url, signal) {
         try {
             const response = await probeSession.fetch(url, {
-                cache: 'no-store', credentials: 'omit', redirect: 'manual', signal: AbortSignal.timeout(6000)
+                cache: 'no-store', credentials: 'omit', redirect: 'manual', signal
             })
             await response.body?.cancel().catch(() => {})
             return true
-        } catch { return false }
+        } catch (error) {
+            traceManaged('messenger', new URL(url).host, error?.name, String(error?.message).slice(0, 120))
+            return false
+        }
     }
 
     async function probeManagedTunnel(port) {
@@ -245,20 +248,44 @@ function registerVpnIpc ({ getMainWindow }) {
                 return false
             }
             stage = 'fetch'
-            const messengers = Promise.all(MANAGED_MESSENGER_URLS.map(url => reachesMessenger(probeSession, url)))
-            messengers.catch(() => {})
-            const response = await probeSession.fetch(healthUrl, {
-                cache: 'no-store', credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(6000)
-            })
+            // A blocked route hangs as long as a slow one answers late: a far server (2 s round trip to Tokyo,
+            // 2026-12-07) needed more than 6 s and read as blocked. The messengers get 6 s or three times what
+            // Centrio itself took through the same server, whichever is longer, at most 15 s.
+            const startedAt = Date.now()
+            const messengerTimeout = new AbortController()
+            const messengerCap = setTimeout(() => messengerTimeout.abort(), 15000)
+            const messengers = Promise.all(MANAGED_MESSENGER_URLS.map(url =>
+                reachesMessenger(probeSession, url, messengerTimeout.signal)))
+            messengers.catch(() => {}).finally(() => clearTimeout(messengerCap))
+            let response
+            try {
+                response = await probeSession.fetch(healthUrl, {
+                    cache: 'no-store', credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(6000)
+                })
+            } catch (error) {
+                messengerTimeout.abort()
+                throw error
+            }
+            const budget = Math.min(15000, Math.max(6000, 3 * (Date.now() - startedAt)))
+            setTimeout(() => messengerTimeout.abort(), Math.max(0, startedAt + budget - Date.now())).unref?.()
             if (!response.ok) log.warn('[VPN] Managed probe HTTP status', response.status)
             stage = 'body'
             await response.body?.cancel()
             if (!response.ok) {
+                messengerTimeout.abort()
                 traceManaged('probe', 'http-error')
                 return false
             }
             stage = 'messengers'
             const reached = await messengers
+            // A fresh tunnel sometimes drops the first messenger request (Tokyo read as blocked once, then opened
+            // Telegram in 2 s, 2026-12-07): the ones that did not answer get one more try before the verdict.
+            if (!reached.every(Boolean)) {
+                traceManaged('probe', 'messengers retry', reached.map(Number).join(''))
+                await Promise.all(MANAGED_MESSENGER_URLS.map(async (url, index) => {
+                    if (!reached[index]) reached[index] = await reachesMessenger(probeSession, url, AbortSignal.timeout(6000))
+                }))
+            }
             traceManaged('probe', 'ok', 'messengers', reached.map(Number).join(''))
             return reached.every(Boolean) ? true : 'limited'
         } catch (error) {
