@@ -15,11 +15,10 @@ const { instagramChat } = require('./instagram')
 const { visiblePoint } = require('../../shared/visible-point')
 const { textWithEmoji, topicTitleOf } = require('./tg-topic-row')
 const { TOPIC_EDIT_HELPER } = require('./tg-topic-edit')
+const { pageFunctions } = require('./page-functions')
 // the name of a topic with its emoji and without the time of its last message (tg-topic-row.js)
-const TOPIC_HELPER = `
-${textWithEmoji.toString()}
-${topicTitleOf.toString()}
-`
+// as page text that survives the minified build (page-functions.js)
+const TOPIC_HELPER = pageFunctions({ textWithEmoji, topicTitleOf })
 
 const MAX_MESSAGES = 120
 // scrolling up in our window reads this many more of what the page has loaded, up to the most (3.8.3, owner: in
@@ -1601,4 +1600,4 @@ function missingImages(messages, cache) {
         || (Array.isArray(m.album) && m.album.some((a) => a && lost(a.src))) || (m.webpage && lost(m.webpage.image))))
 }
 
-module.exports = { chatAdapterFor, fullPicture, withImageMemo, resolveImages, missingImages, MAX_MESSAGES }
+module.exports = { chatAdapterFor, fullPicture, withImageMemo, resolveImages, missingImages, MAX_MESSAGES, TOPIC_HELPER }

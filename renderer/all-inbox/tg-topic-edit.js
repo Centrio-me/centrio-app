@@ -4,6 +4,8 @@
 // names the group as a peer (messages.*), the older one as a channel (channels.*); the other is tried when the page does
 // not know the first. Exported as they are for the tests.
 
+const { pageFunctions } = require('./page-functions')
+
 /** a topic title as Telegram takes it: one line, at most 128 characters; '' when nothing is left */
 function topicName(title) {
     return String(title == null ? '' : title).replace(/\s+/g, ' ').trim().slice(0, 128)
@@ -92,6 +94,6 @@ const TOPIC_ERRORS = {
 }
 
 // the text put into a page script: the functions above, as they are
-const TOPIC_EDIT_HELPER = [topicName, madeTopicId, topicError, tgTopicEdit, tgTopicRights].map((f) => f.toString()).join('\n')
+const TOPIC_EDIT_HELPER = pageFunctions({ topicName, madeTopicId, topicError, tgTopicEdit, tgTopicRights })
 
 module.exports = { topicName, madeTopicId, topicError, tgTopicEdit, tgTopicRights, TOPIC_ERRORS, TOPIC_EDIT_HELPER }

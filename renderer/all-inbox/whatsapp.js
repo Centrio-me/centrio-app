@@ -5,6 +5,7 @@
 // time, author and ticks come from the store by the message's id. Page scripts are plain ES5 strings.
 
 // every chat is listed, so search finds any (3.8.3, as Telegram); only the freshest get avatars asked for
+const { pageFunctions } = require('./page-functions')
 const WA_CHATS = 150
 const WA_ALL_CHATS = 1500
 const WA_MESSAGES = 120
@@ -139,8 +140,7 @@ function __waFile(m, waitMs) {
         });
     });
 }
-${__waWave.toString()}
-// the reactions of a message from WhatsApp's own store: emoji, how many, yours (3.8.3)
+${pageFunctions({ __waWave })}// the reactions of a message from WhatsApp's own store: emoji, how many, yours (3.8.3)
 function __waReactions(C, m) {
     try {
         var agg = C.Reactions && (C.Reactions.get(m.id._serialized) || C.Reactions.get(m.id));
