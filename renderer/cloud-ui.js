@@ -537,7 +537,9 @@ function createCloudUiApi({
         section.classList.toggle('is-expired', state === 'expired')
         section.classList.toggle('is-none', state === 'none')
         document.getElementById('teamSubName').textContent =
-            tGet('cloud.teamTeamTitle', { name: org.orgName || '' }) + ' · ' + tGet('cloud.' + roleKey)
+            tGet('cloud.teamTeamTitle', { name: org.orgName || '' }) + ' · ' + tGet('cloud.' + roleKey) +
+            // TEAM Ultra (2026-12-08): the team's seats come with Centrio VPN.
+            (org.orgUltraUntil && Date.parse(org.orgUltraUntil) > Date.now() ? ' · TEAM Ultra' : '')
         document.getElementById('teamSubStatus').textContent = tGet({
             active: 'cloud.teamActive', expiring: 'cloud.teamExpiring', expired: 'cloud.teamExpired', none: 'cloud.teamNone'
         }[state] || 'cloud.teamNone', { date, days })

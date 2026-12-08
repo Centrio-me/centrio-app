@@ -18,6 +18,7 @@ const store = require('../services/store')
 const orgAssignedPartitions = require('../services/orgAssignedPartitions')
 const { encryptValue, decryptValue } = require('../services/secureStore')
 const log = require('electron-log')
+const { activeProUltraExpiry } = require('../../shared/vpn-default')
 
 const MANAGED_MESSENGER_URLS = ['https://web.telegram.org/k/', 'https://web.whatsapp.com/']
 
@@ -163,7 +164,10 @@ function registerVpnIpc ({ getMainWindow }) {
     }
     const savedAutostartDisabled = store.get('vpnManagedAutostartDisabled', [])
     const autostartDisabled = new Set(Array.isArray(savedAutostartDisabled) ? savedAutostartDisabled : [])
-    const usesTeamSettings = user => user?.plan === 'TEAM' || Boolean(user?.orgSummary?.orgId)
+    // TEAM Ultra (2026-12-08): the team pays Centrio VPN for its employees, so it starts for them like for PRO Ultra.
+    // Other teams keep the owner's settings (and the owner's own shared VPN always wins: it sets vpnActiveLink).
+    const teamUltra = user => Boolean(user?.orgSummary?.orgId) && activeProUltraExpiry(user?.proUltra) > 0
+    const usesTeamSettings = user => (user?.plan === 'TEAM' || Boolean(user?.orgSummary?.orgId)) && !teamUltra(user)
     const managedAccountId = () => store.get('cloud.user', null)?.id
 
     function setAutostartDisabled(owner, disabled) {
