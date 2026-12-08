@@ -1503,7 +1503,7 @@ const maxD = maxData({ IMAGE_HELPER })
 const maxByData = {
     ...max, ...maxD.actions, data: maxD, legacy: max,
     contextEdit: false, REPLY: undefined, REPLY_POINT: undefined, MENU_ITEM: undefined, DELETE_CONFIRM: undefined, REACT_PICK: undefined,
-    REACTIONS_LIST: undefined, TRANSCRIBE: undefined, INFO: undefined, BOTTOM: undefined, EDITING: undefined, CANCEL_EDIT: undefined, OLDER: undefined
+    REACTIONS_LIST: undefined, INFO: undefined, BOTTOM: undefined, EDITING: undefined, CANCEL_EDIT: undefined, OLDER: undefined
 }
 const CHAT_ADAPTERS = { telegram, max: maxByData, whatsapp: { ...whatsappChat({ AVATAR_HELPER, IMAGE_HELPER }), data: whatsappData({ IMAGE_HELPER }) }, vk: { ...vkChat(), data: vkData() }, instagram: instagramChat() }
 

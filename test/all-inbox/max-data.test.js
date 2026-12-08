@@ -10,6 +10,7 @@ const ME = 1001, OLEG = 2002, BIG = '115623648203093036'
 
 function fakeMax({ chats, history = [] } = {}) {
     const asked = []
+    const words = { asks: 0 }
     const listeners = []
     class WebSocket {
         constructor() { this.url = 'wss://api.oneme.ru/websocket'; this.readyState = 1 }
@@ -27,6 +28,7 @@ function fakeMax({ chats, history = [] } = {}) {
                 32: (p) => ({ contacts: p.contactIds.map((id) => ({ id, names: id === OLEG ? [{ name: 'Олег Т', type: 'ONEME' }] : [{ firstName: 'Анна', type: 'ONEME' }, { name: 'Аня', type: 'CUSTOM' }] })) }),
                 49: () => ({ messages: history }),
                 64: () => ({ message: { id: 1 } }),
+                202: () => (++words.asks > 1 ? { transcription: 'привет всем', transcriptionStatus: 1 } : { transcriptionStatus: 0 }),
                 67: () => ({ message: {} }), 66: () => ({}), 178: () => ({ reactionInfo: {} }), 179: () => ({}), 50: () => ({})
             })[f.opcode]
             const body = ctx.__mxPack(answer ? answer(f.payload) : { error: 'unknown' })
@@ -106,4 +108,14 @@ test('max data: edit, delete and reactions go by MAX\'s message id', async () =>
     assert.equal(await f.run(peer(mx.REACT(BIG, '🔥'))), true)
     assert.deepEqual(f.asked.find((a) => a.opcode === 178).payload, { chatId: 77, messageId: BIG, reaction: { reactionType: 'EMOJI', id: '🔥' } })
     assert.equal(await f.run(peer(mx.EDIT('404', 'x', []))), false)
+})
+
+test('max data: the words of a voice message, asked again while MAX is still working on them', async () => {
+    const f = fakeMax({ history: [msg(BIG, { text: '', attaches: [{ _type: 'AUDIO', audioId: 555, duration: 3000, url: 'https://x' }] })] })
+    await f.run(mx.data.HISTORY('Олег Т'))
+    const peer = (code) => `(function () { window.__ciPeerOverride = "Олег Т"; try { return ${code}; } finally { window.__ciPeerOverride = 0; } })()`
+    assert.equal(await f.run(peer(mx.TRANSCRIBE(BIG))), 'привет всем')
+    const asks = f.asked.filter((a) => a.opcode === 202)
+    assert.equal(asks.length, 2)
+    assert.deepEqual(asks[0].payload, { chatId: 77, messageId: BIG, mediaId: 555 })
 })

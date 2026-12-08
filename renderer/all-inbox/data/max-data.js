@@ -26,6 +26,8 @@ var __mxd = window.__ciMxData || (window.__ciMxData = { chats: {}, people: {}, m
     var st = window.__ciMx || (window.__ciMx = { ws: null, seq: 60000, wait: {}, news: 0, hooked: false });
     st.onNews = function (f) {
         var p = f.payload || {}, id = p.chatId != null ? p.chatId : (p.message && p.message.chatId);
+        // the words of a voice or round message, when MAX sends them later (its answer said «processing»)
+        if (p.transcription != null && p.messageId != null) (__mxd.words || (__mxd.words = {}))[String(p.messageId)] = { text: String(p.transcription || ''), status: p.transcriptionStatus };
         if (id != null && __mxd.hist[id]) __mxd.hist[id].stale = true;
         else for (var k in __mxd.hist) __mxd.hist[k].stale = true;
         if (f.opcode === 128 || f.opcode === 135) __mxd.listAt = 0;
@@ -393,6 +395,27 @@ function maxData({ IMAGE_HELPER }) {
                     return !!(r && !r.error);
                 });`),
             REACTIONS: REACTIONS,
+            // the words of a voice or round message, as MAX's own «Aa» asks for them (its client asks again every 2 s, up
+            // to 5 times, while MAX says it is still working; 3 = the media is not ready yet). Opcode 202, as MAX's clients use it.
+            TRANSCRIBE: (id) => forMessage(`
+                var m = __mxdFind(chatId, ${JSON.stringify(String(id))});
+                if (!m) return null;
+                var src = m.link && m.link.type === 'FORWARD' && m.link.message ? m.link.message : m;
+                var a = (src.attaches || []).filter(function (x) { return x._type === 'AUDIO' || x._type === 'VIDEO'; })[0];
+                var mediaId = a && (a.audioId || a.videoId || a.id);
+                if (!mediaId) return null;
+                var mid = String(src.id || m.id), words = __mxd.words || (__mxd.words = {});
+                function ask(n) {
+                    var heard = words[mid];
+                    if (heard && heard.status === 1) return Promise.resolve(heard.text || null);
+                    if (heard && heard.status === 2) return Promise.resolve(null);
+                    return __mxAsk(202, { chatId: __mxdI64(chatId), messageId: __mxdI64(mid), mediaId: __mxdI64(mediaId) }, 10000).then(function (r) {
+                        if (r && r.transcription) return String(r.transcription).slice(0, 4000);
+                        if (!r || r.error || r.transcriptionStatus === 2 || n >= 7) return (words[mid] && words[mid].text) || null;
+                        return new Promise(function (res) { setTimeout(res, 2000); }).then(function () { return ask(n + 1); });
+                    });
+                }
+                return ask(0);`),
             // a voice message or a video: its file, from MAX's own address of it
             MEDIA: (id) => forMessage(`
                 var m = __mxdFind(chatId, ${JSON.stringify(String(id))});
