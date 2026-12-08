@@ -33,6 +33,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 const TAB_CHAT = {
     telegram: 'window.appImManager && appImManager.chat ? String(appImManager.chat.peerId) : ""',
+    max: '(function () { return location.pathname; })()',
+    vk: '(function () { return location.pathname; })()',
     whatsapp: `(function () { try { if (!window.__ciWaReady && !document.querySelector('#pane-side, #main')) return ''; var C = window.require('WAWebCollections'); var a = C && C.Chat.getActive ? C.Chat.getActive() : null; return a && a.id ? String(a.id._serialized || '') : ''; } catch (e) { return ''; } })()`
 }
 
@@ -58,7 +60,8 @@ const TAB_CHAT = {
     out.listRows = rows.length
     out.perService = rows.reduce((a, r) => { a[r.service] = (a[r.service] || 0) + 1; return a }, {})
     out.chats = []
-    for (const service of ['telegram', 'whatsapp']) {
+    const only = (process.env.SERVICES || 'telegram,whatsapp,max,vk').split(',')
+    for (const service of only) {
         const picks = rows.filter((r) => r.service === service && !r.unread).slice(1, 3)
         for (const pick of picks) {
             const tabChat = (code) => s.run(`document.getElementById('webview-${pick.mid}').executeJavaScript(${JSON.stringify(code)})`)
