@@ -119,3 +119,16 @@ test('max data: the words of a voice message, asked again while MAX is still wor
     assert.equal(asks.length, 2)
     assert.deepEqual(asks[0].payload, { chatId: 77, messageId: BIG, mediaId: 555 })
 })
+
+test('max data: a photo already shown stays when MAX gives it a new address (no «Фото загружается…» blinking)', async () => {
+    const f = fakeMax({ history: [msg(900, { text: '', attaches: [{ _type: 'PHOTO', baseUrl: 'https://i.oneme.ru/i?r=new-signature', width: 10, height: 10 }] })] })
+    let fetched = 0
+    f.ctx.fetch = async () => { fetched++; return { ok: false } }
+    // the picture as the last read of the history brought it, under the address MAX gave then
+    f.ctx.window.__centrioInboxImages = { 'mx:900': { src: 'https://i.oneme.ru/i?r=old-signature', data: 'data:image/jpeg;base64,AAAA', busy: false, tries: 1 } }
+    const r = await f.run(mx.data.HISTORY('Олег Т'))
+    const photo = r.messages.find((m) => m.id === '900')
+    assert.equal(photo.kind, 'photo')
+    assert.equal(photo.media, 'data:image/jpeg;base64,AAAA')
+    assert.equal(fetched, 0)
+})

@@ -119,6 +119,18 @@ function __mxdFind(chatId, id) {
     for (var i = 0; i < list.length; i++) if (String(list[i].id) === String(id)) return list[i];
     return null;
 }
+// a picture of a message, kept by the message (not by its address): MAX gives the same photo a new signed address each
+// time the history is asked again (after every news of the chat, typing too), and the picture already shown was
+// dropped and loaded anew — «пропал — подгрузился — пропал» (Oleg, 3.17.0). A picture that failed keeps its tries.
+function __mxdPic(key, url) {
+    var had = __ciImg[key];
+    if (had && had.data) return had.data;
+    if (had && had.busy) return '';
+    if (had && url && had.src !== url) had.src = url;
+    if (url) __ciFetchPicture(key, url);
+    var now = __ciImg[key];
+    return now && now.data || '';
+}
 function __mxdI64(id) { return /^-?[0-9]+$/.test(String(id)) ? (String(id).length > 15 ? { i64: String(id) } : Number(id)) : id; }
 function __mxdData(blob, name, cap) {
     if (!blob || !blob.size || blob.size > cap) return Promise.resolve(null);
@@ -206,7 +218,7 @@ function __mxdBuild(chatId, h) {
         var kind = 'text', media = '', mediaW = 0, mediaH = 0, name = '', size = '', duration = '', wave = null, round = false, phone = '', webpage = null, picture = '', poll = null, grid = null;
         if (photos.length === 1) {
             kind = 'photo'; mediaW = photos[0].width || 0; mediaH = photos[0].height || 0;
-            __ciFetchPicture('mx:' + m.id, photos[0].baseUrl); media = __ciImg['mx:' + m.id] && __ciImg['mx:' + m.id].data || '';
+            media = __mxdPic('mx:' + m.id, photos[0].baseUrl);
             picture = 'mx:' + m.id;
         } else if (photos.length > 1) {
             kind = 'photo';
@@ -216,8 +228,8 @@ function __mxdBuild(chatId, h) {
             rows.forEach(function (row, ri) {
                 row.forEach(function (p, ci) {
                     var pk = 'mx:' + m.id + ':' + p.photoId;
-                    __ciFetchPicture(pk, p.baseUrl);
-                    grid.push({ key: 'm' + m.id + '_' + p.photoId, src: __ciImg[pk] && __ciImg[pk].data || '', picture: pk, x: ci / row.length, y: ri / rows.length, w: 1 / row.length, h: 1 / rows.length, ratio: 1, video: false, duration: '', mid: String(m.id) });
+                    var pd = __mxdPic(pk, p.baseUrl);
+                    grid.push({ key: 'm' + m.id + '_' + p.photoId, src: pd, picture: pk, x: ci / row.length, y: ri / rows.length, w: 1 / row.length, h: 1 / rows.length, ratio: 1, video: false, duration: '', mid: String(m.id) });
                 });
             });
         } else if (first) {
@@ -225,10 +237,10 @@ function __mxdBuild(chatId, h) {
             if (t === 'VIDEO') {
                 kind = 'video'; mediaW = first.width || 0; mediaH = first.height || 0; duration = __mxdDur(first.duration);
                 round = first.videoType === 1 || (first.width && first.width === first.height && first.videoType != null && first.videoType !== 0);
-                if (first.thumbnail) { __ciFetchPicture('mx:' + m.id, first.thumbnail); media = __ciImg['mx:' + m.id] && __ciImg['mx:' + m.id].data || ''; }
+                if (first.thumbnail) media = __mxdPic('mx:' + m.id, first.thumbnail);
             } else if (t === 'AUDIO') { kind = 'voice'; duration = __mxdDur(first.duration); wave = __mxdWave(first.wave); }
             else if (t === 'FILE') { kind = 'file'; name = first.name || 'Файл'; size = __mxdSize(first.size); }
-            else if (t === 'STICKER') { kind = 'sticker'; if (first.url) { __ciFetchPicture('mx:' + m.id, first.url); media = __ciImg['mx:' + m.id] && __ciImg['mx:' + m.id].data || ''; } }
+            else if (t === 'STICKER') { kind = 'sticker'; if (first.url) media = __mxdPic('mx:' + m.id, first.url); }
             else if (t === 'CONTACT') { kind = 'contact'; name = first.name || [first.firstName, first.lastName].filter(Boolean).join(' ') || 'Контакт'; phone = first.phone ? String(first.phone) : ''; }
             else if (t === 'SHARE') { webpage = { url: first.url || '', site: '', title: first.title || '', text: String(first.description || '').slice(0, 300), image: '' }; if (!text) text = first.url || ''; }
             else if (t === 'POLL') { kind = 'text'; text = text || ('📊 ' + String(first.title || first.question || 'Опрос')); }
@@ -243,7 +255,7 @@ function __mxdBuild(chatId, h) {
         if (gk !== lastGroupKey) { groupN++; lastGroupKey = gk; }
         var author = group && !isOut ? who(m.sender) : null;
         var avatar = '';
-        if (author && author.baseUrl) { __ciFetchPicture('mxa:' + m.sender, author.baseUrl); avatar = __ciImg['mxa:' + m.sender] && __ciImg['mxa:' + m.sender].data || ''; }
+        if (author && author.baseUrl) avatar = __mxdPic('mxa:' + m.sender, author.baseUrl);
         out.push({
             id: String(m.id),
             at: m.time || 0,
