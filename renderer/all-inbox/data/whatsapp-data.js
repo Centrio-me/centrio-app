@@ -150,7 +150,8 @@ function whatsappData({ IMAGE_HELPER }) {
         dropped: dropped,
         held: all.length,
         atEnd: true,
-        picturesLoading: (window.__ciWaFullBusy || 0) > 0 || (function () { var all = window.__centrioInboxImages || {}; for (var k in all) if (all[k] && all[k].busy) return true; return false; })(),
+        // messages or pictures on their way: Centrio reads again soon
+        picturesLoading: st.busy || (window.__ciWaFullBusy || 0) > 0 || (function () { var all = window.__centrioInboxImages || {}; for (var k in all) if (all[k] && all[k].busy) return true; return false; })(),
         atStart: !!ls.noEarlierMsgs && list.length >= all.filter(function (m) { return m && m.type !== 'album'; }).length
     };
     function __waEvent(m) {

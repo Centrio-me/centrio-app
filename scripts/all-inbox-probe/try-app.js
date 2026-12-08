@@ -62,7 +62,8 @@ const TAB_CHAT = {
     out.chats = []
     const only = (process.env.SERVICES || 'telegram,whatsapp,max,vk').split(',')
     for (const service of only) {
-        const picks = rows.filter((r) => r.service === service && !r.unread).slice(1, 3)
+        const quiet = rows.filter((r) => r.service === service && !r.unread)
+        const picks = quiet.length >= 3 ? quiet.slice(1, 3) : quiet.slice(0, 2)
         for (const pick of picks) {
             const tabChat = (code) => s.run(`document.getElementById('webview-${pick.mid}').executeJavaScript(${JSON.stringify(code)})`)
             const before = await tabChat(TAB_CHAT[service])

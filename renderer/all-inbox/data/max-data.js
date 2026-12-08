@@ -31,24 +31,30 @@ var __mxd = window.__ciMxData || (window.__ciMxData = { chats: {}, people: {}, m
         if (f.opcode === 128 || f.opcode === 135) __mxd.listAt = 0;
     };
 })();
-function __mxdName(p) {
-    if (!p) return '';
-    var ns = p.names || [], pick = null;
-    for (var i = 0; i < ns.length; i++) if (ns[i] && ns[i].type === 'CUSTOM') { pick = ns[i]; break; }
-    pick = pick || ns[0];
-    return pick ? String(pick.name || [pick.firstName, pick.lastName].filter(Boolean).join(' ') || '') : '';
+// every way MAX may write a person's name: the name saved for them first (as MAX's list shows it), each as «name» and as
+// «first last» (MAX's list showed the full saved name where «name» held only the first one, 2026-12-08)
+function __mxdNames(p) {
+    var ns = (p && p.names || []).slice().sort(function (a, b) { return (b && b.type === 'CUSTOM' ? 1 : 0) - (a && a.type === 'CUSTOM' ? 1 : 0); });
+    var out = [];
+    ns.forEach(function (n) {
+        if (!n) return;
+        [[n.firstName, n.lastName].filter(Boolean).join(' '), n.name, n.firstName].forEach(function (v) { v = String(v || '').replace(/\s+/g, ' ').trim(); if (v && out.indexOf(v) < 0) out.push(v); });
+    });
+    return out;
 }
+function __mxdName(p) { return __mxdNames(p)[0] || ''; }
 function __mxdOther(c) {
     var ids = Object.keys(c.participants || {});
     for (var i = 0; i < ids.length; i++) if (ids[i] !== __mxd.me) return ids[i];
     return __mxd.me;
 }
-function __mxdTitleOf(c) {
-    if (c.type !== 'DIALOG') return String(c.title || '');
+function __mxdTitlesOf(c) {
+    if (c.type !== 'DIALOG') return [String(c.title || '').replace(/\s+/g, ' ').trim()];
     var other = __mxdOther(c);
-    if (other === __mxd.me) return 'Избранное';
-    return __mxdName(__mxd.people[other]);
+    if (other === __mxd.me) return ['Избранное'];
+    return __mxdNames(__mxd.people[other]);
 }
+function __mxdTitleOf(c) { return __mxdTitlesOf(c)[0] || ''; }
 // names of people not known yet: asked in the background, the next read has them
 function __mxdPeople(ids) {
     var want = [];
@@ -86,7 +92,9 @@ function __mxdList(force) {
         if (!__mxd.me) { var mine = Object.keys(seen).filter(function (id) { return seen[id] === dialogs.length; }); if (mine.length === 1 || dialogs.length > 1) __mxd.me = mine[0] || ''; }
         return __mxdPeople(dialogs.map(__mxdOther)).then(function () {
             var titles = {};
-            for (var id in __mxd.chats) { var t = __mxdTitleOf(__mxd.chats[id]); if (t && !(t in titles)) titles[t] = __mxd.chats[id].id; }
+            // the newest chats first: a name two chats share goes to the one higher in MAX's list
+            var ids = Object.keys(__mxd.chats).sort(function (a, b) { return (__mxd.chats[b].lastEventTime || 0) - (__mxd.chats[a].lastEventTime || 0); });
+            ids.forEach(function (id) { __mxdTitlesOf(__mxd.chats[id]).forEach(function (t) { if (t && !(t in titles)) titles[t] = __mxd.chats[id].id; }); });
             __mxd.titles = titles;
             __mxd.listAt = Date.now();
             return true;
@@ -99,6 +107,7 @@ function __mxdChatId(key) {
     if (typeof key === 'number') return Promise.resolve(key);
     key = String(key || '');
     if (/^-?[0-9]+$/.test(key)) return Promise.resolve(Number(key));
+    key = key.replace(/\s+/g, ' ').trim();
     if (__mxd.titles[key] != null) return Promise.resolve(__mxd.titles[key]);
     return __mxdList(Date.now() - __mxd.listAt > 10000).then(function () { return __mxd.titles[key] != null ? __mxd.titles[key] : null; });
 }
@@ -349,7 +358,9 @@ function maxData({ IMAGE_HELPER }) {
             var m0 = /^\\/(-?[0-9]+)$/.exec(location.pathname);
             if (!m0) return '';
             var id = Number(m0[1]), c = __mxd.chats[String(id)];
-            return c ? __mxdTitleOf(c) : '';
+            // the name Centrio's list gives this chat, if it is one of the ways MAX writes it
+            var titles = c ? __mxdTitlesOf(c) : [], want = window.__ciPeerOverride;
+            return want && titles.indexOf(String(want)) >= 0 ? String(want) : (titles[0] || '');
         })()`,
         // message actions of the chat being read, by MAX's message id
         actions: {
