@@ -499,7 +499,8 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         // 4.0: the messenger's own sending, to the chat by its id — nothing is typed into the tab
         if (isData(cur)) {
             // Telegram takes our marks as its entities; WhatsApp's text already carries its own marks (send())
-            const { text: plain, entities } = cur.service === 'telegram' ? entitiesOf(text) : { text, entities: [] }
+            // VK has no marks: its text goes without them
+            const { text: plain, entities } = cur.service === 'telegram' ? entitiesOf(text) : cur.service === 'vk' ? { text: entitiesOf(text).text, entities: [] } : { text, entities: [] }
             const code = cur.adapter.data.SEND(cur.chat.key, plain, { replyTo: reply ? String(reply.id).split('+')[0] : '', entities })
             const sent = await withTimeout(w.executeJavaScript(code).catch(() => false), DATA_SEND_TIMEOUT_MS)
             if (sent === true) return true
