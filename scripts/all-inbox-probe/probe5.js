@@ -79,7 +79,7 @@ const MAX = `(async () => { ${SHAPE}
   const r = { frames: [] };
   const P = WebSocket.prototype, origSend = P.send;
   let sock = null, recording = false;
-  const note = (dir, d) => { if (!recording || r.frames.length >= 60) return; try { const f = frame(d); r.frames.push({ dir, cmd: f.cmd, seq: f.seq, opcode: f.opcode, flag: f.flag, len: f.len, err: f.decodeErr, shape: shape(f.payload, 4) }) } catch (e) { r.frames.push({ dir, err: err(e) }) } };
+  const note = (dir, d) => { if (!recording || r.frames.length >= 80) return; try { const f = frame(d); if (f.opcode === 132) { r.presence = (r.presence || 0) + 1; return } r.frames.push({ dir, cmd: f.cmd, seq: f.seq, opcode: f.opcode, flag: f.flag, len: f.len, err: f.decodeErr, shape: shape(f.payload, 5) }) } catch (e) { r.frames.push({ dir, err: err(e) }) } };
   P.send = function (d) { if (!sock && /oneme|max/.test(String(this.url))) sock = this; note('out', d); return origSend.apply(this, arguments) };
   const t0 = Date.now();
   while (!sock && Date.now() - t0 < 60000) await wait(300);
@@ -88,13 +88,13 @@ const MAX = `(async () => { ${SHAPE}
   sock.addEventListener('message', onMsg);
   // MAX is sent to another chat of its list, as its own links do, and back to where it was
   const home = location.pathname;
-  // only a chat with nothing unread: opening it must not read anything away
-  const unread = (a) => !!(a.closest('li, [role=listitem], [class*=item], [class*=Item]') || a).querySelector('[class*=unread], [class*=Unread], [class*=counter], [class*=Counter], [class*=badge], [class*=Badge]');
-  const links = Array.from(document.querySelectorAll('a[href]')).filter((a) => !unread(a)).map((a) => a.getAttribute('href')).filter((h) => /^\\/-?[0-9]+$/.test(h) && h !== home);
-  r.chatLinks = links.length;
+  // a chat of MAX's list with nothing unread (its round counter absent), opened with its own row button — opening it must
+  // not read anything away
+  const cells = Array.from(document.querySelectorAll('.scrollListContent > div.item button.cell')).filter((c) => !c.querySelector('.indicator .counter, .counter'));
+  r.chatCells = cells.length;
   const go = (path) => { const a = document.createElement('a'); a.href = path; a.style.display = 'none'; document.body.appendChild(a); a.click(); a.remove() };
   recording = true;
-  if (links[1]) { go(links[1]); await wait(15000) } else await wait(15000);
+  if (cells[1]) { cells[1].click(); await wait(2500); r.openedPath = /^\\/-?[0-9]+$/.test(location.pathname); await wait(12500) } else await wait(15000);
   recording = false;
   go(home === '/' || !/^\\/-?[0-9]+$/.test(home) ? '/' : home);
   r.wentBack = true;
@@ -117,7 +117,10 @@ const VK = `(async () => { ${SHAPE}
   if (!token) return r;
   const call = async (method, params) => { const body = new URLSearchParams({ ...params, v: v || '5.199', access_token: token }); const res = await of('https://' + r.host + '/method/' + method, { method: 'POST', body, credentials: 'include' }); return res.json() };
   try {
-    const conv = await call('messages.getConversations', { count: 1 });
+    let conv = await call('messages.getConversations', { count: 1 });
+    // VK's error says only what went wrong (a code and a sentence of VK's own), nothing of the person
+    if (conv && conv.error) { r.error1 = { code: conv.error.error_code, msg: String(conv.error.error_msg).slice(0, 120), paramNames: (conv.error.request_params || []).map((p) => p.key) } }
+    if (conv && conv.error) { conv = await call('messages.getConversations', { count: 1, extended: 1 }); if (conv && conv.error) r.error2 = { code: conv.error.error_code, msg: String(conv.error.error_msg).slice(0, 120) } }
     r.conversations = shape(conv, 5);
     const peer = conv && conv.response && conv.response.items && conv.response.items[0] && conv.response.items[0].conversation.peer.id;
     if (peer) { const h = await call('messages.getHistory', { peer_id: peer, count: 2, extended: 1 }); r.history = shape(h, 5) }
