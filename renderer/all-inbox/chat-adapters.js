@@ -10,6 +10,7 @@ const { AVATAR_HELPER } = require('./adapters')
 const { whatsappChat } = require('./whatsapp')
 const { whatsappData } = require('./data/whatsapp-data')
 const { vkChat, vkData } = require('./vk')
+const { maxData } = require('./data/max-data')
 const { instagramChat } = require('./instagram')
 const { visiblePoint } = require('../../shared/visible-point')
 const { textWithEmoji, topicTitleOf } = require('./tg-topic-row')
@@ -1496,7 +1497,15 @@ const max = {
 }
 
 // WhatsApp is read by the chat's id from its store too (4.0, data/whatsapp-data.js)
-const CHAT_ADAPTERS = { telegram, max, whatsapp: { ...whatsappChat({ AVATAR_HELPER, IMAGE_HELPER }), data: whatsappData({ IMAGE_HELPER }) }, vk: { ...vkChat(), data: vkData() }, instagram: instagramChat() }
+// 4.0: MAX read and written by its chat id through MAX's own server; the message actions go by MAX's message ids, the
+// menus and buttons of the tab are not used. A chat MAX's list does not know by its name falls back to the tab (legacy).
+const maxD = maxData({ IMAGE_HELPER })
+const maxByData = {
+    ...max, ...maxD.actions, data: maxD, legacy: max,
+    contextEdit: false, REPLY: undefined, REPLY_POINT: undefined, MENU_ITEM: undefined, DELETE_CONFIRM: undefined, REACT_PICK: undefined,
+    REACTIONS_LIST: undefined, TRANSCRIBE: undefined, INFO: undefined, BOTTOM: undefined, EDITING: undefined, CANCEL_EDIT: undefined, OLDER: undefined
+}
+const CHAT_ADAPTERS = { telegram, max: maxByData, whatsapp: { ...whatsappChat({ AVATAR_HELPER, IMAGE_HELPER }), data: whatsappData({ IMAGE_HELPER }) }, vk: { ...vkChat(), data: vkData() }, instagram: instagramChat() }
 
 const FULL_PICTURE_MAX = 1600
 

@@ -7,7 +7,7 @@ const assert = require('node:assert/strict')
 const vm = require('node:vm')
 const { chatAdapterFor } = require('../../renderer/all-inbox/chat-adapters')
 
-const max = chatAdapterFor('max')
+const max = chatAdapterFor('max').legacy
 
 function fakeEl(map = {}, props = {}) {
     return {

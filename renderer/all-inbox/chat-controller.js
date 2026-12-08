@@ -358,6 +358,15 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
     async function pollData(w, cur) {
         const data = await withTimeout(w.executeJavaScript(cur.script).catch(() => null), DATA_READ_TIMEOUT_MS)
         if (current !== cur) return
+        // a chat the messenger's data does not know (MAX knows its chats by id, Centrio's list by name): read from the tab
+        // as before — the tab is brought to it and read there
+        if (data && data.fallback === true && cur.adapter.legacy) {
+            cur.adapter = cur.adapter.legacy
+            cur.script = withImageMemo(cur.adapter.CHAT, newSession())
+            cur.openedAt = Date.now()
+            Promise.resolve(onReopen(cur.chat, 1)).catch(() => {})
+            return
+        }
         if (!data || !Array.isArray(data.messages)) {
             if (!cur.confirmed && Date.now() - cur.openedAt > DATA_STUCK_AFTER_MS) view.setStuck()
             return
@@ -500,7 +509,7 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         if (isData(cur)) {
             // Telegram takes our marks as its entities; WhatsApp's text already carries its own marks (send())
             // VK has no marks: its text goes without them
-            const { text: plain, entities } = cur.service === 'telegram' ? entitiesOf(text) : cur.service === 'vk' ? { text: entitiesOf(text).text, entities: [] } : { text, entities: [] }
+            const { text: plain, entities } = cur.service === 'telegram' || cur.service === 'max' ? entitiesOf(text) : cur.service === 'vk' ? { text: entitiesOf(text).text, entities: [] } : { text, entities: [] }
             const code = cur.adapter.data.SEND(cur.chat.key, plain, { replyTo: reply ? String(reply.id).split('+')[0] : '', entities })
             const sent = await withTimeout(w.executeJavaScript(code).catch(() => false), DATA_SEND_TIMEOUT_MS)
             if (sent === true) return true
@@ -661,7 +670,7 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         typingFor = cur.service
         // Telegram edits through its own call: plain words and their marks as its entities; MAX types them with its keys
         let entities = []
-        if (cur.service === 'telegram') ({ text, entities } = entitiesOf(text))
+        if (cur.service === 'telegram' || (cur.service === 'max' && isData(cur))) ({ text, entities } = entitiesOf(text))
         else if (!KEYED_FORMATTING.has(cur.service)) text = toMessenger(text, cur.service)
         if (!(await stillHere(w, cur))) return false
         const id = String(m.id).split('+')[0]

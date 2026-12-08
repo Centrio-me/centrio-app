@@ -39,7 +39,7 @@ test('the words of a voice message are not read twice as the message text', () =
     assert.ok(tg.CHAT.includes('.audio-transcribed-text'))
 })
 
-const max = chatAdapterFor('max')
+const max = chatAdapterFor('max').legacy
 
 test('MAX: the words of a voice or round message come from its own transcription button', () => {
     const code = max.TRANSCRIBE('m-123')

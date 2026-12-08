@@ -12,6 +12,7 @@ const { whatsappList } = require('./whatsapp')
 const { vkList } = require('./vk')
 const { instagramList } = require('./instagram')
 const { maxTitleOf } = require('./max-title')
+const { MAX_SOCKET } = require('./data/max-socket')
 
 const MAX_CHATS = 60
 // Telegram gives its whole dialog list; the freshest ones are enough for one screen of history
@@ -316,7 +317,9 @@ const max = {
     // MAX draws only the chats on screen and keeps no list anywhere else: the rows are remembered as they are seen,
     // and while the tab is not on screen its list is walked through now and then (scrolled down a screen at a time, then
     // back to where it was), so every chat gets on the list. New messages lift a chat to the top, where it is seen at once.
-    listScript: ({ sweep }) => `(function () {${AVATAR_HELPER}${MAX_TITLE_HELPER}${MAX_UNREAD_HELPER}
+    listScript: ({ sweep }) => `(function () {${AVATAR_HELPER}${MAX_TITLE_HELPER}${MAX_UNREAD_HELPER}${MAX_SOCKET}
+        // 4.0: MAX's socket is looked for from the first reading of its list, so a chat opens at once from its data
+        if (!window.__ciMx || !window.__ciMx.ws) __mxSock(true);
         function readCells() {
             var cells = document.querySelectorAll('.scrollListContent > div.item button.cell');
             var out = [], seen = {};

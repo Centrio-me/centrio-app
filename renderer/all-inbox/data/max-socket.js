@@ -92,7 +92,8 @@ function __mxBuild(seq, opcode, payload) {
 }
 // MAX's socket of the page, found the first time the page sends on it (it pings on its own; a focus of the page makes
 // it say so at once). One listener reads the answers to our asks and the server's news (a new message …).
-function __mxSock() {
+// quiet: only the hook is put in place (the list reading of MAX's tab does it early), MAX is not nudged
+function __mxSock(quiet) {
     var st = window.__ciMx || (window.__ciMx = { ws: null, seq: 60000, wait: {}, news: 0, hooked: false });
     if (st.ws && st.ws.readyState === 1) return st.ws;
     if (st.ws && st.ws.readyState > 1) st.ws = null;
@@ -113,7 +114,7 @@ function __mxSock() {
             return send0.apply(this, arguments);
         };
     }
-    try { window.dispatchEvent(new Event('blur')); window.dispatchEvent(new Event('focus')); } catch (e) {}
+    if (!quiet) try { window.dispatchEvent(new Event('blur')); window.dispatchEvent(new Event('focus')); } catch (e) {}
     return null;
 }
 // an ask of ours: its answer, or null after ms (no socket yet, no answer); an answer with an error gives {error}
