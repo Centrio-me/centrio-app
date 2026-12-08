@@ -476,6 +476,8 @@ function createCloudApi({
         for (const key of PROFILE_LOCAL_STORAGE_KEYS) {
             try { localStorage.removeItem(key) } catch {}
         }
+        // the team's work sign-ins on this computer end with a sign-out the person chose (renderer/org-team.js)
+        if (userId) { try { localStorage.setItem('centrio-team-signed-out', String(userId)) } catch {} }
         await invokeIpc('profile:sign-out', userId, pushed)
     }
 
