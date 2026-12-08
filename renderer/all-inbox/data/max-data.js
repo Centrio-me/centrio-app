@@ -412,10 +412,11 @@ function maxData({ IMAGE_HELPER }) {
                 var h = __mxd.hist[chatId]; if (h) h.stale = true;
                 return !!(r && !r.error);
             });`),
-        // photos and files sent by MAX's own uploads (80 photo, 87 file, as its clients do), then one message with all of
-        // them and the words: nothing is typed or dropped into the tab. Everything is uploaded before anything is sent, so a
-        // failure sends nothing ('failed': Centrio may try the tab's way); a message whose answer was lost says 'unsure' and
-        // is not sent again (it may have gone)
+        // photos and files sent by MAX's own uploads (80 photo, 87 file, as its clients do): nothing is typed or dropped into
+        // the tab. Photos side by side go as one message; a file always goes as a message of its own — MAX refuses a message
+        // with two files, or a file and a photo («proto.payload», checked live 2026-12-08). The words and the answer go with
+        // the first. Everything is uploaded before anything is sent, so a failed upload sends nothing ('failed': Centrio may
+        // try the tab's way); once one message went, a later failure says 'unsure' and nothing is sent again
         SEND_FILES: (key, files, caption, asFile, replyTo) => forChat(key, `
             var files = ${JSON.stringify(files || [])}, caption = ${JSON.stringify(String(caption || ''))}, asDoc = ${asFile ? 'true' : 'false'};
             var reply = ${JSON.stringify(String(replyTo || ''))};
@@ -436,10 +437,17 @@ function maxData({ IMAGE_HELPER }) {
                     });
                 });
             }
-            function file(f) {
+            // two asks for a file's address one right after the other: MAX answered the second with nothing (live 2026-12-08)
+            function fileUrl(n) {
                 return __mxAsk(87, { count: 1 }, 10000).then(function (r) {
                     var info = r && r.info && r.info[0];
-                    if (!info || !info.url || info.fileId == null) throw new Error('file url');
+                    if (info && info.url && info.fileId != null) return info;
+                    if (n < 4) return sleep(1500 * (n + 1)).then(function () { return fileUrl(n + 1); });
+                    throw new Error('file url');
+                });
+            }
+            function file(f) {
+                return fileUrl(0).then(function (info) {
                     var b = blobOf(f);
                     return fetch(info.url, { method: 'POST', headers: { 'Content-Disposition': 'attachment; filename=' + encodeURIComponent(f.name || 'file'), 'Content-Range': '0-' + (b.size - 1) + '/' + b.size }, body: b }).then(function (res) {
                         if (!res.ok) throw new Error('file upload ' + res.status);
@@ -453,18 +461,37 @@ function maxData({ IMAGE_HELPER }) {
             var attaches = [], chain = Promise.resolve();
             files.forEach(function (f) { chain = chain.then(function () { return (!asDoc && /^image\\/(jpeg|png|gif|webp|bmp)$/.test(f.mime) ? photo(f) : file(f)).then(function (a) { attaches.push(a); }); }); });
             return chain.then(function () {
-                var cid = Math.max(Date.now(), (window.__ciMxCid || 0) + 1); window.__ciMxCid = cid;
-                var message = { text: caption, cid: cid, elements: [], attaches: attaches };
-                if (reply) message.link = { type: 'REPLY', messageId: __mxdI64(reply) };
-                function send(n) {
-                    return __mxAsk(64, { chatId: __mxdI64(chatId), message: message, notify: true }, 20000).then(function (r) {
-                        if (r && r.error && /not.ready/i.test(r.error) && n < 15) return sleep(2000).then(function () { return send(n + 1); });
-                        var h = __mxd.hist[chatId]; if (h) h.stale = true;
-                        if (r === null) return 'unsure';
-                        return r && !r.error ? true : 'failed';
+                // photos in a row share a message (up to 10, as an album); each file is a message of its own
+                var groups = [];
+                attaches.forEach(function (a) {
+                    var last = groups[groups.length - 1];
+                    if (a._type === 'PHOTO' && last && last[0]._type === 'PHOTO' && last.length < 10) last.push(a);
+                    else groups.push([a]);
+                });
+                function sendOne(list, first) {
+                    var cid = Math.max(Date.now(), (window.__ciMxCid || 0) + 1); window.__ciMxCid = cid;
+                    var message = { text: first ? caption : '', cid: cid, elements: [], attaches: list };
+                    if (first && reply) message.link = { type: 'REPLY', messageId: __mxdI64(reply) };
+                    function send(n) {
+                        return __mxAsk(64, { chatId: __mxdI64(chatId), message: message, notify: true }, 20000).then(function (r) {
+                            if (r && r.error && /not.ready/i.test(r.error) && n < 15) return sleep(2000).then(function () { return send(n + 1); });
+                            if (r === null) return 'unsure';
+                            if (r && r.error) { window.__ciMxErr = { at: Date.now(), e: 'send: ' + String(r.error).slice(0, 100) }; return 'failed'; }
+                            return true;
+                        });
+                    }
+                    return send(0);
+                }
+                var sent = 0;
+                function next(i) {
+                    if (i >= groups.length) return true;
+                    return sendOne(groups[i], i === 0).then(function (r) {
+                        if (r !== true) return sent ? 'unsure' : r;
+                        sent++;
+                        return next(i + 1);
                     });
                 }
-                return send(0);
+                return next(0).then(function (r) { var h = __mxd.hist[chatId]; if (h) h.stale = true; return r; });
             }, function (e) { window.__ciMxErr = { at: Date.now(), e: String(e && e.message || e).slice(0, 120) }; return 'failed'; });`),
         TAB_CHAT: `(function () {${MAX_SOCKET}${MAX_DATA_HELPER}
             var m0 = /^\\/(-?[0-9]+)$/.exec(location.pathname);

@@ -25,11 +25,20 @@ function fakeTelegram({ peers, history, dialog = {}, canSend = true, topics = []
             reloadMessages: async () => [],
             canSendToPeer: async () => canSend,
             sendText: async (o) => { calls.sendText.push(o) },
-            sendFile: async (o) => { if (o.file.name === 'bad.bin') throw new Error('no'); calls.sendFile.push({ ...o, file: o.file.name, type: o.file.type }) },
+            sendFile: async (o) => {
+                if (o.file.name === 'bad.bin') throw new Error('no')
+                const mid = 0.001 * (calls.sendFile.length + 1)
+                calls.sendFile.push({ ...o, file: o.file.name, type: o.file.type })
+                // Telegram says later whether it went; a photo it does not take as a photo fails
+                setTimeout(() => emit(o.file.name === 'odd.png' && o.isMedia ? 'message_error' : 'message_sent', { tempId: mid }), 5)
+                return { message: { mid } }
+            },
             readHistory: async (o) => { calls.readHistory.push(o) }
         }
     }
-    const window = { rootScope: { managers, myId: ME } }
+    const handlers = {}
+    const emit = (name, e) => (handlers[name] || []).forEach((h) => h(e))
+    const window = { rootScope: { managers, myId: ME, addEventListener: (n, h) => (handlers[n] = handlers[n] || []).push(h), removeEventListener: (n, h) => { handlers[n] = (handlers[n] || []).filter((x) => x !== h) } } }
     window.window = window
     const ctx = vm.createContext({ ...window, window, Promise, Date, Math, String, Number, Array, Object, JSON, setTimeout })
     // copied out of the page realm, as executeJavaScript does
@@ -163,6 +172,10 @@ test('telegram data: photos and files go through Telegram\'s own sending of file
     // nothing went: 'failed'; something went: 'unsure'
     assert.equal(await tg.run(SEND_FILES(USER, [{ name: 'bad.bin', mime: 'x/y', data: 'AA==' }], '', false, '')), 'failed')
     assert.equal(await tg.run(SEND_FILES(USER, [files[1], { name: 'bad.bin', mime: 'x/y', data: 'AA==' }], '', false, '')), 'unsure')
+    // a photo Telegram refuses as a photo goes again as a file
+    const before = tg.calls.sendFile.length
+    assert.equal(await tg.run(SEND_FILES(USER, [{ name: 'odd.png', mime: 'image/png', data: 'AAAA' }], '', false, '')), true)
+    assert.deepEqual(tg.calls.sendFile.slice(before).map((o) => o.isMedia), [true, false])
 })
 
 test('a group with topics: one topic is read on its own, the topic\'s first message is not an answer, and what is sent goes there', async () => {

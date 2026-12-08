@@ -165,7 +165,7 @@ test('max data: one message of an unknown shape is left out, the chat still show
     assert.deepEqual(r.messages.map((m) => m.id), ['1', '3'])
 })
 
-test('max data: photos and files go by MAX\'s own uploads, then one message with all of them', async () => {
+test('max data: photos and files go by MAX\'s own uploads; photos share a message, each file is one of its own', async () => {
     const f = fakeMax()
     const posted = []
     Object.assign(f.ctx, { atob: (b) => Buffer.from(b, 'base64').toString('binary'), Blob: class { constructor(parts, o) { this.size = parts[0].length; this.type = o.type } }, FormData: class { append(k, v, n) { this.k = k; this.n = n } } })
@@ -175,14 +175,19 @@ test('max data: photos and files go by MAX\'s own uploads, then one message with
         setTimeout(() => f.push(136, { fileId: 55 }), 5)
         return { ok: true }
     }
-    const files = [{ name: 'a.png', mime: 'image/png', data: 'AAAA' }, { name: 'b.pdf', mime: 'application/pdf', data: 'AAAA' }]
+    const files = [{ name: 'a.png', mime: 'image/png', data: 'AAAA' }, { name: 'c.jpg', mime: 'image/jpeg', data: 'AAAA' }, { name: 'b.pdf', mime: 'application/pdf', data: 'AAAA' }]
     assert.equal(await f.run(mx.data.SEND_FILES('Олег Т', files, 'смотри', false, BIG)), true)
-    assert.deepEqual(posted.map((p) => p.field || p.range), ['file', '0-2/3'])
-    const s = f.asked.find((a) => a.opcode === 64).payload
-    assert.equal(s.chatId, 77)
-    assert.equal(s.message.text, 'смотри')
-    assert.deepEqual(s.message.attaches, [{ _type: 'PHOTO', photoToken: 'ph-tok' }, { _type: 'FILE', fileId: 55 }])
-    assert.deepEqual(s.message.link, { type: 'REPLY', messageId: BIG })
+    assert.deepEqual(posted.map((p) => p.field || p.range), ['file', 'file', '0-2/3'])
+    const sends = f.asked.filter((a) => a.opcode === 64).map((a) => a.payload)
+    assert.equal(sends.length, 2)
+    assert.equal(sends[0].chatId, 77)
+    assert.equal(sends[0].message.text, 'смотри')
+    assert.deepEqual(sends[0].message.attaches, [{ _type: 'PHOTO', photoToken: 'ph-tok' }, { _type: 'PHOTO', photoToken: 'ph-tok' }])
+    assert.deepEqual(sends[0].message.link, { type: 'REPLY', messageId: BIG })
+    // the file goes alone, without the words and the answer
+    assert.equal(sends[1].message.text, '')
+    assert.deepEqual(sends[1].message.attaches, [{ _type: 'FILE', fileId: 55 }])
+    assert.equal(sends[1].message.link, undefined)
 })
 
 test('max data: a failed upload sends nothing and says so (the tab\'s way may be tried)', async () => {

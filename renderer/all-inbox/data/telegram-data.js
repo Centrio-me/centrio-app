@@ -20,6 +20,9 @@ const PICTURE_GIVE_UP_MS = 20000
 // the size a photo is shown at in the feed (its largest side) — the full one is asked on a click
 const FEED_PICTURE_PX = 640
 const AVATAR_PX = 96
+// how long one file is waited for before the next is sent (a big one goes on uploading in Telegram by itself)
+const FILE_WAIT_MS = 45000
+const FILES_WAIT_MS = 100000
 
 // what every script here shares: the store, the cache of one chat, names, pictures and the reading of one message
 const DATA_HELPER = `
@@ -474,21 +477,42 @@ function SEND_FILES(peerId, files, caption, asFile, replyTo, threadId = 0) {
     if (!${pid} || !files.length) return 'failed';
     function fileOf(f) { var bin = atob(f.data), bytes = new Uint8Array(bin.length); for (var k = 0; k < bin.length; k++) bytes[k] = bin.charCodeAt(k); return new File([bytes], f.name || 'file', { type: f.mime || 'application/octet-stream' }); }
     function size(file) { return createImageBitmap(file).then(function (b) { var d = { w: b.width, h: b.height }; if (b.close) b.close(); return d; }, function () { return null; }); }
-    var chain = Promise.resolve(), sent = 0;
-    files.forEach(function (f, i) {
-        chain = chain.then(function () {
-            var file = fileOf(f), photo = !asDoc && /^image\\/(jpeg|png|webp)$/.test(file.type);
-            return (photo ? size(file) : Promise.resolve(null)).then(function (d) {
-                var o = { peerId: ${pid}, file: file, isMedia: !!(photo && d) };
-                if (photo && d) { o.width = d.w; o.height = d.h; o.objectURL = URL.createObjectURL(file); }
-                if (i === 0 && caption) o.caption = caption;
-                if (i === 0 && reply) o.replyToMsgId = reply;
-                if (${tid}) o.threadId = ${tid};
-                return Promise.resolve(M.appMessagesManager.sendFile(o)).then(function () { sent++; });
+    function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+    // sendFile answers at once, before the upload: each file is waited for until Telegram says it went (message_sent) or
+    // failed (message_error), so the files come in their order and a failure is known (live 2026-12-08: the caption's photo
+    // came last, the second send overtook the first, and «sent» was said before anything went)
+    // all of it stays within Centrio's wait for the answer (2 min): past the last moment the rest is sent without waiting
+    var R = window.rootScope, went = {}, broke = {}, last = Date.now() + ${FILES_WAIT_MS};
+    function onSent(e) { if (e && e.tempId != null) went[e.tempId] = 1; }
+    function onError(e) { if (e && e.tempId != null) broke[e.tempId] = 1; }
+    var listening = typeof R.addEventListener === 'function';
+    if (listening) { R.addEventListener('message_sent', onSent); R.addEventListener('message_error', onError); }
+    function stop() { if (listening && typeof R.removeEventListener === 'function') { R.removeEventListener('message_sent', onSent); R.removeEventListener('message_error', onError); } }
+    // true: went; false: Telegram said no; null: still uploading after a long while (Telegram goes on by itself)
+    function settled(mid) {
+        if (!listening || mid == null) return sleep(1500).then(function () { return true; });
+        var until = Math.min(Date.now() + ${FILE_WAIT_MS}, last);
+        return (function loop() { return went[mid] ? true : broke[mid] ? false : Date.now() > until ? null : sleep(250).then(loop); })();
+    }
+    function one(f, i, asPhoto) {
+        var file = fileOf(f), photo = asPhoto && /^image\\/(jpeg|png|webp)$/.test(file.type);
+        return (photo ? size(file) : Promise.resolve(null)).then(function (d) {
+            var o = { peerId: ${pid}, file: file, isMedia: !!(photo && d) };
+            if (photo && d) { o.width = d.w; o.height = d.h; o.objectURL = URL.createObjectURL(file); }
+            if (i === 0 && caption) o.caption = caption;
+            if (i === 0 && reply) o.replyToMsgId = reply;
+            if (${tid}) o.threadId = ${tid};
+            return Promise.resolve(M.appMessagesManager.sendFile(o)).then(function (r) { return settled(r && r.message ? r.message.mid : null); }).then(function (ok) {
+                // a photo Telegram does not take as a photo (its sizes) goes again as a file, as Telegram's own page does
+                if (ok === false && o.isMedia) return one(f, i, false);
+                if (ok === false) throw new Error('send');
+                return ok;
             });
         });
-    });
-    return chain.then(function () { return true; }, function () { return sent ? 'unsure' : 'failed'; });
+    }
+    var chain = Promise.resolve(), sent = 0;
+    files.forEach(function (f, i) { chain = chain.then(function () { return one(f, i, !asDoc).then(function () { sent++; }); }); });
+    return chain.then(function () { stop(); return true; }, function () { stop(); return sent ? 'unsure' : 'failed'; });
 })()`
 }
 
