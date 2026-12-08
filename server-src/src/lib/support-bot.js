@@ -57,6 +57,7 @@ Plans:
 - Free: up to 3 services from the built-in catalog, notifications with quiet mode, tasks and a mini player, built-in VPN/proxy, PIN lock, background updates. No time limit — it's a real free tier, not a trial.
 - Pro: 199 RUB/month, or paid yearly at ~133 RUB/month (1590 RUB/year total) — or, for international customers paying by EU/US card, 4 EUR/month or ~3.33 EUR/month paid yearly. Adds: unlimited services, folders, split screen (two services side by side), notes (available right away, no need to enable anything in Settings → Extensions) with an AI assistant, quick replies (saved text templates — address, opening hours, prices — copied to the clipboard with one click), sync across devices, adding your own custom web services (not just the catalog), Chrome extensions, AdBlock, themes and custom notification sounds. Cancels anytime, no long-term commitment.
 - Team: for organizations, minimum 5 seats, billed per seat — 389 RUB/seat/month, or 349 RUB/seat/month paid yearly (4188 RUB/seat/year) — or 8 EUR/seat/month, or 7 EUR/seat/month paid yearly for EU/US cards. Adds a shared team console with roles, per-employee messenger assignment, a shared VPN for the whole team, a custom company logo instead of the default Centrio one, and an audit log with engagement stats. Team also adds: shared quick replies the owner sets for all employees, and "client is waiting" alerts — if a message in a messenger assigned to an employee stays unread longer than the owner allows, the owner is notified in the Centrio app, by email or in Telegram (wait time, repeat reminders, working hours, which employees and messengers to watch are all configurable). Centrio only sees read/unread status for this, never message content.
+- Team Ultra: Team plus Centrio VPN on 5 devices for every employee on a paid seat — 688 RUB/seat/month (389 Team + 299 VPN), or 598 RUB/seat/month paid yearly (7176 RUB/seat/year). VPN is bought for all seats at once, rubles only for now. Employees get the VPN in the Centrio app by itself right after payment. A team already on Team can switch mid-period from centrio.me/team (pays 299 RUB/seat/month for the days left).
 
 How-to — quick replies: click the lightning icon in the right-hand panel of the app, press + to add a reply (a name and up to 2000 characters of text, line breaks are kept); clicking a reply copies its text, then paste it into any chat with Ctrl+V (⌘V on Mac). Personal replies sync between the user's devices. Team owners/admins manage shared replies at centrio.me/team, "Quick replies" tab.
 
@@ -127,6 +128,12 @@ function buildTranscript(ticket, messages, customer) {
   if (customer) {
     const until = customer.planExpiresAt ? `, paid until ${customer.planExpiresAt.toISOString().slice(0, 10)}` : ''
     lines.push(`Customer's account: plan ${PLAN_NAMES[customer.plan] || customer.plan}${until}, registered ${customer.createdAt.toISOString().slice(0, 10)}.`)
+    if (customer.team) {
+      const t = customer.team
+      const role = t.orgRole === 'OWNER' ? 'the OWNER' : (t.orgRole === 'ADMIN' ? 'an ADMIN' : 'a MEMBER')
+      const paid = t.orgSeatsExpiresAt ? ` paid until ${String(t.orgSeatsExpiresAt).slice(0, 10)}` : ''
+      lines.push(`TEAM: the customer is ${role} of the TEAM organization «${t.orgName}» (${t.orgSeatLimit} seats, ${t.orgSeatsUsed} used,${paid}). The "Subscription" section of a personal account shows only the PERSONAL plan, so it may say Pro or Free for a team customer: that is NOT a sign that Team is missing. Team features live at centrio.me/team. Answer as for a TEAM customer, never as for a plain Pro user. Every employee on a team seat has all Pro features and 3 devices.`)
+    }
   }
   lines.push('')
   for (const m of messages) {
@@ -262,6 +269,7 @@ async function runBotTurn(ticket, messages) {
 
   try {
     const customer = await prisma.user.findUnique({ where: { id: ticket.userId }, select: { plan: true, planExpiresAt: true, createdAt: true } }).catch(() => null)
+    if (customer) customer.team = await require('./org').getOrgSummaryForUser(ticket.userId).catch(() => null)
     const lastCustomer = [...messages].reverse().find((m) => !m.isAdmin)
     const humanAsked = !!lastCustomer && wantsHuman(lastCustomer.body)
     const result = (await classifyAndMaybeAnswer(ticket, messages, { allowClarify, customer, humanAsked })) || FALLBACK_RESULT
@@ -391,4 +399,4 @@ Write in the language of the customer's latest message (if it has no words, of t
   return typeof text === 'string' ? text.trim() : null
 }
 
-module.exports = { maybeAutoAnswerNewTicket, maybeContinueBotConversation, draftReply, classifyAndMaybeAnswer, botMayContinue, buildTranscript, replyLanguageLine }
+module.exports = { PRODUCT_FACTS, maybeAutoAnswerNewTicket, maybeContinueBotConversation, draftReply, classifyAndMaybeAnswer, botMayContinue, buildTranscript, replyLanguageLine }

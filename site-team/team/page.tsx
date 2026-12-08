@@ -19,6 +19,7 @@ import { Brand } from '@/components/centrio/brand'
 
 import { useEffect, useState, useCallback, Suspense, type CSSProperties } from 'react'
 import { useRouter, useSearchParams, usePathname } from 'next/navigation'
+import { checkoutAuthPath, readCheckoutIntent, writeEmailCheckout } from '@/lib/checkout-intent'
 import { useAuthStore } from '@/store/authStore'
 import { api } from '@/lib/api'
 import { encryptForDevice, vaultSupported } from '@/lib/vaultCrypto'
@@ -208,6 +209,12 @@ const TEAM_STR = {
     proceedingToPayment: 'Переходим к оплате…', payBtn: 'Оплатить',
     moreThan50SeatsNote: 'Больше 50 мест? Напишите на sales@centrio.me для индивидуальных условий.',
     ownerOnlyPurchaseNote: 'Покупка мест доступна только владельцу организации.',
+    planTeamLabel: 'TEAM', planUltraLabel: 'TEAM Ultra',
+    planUltraHint: 'TEAM + VPN Centrio на 5 устройств каждому сотруднику. VPN включается у сотрудников сам, сразу после оплаты.',
+    ultraActiveNote: (date: string) => `TEAM Ultra: у каждого сотрудника на оплаченном месте VPN Centrio на 5 устройств до ${date}.`,
+    ultraUpgradeTitle: 'Перейти на TEAM Ultra',
+    ultraUpgradeText: (seats: number, days: number) => `VPN Centrio на 5 устройств для всех ${seats} мест на оставшиеся ${days} дн. Дальше места продлеваются уже по цене TEAM Ultra.`,
+    ultraUpgradeBtn: (amount: string) => `Подключить VPN за ${amount} ₽`,
 
     // Manage
     manageTab: 'Управление',
@@ -398,6 +405,12 @@ const TEAM_STR = {
     proceedingToPayment: 'Redirecting to payment…', payBtn: 'Pay',
     moreThan50SeatsNote: 'More than 50 seats? Email sales@centrio.me for custom terms.',
     ownerOnlyPurchaseNote: 'Only the organization owner can purchase seats.',
+    planTeamLabel: 'TEAM', planUltraLabel: 'TEAM Ultra',
+    planUltraHint: 'TEAM + Centrio VPN on 5 devices for every employee. The VPN turns on for employees by itself right after payment.',
+    ultraActiveNote: (date: string) => `TEAM Ultra: every employee on a paid seat has Centrio VPN on 5 devices until ${date}.`,
+    ultraUpgradeTitle: 'Switch to TEAM Ultra',
+    ultraUpgradeText: (seats: number, days: number) => `Centrio VPN on 5 devices for all ${seats} seats for the remaining ${days} days. After that, seats renew at the TEAM Ultra price.`,
+    ultraUpgradeBtn: (amount: string) => `Add VPN for ${amount} ₽`,
 
     manageTab: 'Manage',
     logoTitle: 'App logo',
@@ -470,6 +483,10 @@ interface OrgSummary {
   orgIsOwner?: boolean
   orgLogoUrl?: string | null
   orgProSeat?: boolean
+  // TEAM Ultra (2026-12-08): when the VPN paid now ends; orgUltraFull = it covers the whole paid period
+  orgUltraUntil?: string | null
+  orgUltraFull?: boolean
+  orgAutoRenewUltra?: boolean
 }
 
 // FEATURE (2026-09-10, TEAM owner-control epic — see chat log). Backend:
@@ -571,6 +588,12 @@ const SEAT_PLANS = {
 const SEAT_PLANS_EU = {
   month: { pricePerSeat: 8, months: 1, label: '1 month' },
   year: { pricePerSeat: 7, months: 12, label: '1 year' }, // billed as €84/seat (7×12)
+} as const
+// TEAM Ultra (2026-12-08): TEAM seat + Centrio VPN on 5 devices. Mirrors TEAM_ULTRA_SEAT_PLANS in the API's
+// lib/team-ultra-plan.js (688 = 389 + 299; a year is 598/mo = 349 + 249). Rubles only for now.
+const ULTRA_SEAT_PLANS = {
+  month: { pricePerSeat: 688, months: 1, label: '1 месяц' },
+  year: { pricePerSeat: 598, months: 12, label: '1 год' }, // billed as 7176₽/место (598×12)
 } as const
 const MIN_SEATS = 5
 const MAX_SEATS_SELF_SERVICE = 49
@@ -860,6 +883,8 @@ export default function TeamPage() {
 function TeamPageInner() {
   const router = useRouter()
   const searchParams = useSearchParams()
+  const requestedCheckout = readCheckoutIntent(searchParams)
+  const checkoutPeriod = requestedCheckout?.plan === 'team' || requestedCheckout?.plan === 'team-ultra' ? requestedCheckout.period : null
   const pathname = usePathname() || '/team'
   const paymentStatus = searchParams.get('payment')
   const { user, _hasHydrated, setUser, logout } = useAuthStore()
@@ -873,7 +898,7 @@ function TeamPageInner() {
 
   const [tab, setTab] = useState<'now' | 'reports' | 'overview' | 'members' | 'billing' | 'audit' | 'manage' | 'replies' | 'alerts' | 'tasks' | 'folders'>(() => {
     const requested = searchParams.get('tab')
-    return requested === 'alerts' || requested === 'replies' || requested === 'tasks' || requested === 'folders' || requested === 'now' || requested === 'reports' ? requested : 'overview'
+    return requested === 'alerts' || requested === 'replies' || requested === 'tasks' || requested === 'folders' || requested === 'now' || requested === 'reports' || requested === 'billing' ? requested : 'overview'
   })
   const [org, setOrg] = useState<OrgSummary | null>((user?.orgSummary as OrgSummary) ?? null)
 
@@ -903,9 +928,12 @@ function TeamPageInner() {
   const [refreshingAll, setRefreshingAll] = useState(false)
 
   // Billing / seats
-  const [seatsPeriod, setSeatsPeriod] = useState<'month' | 'year'>('month')
+  const [seatsPeriod, setSeatsPeriod] = useState<'month' | 'year'>(checkoutPeriod === 'annual' ? 'year' : 'month')
   const [seatsCount, setSeatsCount] = useState(MIN_SEATS)
   const [buyMode, setBuyMode] = useState<'renew' | 'add'>('renew')
+  const [seatsPlan, setSeatsPlan] = useState<'team' | 'ultra'>(requestedCheckout?.plan === 'team' ? 'team' : 'ultra')
+  const [ultraQuote, setUltraQuote] = useState<{ seats: number; days: number; amount: string } | null>(null)
+  const [upgradingUltra, setUpgradingUltra] = useState(false)
   const [buyingSeats, setBuyingSeats] = useState(false)
   const [buyMsg, setBuyMsg] = useState<Msg>(null)
   const [paymentBanner, setPaymentBanner] = useState<'checking' | 'ok' | null>(paymentStatus === 'success' ? 'checking' : null)
@@ -990,8 +1018,9 @@ function TeamPageInner() {
   const [cancelingInviteId, setCancelingInviteId] = useState<string | null>(null)
 
   useEffect(() => {
-    if (_hasHydrated && !user) router.push(lang === 'en' ? '/en/auth/login' : '/auth/login')
-  }, [user, _hasHydrated, router])
+    if (_hasHydrated && !user) router.replace(checkoutAuthPath('login', lang, readCheckoutIntent(searchParams)))
+    if (user && checkoutPeriod) writeEmailCheckout(null)
+  }, [user, _hasHydrated, router, lang, searchParams, checkoutPeriod])
 
   // Keep local org state in sync if the store's copy changes elsewhere
   // (e.g. a fresh /api/auth/me on another tab writes a newer orgSummary).
@@ -1027,6 +1056,18 @@ function TeamPageInner() {
   }, [org?.orgId])
 
   useEffect(() => { loadMembers() }, [loadMembers])
+
+  // TEAM Ultra: the price of adding the VPN to the paid TEAM period, shown before the owner pays.
+  useEffect(() => {
+    setUltraQuote(null)
+    const active = !!(org?.orgSeatsExpiresAt && new Date(org.orgSeatsExpiresAt).getTime() > Date.now())
+    if (tab !== 'billing' || lang === 'en' || org?.orgRole !== 'OWNER' || !active || org?.orgUltraFull) return
+    let cancelled = false
+    api.get(`/api/org/${org.orgId}/seats/ultra-quote`)
+      .then(({ data }) => { if (!cancelled && data?.success) setUltraQuote(data.data) })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [tab, lang, org?.orgId, org?.orgRole, org?.orgSeatsExpiresAt, org?.orgUltraFull])
 
   // After people were added (invitations or accounts): the team, the member list and the waiting invitations are read again
   const refreshPeople = useCallback(() => {
@@ -1143,7 +1184,7 @@ function TeamPageInner() {
         }
         setOrg(created)
         setUser({ ...user, orgSummary: created })
-        setTab('members')
+        setTab(checkoutPeriod ? 'billing' : 'members')
       }
     } catch (err: any) {
       setCreateOrgMsg({ type: 'err', text: err.response?.data?.error || s.errCreateOrgFailed })
@@ -1279,7 +1320,7 @@ function TeamPageInner() {
     setBuyingSeats(true)
     try {
       const endpoint = lang === 'en' ? 'create-payment-fride' : 'create-payment'
-      const { data } = await api.post(`/api/org/${org.orgId}/seats/${endpoint}`, { seats: seatsCount, period: seatsPeriod, ...(orgActive ? { mode: buyMode } : {}) })
+      const { data } = await api.post(`/api/org/${org.orgId}/seats/${endpoint}`, { seats: seatsCount, period: seatsPeriod, ...(orgActive ? { mode: buyMode } : {}), ...(buyUltra ? { plan: 'ultra' } : {}) })
       const redirectUrl = data?.data?.confirmationUrl || data?.data?.paymentUrl
       if (data?.success && redirectUrl) {
         window.location.href = redirectUrl
@@ -1290,6 +1331,25 @@ function TeamPageInner() {
     } catch (err: any) {
       setBuyMsg({ type: 'err', text: err.response?.data?.error || s.errCreatePaymentFailed })
       setBuyingSeats(false)
+    }
+  }
+
+  // TEAM Ultra: add the VPN to the paid TEAM period (the API prices it by the days left).
+  const handleUltraUpgrade = async () => {
+    if (!org) return
+    setBuyMsg(null)
+    setUpgradingUltra(true)
+    try {
+      const { data } = await api.post(`/api/org/${org.orgId}/seats/ultra-upgrade`, {})
+      if (data?.success && data.data?.confirmationUrl) {
+        window.location.href = data.data.confirmationUrl
+      } else {
+        setBuyMsg({ type: 'err', text: s.errCreatePaymentFailed })
+        setUpgradingUltra(false)
+      }
+    } catch (err: any) {
+      setBuyMsg({ type: 'err', text: err.response?.data?.error || s.errCreatePaymentFailed })
+      setUpgradingUltra(false)
     }
   }
 
@@ -1722,13 +1782,19 @@ function TeamPageInner() {
   const orgDaysLeft = orgActive ? Math.max(1, Math.ceil((new Date(org.orgSeatsExpiresAt as string).getTime() - Date.now()) / 86400000)) : 0
   const addMode = orgActive && buyMode === 'add'
   const renewMode = orgActive && buyMode === 'renew'
+  // TEAM Ultra: offered in rubles. A team whose VPN covers its period buys and renews only Ultra seats; a paid plain
+  // TEAM period gets the VPN through «Перейти на TEAM Ultra» first, so its renewal/top-up here stays TEAM.
+  const ultraOffered = lang !== 'en'
+  const ultraFull = !!org?.orgUltraFull
+  const buyUltra = ultraOffered && (orgActive ? ultraFull : seatsPlan === 'ultra')
+  const planPrices = buyUltra ? ULTRA_SEAT_PLANS : seatPlansDisplay
   const minSeatsNow = addMode ? 1 : MIN_SEATS
   const maxSeatsNow = addMode ? Math.max(1, MAX_SEATS_SELF_SERVICE - (org?.orgSeatLimit || 0)) : MAX_SEATS_SELF_SERVICE
   const totalPrice = addMode
-    ? Math.max(1, Math.round(seatPlansDisplay.month.pricePerSeat * seatsCount * Math.min(1, orgDaysLeft / 30)))
+    ? Math.max(1, Math.round(planPrices.month.pricePerSeat * seatsCount * Math.min(1, orgDaysLeft / 30)))
     : renewMode
-      ? seatPlansDisplay[seatsPeriod].pricePerSeat * (org?.orgSeatLimit || 0) * (seatsPeriod === 'year' ? 12 : 1)
-      : seatPlansDisplay[seatsPeriod].pricePerSeat * seatsCount * (seatsPeriod === 'year' ? 12 : 1)
+      ? planPrices[seatsPeriod].pricePerSeat * (org?.orgSeatLimit || 0) * (seatsPeriod === 'year' ? 12 : 1)
+      : planPrices[seatsPeriod].pricePerSeat * seatsCount * (seatsPeriod === 'year' ? 12 : 1)
   const canManage = org?.orgRole === 'OWNER' || org?.orgRole === 'ADMIN'
   const statsBlocked = org?.orgRole === 'ADMIN' && members.find(m => m.userId === user?.id)?.canViewStats === false
   const isOwner = org?.orgRole === 'OWNER'
@@ -2557,9 +2623,25 @@ function TeamPageInner() {
                   <div className="mini-stat"><div className="mini-stat-value" style={{ fontSize: 15 }}>{fmtDate(org.orgSeatsExpiresAt, dateLocale)}</div><div className="mini-stat-label">{s.paidUntilLabel}</div></div>
                 </div>
 
+                {org.orgUltraUntil && (
+                  <div className="glass-card" style={{ padding: 18, marginBottom: 14, fontSize: 13.5, lineHeight: 1.5 }}>
+                    {s.ultraActiveNote(fmtDate(org.orgUltraUntil, dateLocale))}
+                  </div>
+                )}
+                {isOwner && ultraOffered && orgActive && !ultraFull && (
+                  <div className="glass-card" style={{ padding: 26, marginBottom: 14 }}>
+                    <div style={{ fontSize: 14, fontWeight: 800, marginBottom: 10 }}>{s.ultraUpgradeTitle}</div>
+                    <p style={{ fontSize: 12.5, color: 'rgba(255,255,255,0.5)', marginBottom: 16, lineHeight: 1.5 }}>
+                      {ultraQuote ? s.ultraUpgradeText(ultraQuote.seats, ultraQuote.days) : s.planUltraHint}
+                    </p>
+                    <button className="btn-primary" style={{ width: '100%' }} disabled={upgradingUltra || !ultraQuote} onClick={handleUltraUpgrade}>
+                      {upgradingUltra ? s.proceedingToPayment : ultraQuote ? s.ultraUpgradeBtn(Number(ultraQuote.amount).toLocaleString(dateLocale)) : s.ultraUpgradeTitle}
+                    </button>
+                  </div>
+                )}
                 {isOwner ? (
                   <div className="glass-card" style={{ padding: 26 }}>
-                    <div style={{ fontSize: 14, fontWeight: 800, marginBottom: 16 }}>{orgActive ? s.navBilling : s.buyMoreSeatsTitle}</div>
+                    <div style={{ fontSize: 14, fontWeight: 800, marginBottom: 16 }}>{orgActive ? (ultraFull ? `${s.navBilling} · ${s.planUltraLabel}` : s.navBilling) : s.buyMoreSeatsTitle}</div>
                     {orgActive && (
                       <>
                         <div className="period-toggle" style={{ marginBottom: 10 }}>
@@ -2569,9 +2651,18 @@ function TeamPageInner() {
                         <p style={{ fontSize: 12.5, color: 'rgba(255,255,255,0.5)', marginBottom: 16, lineHeight: 1.5 }}>{buyMode === 'renew' ? s.renewHint(org?.orgSeatLimit || 0) : s.addHint(orgDaysLeft)}</p>
                       </>
                     )}
+                    {ultraOffered && !orgActive && (
+                      <>
+                        <div className="period-toggle" style={{ marginBottom: 10 }}>
+                          <button className={seatsPlan === 'team' ? 'active' : ''} onClick={() => setSeatsPlan('team')}>{s.planTeamLabel} · {SEAT_PLANS.month.pricePerSeat}₽{s.perSeatSuffix}</button>
+                          <button className={seatsPlan === 'ultra' ? 'active' : ''} onClick={() => setSeatsPlan('ultra')}>{s.planUltraLabel} · {ULTRA_SEAT_PLANS.month.pricePerSeat}₽{s.perSeatSuffix}</button>
+                        </div>
+                        {seatsPlan === 'ultra' && <p style={{ fontSize: 12.5, color: 'rgba(255,255,255,0.5)', marginBottom: 16, lineHeight: 1.5 }}>{s.planUltraHint}</p>}
+                      </>
+                    )}
                     {!addMode && <div className="period-toggle" style={{ marginBottom: 16 }}>
-                      <button className={seatsPeriod === 'month' ? 'active' : ''} onClick={() => setSeatsPeriod('month')}>{s.period1MonthLabel} · {seatPlansDisplay.month.pricePerSeat}{currencySymbol}{s.perSeatSuffix}</button>
-                      <button className={seatsPeriod === 'year' ? 'active' : ''} onClick={() => setSeatsPeriod('year')}>{s.period1YearLabel} · {seatPlansDisplay.year.pricePerSeat}{currencySymbol}{s.perSeatMonthlySuffix}</button>
+                      <button className={seatsPeriod === 'month' ? 'active' : ''} onClick={() => setSeatsPeriod('month')}>{s.period1MonthLabel} · {planPrices.month.pricePerSeat}{currencySymbol}{s.perSeatSuffix}</button>
+                      <button className={seatsPeriod === 'year' ? 'active' : ''} onClick={() => setSeatsPeriod('year')}>{s.period1YearLabel} · {planPrices.year.pricePerSeat}{currencySymbol}{s.perSeatMonthlySuffix}</button>
                     </div>}
                     {!renewMode && (
                       <>

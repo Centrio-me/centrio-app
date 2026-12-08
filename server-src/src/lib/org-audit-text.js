@@ -55,7 +55,7 @@ const TEXT = {
     'credential.set': ['Сохранён доступ к мессенджеру', (m) => m.name || null],
     'credential.delete': ['Удалён доступ к мессенджеру', (m) => m.name || null],
     'vault.device': ['Подключено устройство', () => null],
-    'seats.purchase': ['Оплачены места', seatsLine],
+    'seats.purchase': [(m) => m.mode === 'ultra-upgrade' ? 'Подключён TEAM Ultra (VPN)' : m.teamPlan === 'ULTRA' ? 'Оплачены места TEAM Ultra' : 'Оплачены места', seatsLine],
     'seats.grant': ['Места выданы вручную', seatsLine],
     'seats.gift': ['Подарок от поддержки', (m) => join(m.days ? `+${m.days} дн.` : null, m.expiresAt ? `до ${fmtDate(m.expiresAt)}` : null)],
     'seats.autorenew.success': ['Автопродление прошло', seatsLine],

@@ -234,11 +234,13 @@ function createOrgTeamApi({
     }
 
     async function syncSharedVpn(orgId) {
-        if (state.vpnActive) return
+        // TEAM Ultra (2026-12-08): Centrio VPN may already be on by itself; the owner's own shared VPN still wins.
+        if (state.vpnActive && !(await invokeIpc('vpn-status').catch(() => null))?.managed) return
         try {
             const result = await authorizedInvoke('api-org-get-vpn', orgId)
             const vpnData = unwrap(result)
             if (!vpnData?.link) return
+            if (state.vpnActive) await invokeIpc('vpn-managed-disconnect').catch(() => {})
             const link = vpnData.link
             // 3.7.3: 'vpn-connect' takes a subscription url too; the saved-link handler threw on one, so the team VPN never came up
             let connectResult = await invokeIpc('vpn-connect', link)

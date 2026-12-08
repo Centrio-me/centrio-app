@@ -13,6 +13,7 @@
 
 const crypto = require('crypto')
 const prisma = require('../utils/prisma')
+const { ultraEndsAt, ultraCoversPeriod, computeUltraCredit } = require('./team-ultra-plan')
 
 const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000 // 7 days
 
@@ -142,7 +143,8 @@ async function getOrgSummaryForUser(userId) {
             organization: {
                 select: {
                     id: true, name: true, slug: true, tier: true, seatLimit: true, ownerId: true,
-                    seatsExpiresAt: true, autoRenewSeats: true, logoUrl: true
+                    seatsExpiresAt: true, autoRenewSeats: true, logoUrl: true,
+                    ultraUntil: true, autoRenewUltra: true
                 }
             }
         }
@@ -180,6 +182,12 @@ async function getOrgSummaryForUser(userId) {
         // features purely from occupying a paid team seat, independent of
         // their own personal plan.
         orgProSeat: proSeatHolderIds.has(userId),
+        // TEAM Ultra (2026-12-08): the team pays Centrio VPN with its seats. orgUltraUntil is when the VPN paid
+        // for now ends; orgUltraFull = it covers the whole paid period (the site shows «TEAM Ultra» then, and
+        // «Перейти на TEAM Ultra» otherwise). The desktop app turns orgUltraUntil into proUltra for seat holders.
+        orgUltraUntil: ultraEndsAt(membership.organization)?.toISOString() ?? null,
+        orgUltraFull: ultraCoversPeriod(membership.organization),
+        orgAutoRenewUltra: !!membership.organization.autoRenewUltra,
         // FEATURE (2026-09-10, custom org branding): carried through
         // login/me → cloud.user so the desktop app can swap its logo
         // without a separate request. null means "use the default logo".
@@ -329,14 +337,17 @@ async function creditSeatPayment(payment, yk, provider) {
     const now = new Date()
     const meta = (yk && yk.metadata) || {}
     const isRenewal = meta.autoRenew === true || meta.autoRenew === 'true'
-    const credit = computeSeatCredit(org, payment, isRenewal, now)
+    // Adding the VPN to the paid TEAM period changes neither the seats nor the period, only ultraUntil.
+    const credit = payment.teamPlan === 'ULTRA_UPGRADE' && !isRenewal
+        ? { seatLimit: org.seatLimit, seatsExpiresAt: org.seatsExpiresAt }
+        : computeSeatCredit(org, payment, isRenewal, now)
     const exp = credit.seatsExpiresAt
-    const data = { seatsExpiresAt: credit.seatsExpiresAt, seatLimit: credit.seatLimit }
+    const data = { seatsExpiresAt: credit.seatsExpiresAt, seatLimit: credit.seatLimit, ...computeUltraCredit(org, payment, credit, isRenewal) }
     if (provider !== 'fride') data.autoRenewSeats = true
     if (yk && yk.payment_method && yk.payment_method.saved) data.autoRenewPayMethodId = yk.payment_method.id
     await prisma.organization.update({ where: { id: org.id }, data })
     await prisma.orgAuditLog.create({
-        data: { orgId: org.id, actorUserId: payment.userId, action: isRenewal ? 'seats.autorenew.success' : 'seats.purchase', metaJson: { mode: isRenewal ? 'autorenew' : (payment.days === 0 ? 'renew' : (payment.days > 0 ? 'add' : 'new')), seats: payment.seats, months: payment.months, provider: provider || 'yookassa', paymentId: payment.id, expiresAt: exp } }
+        data: { orgId: org.id, actorUserId: payment.userId, action: isRenewal ? 'seats.autorenew.success' : 'seats.purchase', metaJson: { mode: isRenewal ? 'autorenew' : (payment.teamPlan === 'ULTRA_UPGRADE' ? 'ultra-upgrade' : (payment.days === 0 ? 'renew' : (payment.days > 0 ? 'add' : 'new'))), ...(payment.teamPlan ? { teamPlan: payment.teamPlan } : {}), seats: payment.seats, months: payment.months, provider: provider || 'yookassa', paymentId: payment.id, expiresAt: exp } }
     }).catch(e => console.error('[org] audit log write failed:', e.message))
     console.log('Org seat payment OK: org=' + org.id + ' seatLimit=' + (data.seatLimit ?? org.seatLimit) + ' until ' + exp.toISOString())
     return { org, exp }
