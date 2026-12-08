@@ -5,6 +5,7 @@
 // Usage: `CDP_PORT=<port> node probe7.js`
 const PORT = process.env.CDP_PORT || 9333
 const { MAX_SOCKET } = require('../../renderer/all-inbox/data/max-socket')
+const { MAX_DATA_HELPER } = require('../../renderer/all-inbox/data/max-data')
 const { maxTitleOf } = require('../../renderer/all-inbox/max-title')
 
 async function evalIn(target, expression) {
@@ -68,6 +69,15 @@ const CODE = `(async () => { ${MAX_SOCKET}
   r.domMatched = dom.filter((t) => titles.indexOf(t) >= 0).length;
   r.domUnmatched = dom.filter((t) => titles.indexOf(t) < 0).map(mask).slice(0, 10);
   r.ourUnmatchedNear = titles.filter((t) => dom.indexOf(t) < 0).map(mask).slice(0, 10);
+  // the matching Centrio itself does now (max-data.js)
+  try {
+    ${MAX_DATA_HELPER}
+    await __mxdList(true);
+    const norm = (t) => String(t).replace(/\s+/g, ' ').trim();
+    r.appMatched = dom.filter((t) => __mxd.titles[norm(t)] != null).length;
+    r.appUnmatched = dom.filter((t) => __mxd.titles[norm(t)] == null).map(mask);
+    r.appPages = Object.keys(__mxd.chats).length;
+  } catch (e) { r.appErr = String(e && e.message || e).slice(0, 200); }
   // one chat with nothing unread, its newest 15 messages
   const quiet = chats.filter((c) => !(c.newMessages > 0) && c.type !== 'CHANNEL')[1] || chats[0];
   if (quiet) {
