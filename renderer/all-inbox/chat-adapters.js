@@ -8,6 +8,7 @@
 // The tab is behind our window: Centrio types into it with real input (webview.insertText + Enter).
 const { AVATAR_HELPER } = require('./adapters')
 const { whatsappChat } = require('./whatsapp')
+const { whatsappData } = require('./data/whatsapp-data')
 const { vkChat } = require('./vk')
 const { instagramChat } = require('./instagram')
 const { visiblePoint } = require('../../shared/visible-point')
@@ -1494,7 +1495,8 @@ const max = {
     })()`
 }
 
-const CHAT_ADAPTERS = { telegram, max, whatsapp: whatsappChat({ AVATAR_HELPER, IMAGE_HELPER }), vk: vkChat(), instagram: instagramChat() }
+// WhatsApp is read by the chat's id from its store too (4.0, data/whatsapp-data.js)
+const CHAT_ADAPTERS = { telegram, max, whatsapp: { ...whatsappChat({ AVATAR_HELPER, IMAGE_HELPER }), data: whatsappData({ IMAGE_HELPER }) }, vk: vkChat(), instagram: instagramChat() }
 
 const FULL_PICTURE_MAX = 1600
 

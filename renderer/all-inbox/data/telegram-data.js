@@ -420,7 +420,8 @@ function SEND(peerId, text, { replyTo = 0, threadId = 0, entities = [] } = {}) {
     const pid = Number(peerId) || 0
     return `(function () {
     var M = window.rootScope && rootScope.managers;
-    if (!M || !${pid}) return false;
+    if (!M || !M.appMessagesManager) return 'missing';
+    if (!${pid}) return false;
     // the words go as they are (noMarkdown: a «*» typed is a «*»); our marks come as Telegram's own entities
     var o = { peerId: ${pid}, text: ${JSON.stringify(String(text || ''))}, noMarkdown: true };
     var ents = ${JSON.stringify(Array.isArray(entities) ? entities : [])}; if (ents.length) o.entities = ents;
@@ -461,4 +462,7 @@ function FULL_PICTURE(key) {
 })()`
 }
 
-module.exports = { HISTORY, OLDER, SEND, READ, FULL_PICTURE, DATA_HELPER, FIRST, STEP, MOST }
+// which chat the tab has open (to bring it there for what still goes through its field)
+const TAB_CHAT = 'window.appImManager && appImManager.chat ? String(appImManager.chat.peerId) : ""'
+
+module.exports = { HISTORY, OLDER, SEND, READ, FULL_PICTURE, TAB_CHAT, DATA_HELPER, FIRST, STEP, MOST }

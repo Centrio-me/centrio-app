@@ -28,8 +28,10 @@ const RELOAD_GRACE_MS = 10000
 // the open chat is read this seldom while another window is in front; not at all while Centrio is hidden
 const AWAY_POLL_MS = 6000
 const READ_TIMEOUT_MS = 2500
-// a chat read by its id may wait for Telegram's server the first time (names, earlier messages)
-const DATA_READ_TIMEOUT_MS = 8000
+// a chat read by its id may wait for the messenger's server the first time (a big group took 14 s on a live account,
+// 2026-12-08; the next reads took 50 ms): it is waited for, and said to have not opened only after that
+const DATA_READ_TIMEOUT_MS = 20000
+const DATA_STUCK_AFTER_MS = 25000
 const DATA_SEND_TIMEOUT_MS = 15000
 // files in a chat read by its id: the tab is brought to the chat and given this long to show it
 const TAB_BRING_MS = 1200
@@ -85,8 +87,10 @@ const withTimeout = (p, ms) => Promise.race([p, wait(ms).then(() => null)])
 const isData = (cur) => !!(cur && cur.adapter && cur.adapter.data)
 function forPeer(cur, code) {
     if (!isData(cur) || typeof code !== 'string' || code.indexOf('__ciPeerOverride') < 0) return code
-    const pid = Number(cur.chat.key) || 0
-    return `(function () { window.__ciPeerOverride = ${pid}; try { return ${code}; } finally { window.__ciPeerOverride = 0; } })()`
+    // Telegram's chats are numbers, WhatsApp's are their ids («…@c.us»)
+    const key = String(cur.chat.key)
+    const id = /^-?\d+$/.test(key) ? key : JSON.stringify(key)
+    return `(function () { window.__ciPeerOverride = ${id}; try { return ${code}; } finally { window.__ciPeerOverride = 0; } })()`
 }
 
 /** A real click inside a tab; a tab with its own zoom takes the point in screen pixels. */
@@ -181,7 +185,7 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         onMedia: async (id) => {
             const w = tab()
             if (!w || !current || typeof current.adapter.MEDIA !== 'function') return null
-            const got = await withTimeout(w.executeJavaScript(current.adapter.MEDIA(String(id).split('+')[0])).catch(() => null), MEDIA_TIMEOUT_MS)
+            const got = await withTimeout(w.executeJavaScript(forPeer(current, current.adapter.MEDIA(String(id).split('+')[0]))).catch(() => null), MEDIA_TIMEOUT_MS)
             // a file the messenger no longer has: told as it is (the window says so), not as a failure to open in the tab
             if (got && got.gone) return { gone: String(got.gone) }
             // only a sound or a video, in the type the data itself declares
@@ -225,7 +229,7 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         onInfo: async () => {
             const w = tab()
             if (!w || !current || typeof current.adapter.INFO !== 'string') return null
-            return withTimeout(w.executeJavaScript(current.adapter.INFO).catch(() => null), READ_TIMEOUT_MS * 2)
+            return withTimeout(w.executeJavaScript(forPeer(current, current.adapter.INFO)).catch(() => null), READ_TIMEOUT_MS * 2)
         },
         // a document of a message, taken from the tab by the messenger's own downloader (Telegram); other messengers
         // have no way yet and the card opens the tab as before
@@ -233,7 +237,7 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         onFile: async (id, m) => {
             const w = tab()
             if (!w || !current || typeof current.adapter.FILE !== 'function') return null
-            const got = await withTimeout(w.executeJavaScript(current.adapter.FILE(String(id).split('+')[0])).catch(() => null), MEDIA_TIMEOUT_MS)
+            const got = await withTimeout(w.executeJavaScript(forPeer(current, current.adapter.FILE(String(id).split('+')[0]))).catch(() => null), MEDIA_TIMEOUT_MS)
             if (got && typeof got.data === 'string' && FILE_DATA.test(got.data)) return { data: got.data, name: String(got.name || '') }
             // one's own file sent from here: MAX gives nothing back for it until its page is loaded again (3.15.1, Oleg:
             // «свой отправленный PDF: "скачиваю" и ничего») — it is opened from this computer, where it was sent from
@@ -250,7 +254,7 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
             const fromStore = typeof current.adapter.FULL_PICTURE === 'function' && String(key).startsWith('wa:')
             const fromData = isData(current) && typeof current.adapter.data.FULL_PICTURE === 'function' && String(key).startsWith('tgd:')
             const code = fromData ? current.adapter.data.FULL_PICTURE(key) : fromStore ? current.adapter.FULL_PICTURE(String(key).slice(3)) : fullPicture(key)
-            const data = await withTimeout(w.executeJavaScript(code).catch(() => ''), fromStore ? STORE_PICTURE_TIMEOUT_MS : PICTURE_TIMEOUT_MS)
+            const data = await withTimeout(w.executeJavaScript(forPeer(current, code)).catch(() => ''), fromStore ? STORE_PICTURE_TIMEOUT_MS : PICTURE_TIMEOUT_MS)
             return typeof data === 'string' && data.startsWith('data:image/') ? data : ''
         }
     })
@@ -355,7 +359,7 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         const data = await withTimeout(w.executeJavaScript(cur.script).catch(() => null), DATA_READ_TIMEOUT_MS)
         if (current !== cur) return
         if (!data || !Array.isArray(data.messages)) {
-            if (!cur.confirmed && Date.now() - cur.openedAt > STUCK_AFTER_MS) view.setStuck()
+            if (!cur.confirmed && Date.now() - cur.openedAt > DATA_STUCK_AFTER_MS) view.setStuck()
             return
         }
         if (!cur.confirmed) { cur.confirmed = true; view.setMismatch(false, ''); if (typeof cur.onConfirmed === 'function') cur.onConfirmed() }
@@ -494,9 +498,16 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         if (!(await stillHere(w, cur))) return false
         // 4.0: the messenger's own sending, to the chat by its id — nothing is typed into the tab
         if (isData(cur)) {
-            const { text: plain, entities } = entitiesOf(text)
-            const code = cur.adapter.data.SEND(cur.chat.key, plain, { replyTo: reply ? String(reply.id).split('+')[0] : 0, entities })
-            return (await withTimeout(w.executeJavaScript(code).catch(() => false), DATA_SEND_TIMEOUT_MS)) === true
+            // Telegram takes our marks as its entities; WhatsApp's text already carries its own marks (send())
+            const { text: plain, entities } = cur.service === 'telegram' ? entitiesOf(text) : { text, entities: [] }
+            const code = cur.adapter.data.SEND(cur.chat.key, plain, { replyTo: reply ? String(reply.id).split('+')[0] : '', entities })
+            const sent = await withTimeout(w.executeJavaScript(code).catch(() => false), DATA_SEND_TIMEOUT_MS)
+            if (sent === true) return true
+            // only when the messenger's own sending is not there at all (an update renamed it) is the text typed into the
+            // tab's field as before; a send that failed or took too long is not repeated (it may have gone)
+            if (sent !== 'missing') return false
+            if (current !== cur || typeof cur.adapter.COMPOSER !== 'string' || !(await bringTabTo(w, cur))) return false
+            if (reply && typeof cur.adapter.REPLY === 'function') { if (!(await run(w, cur.adapter.REPLY(String(reply.id).split('+')[0])))) return false; await wait(FOCUS_SETTLE_MS) }
         }
         const point = await run(w, cur.adapter.COMPOSER)
         if (!point || typeof point.x !== 'number') return false
@@ -582,9 +593,9 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
 
     // 4.0, files in a chat read by its id: the tab is brought to that chat by its id (Telegram's own opening, nothing is
     // clicked) and the files go through its field as before; the tab gets its own chat back when our window closes
-    const TAB_PEER = 'window.appImManager && appImManager.chat ? String(appImManager.chat.peerId) : ""'
     async function bringTabTo(w, cur) {
         const want = String(cur.chat.key)
+        const TAB_PEER = cur.adapter.data.TAB_CHAT
         if (String(await run(w, TAB_PEER)) === want) return true
         await Promise.resolve(onReopen(cur.chat, 1)).catch(() => {})
         for (let i = 0; i < 8; i++) {
@@ -763,6 +774,11 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         if (isData(cur) && !files.length) return sendText(w, text, cur, reply)
         // files still go through the tab's own field (4.0, first step): the tab is brought to the chat by its id first
         if (isData(cur) && files.length) {
+            // WhatsApp prepares and sends the files itself, to the chat by its id
+            if (typeof cur.adapter.data.SEND_FILES === 'function') {
+                const data = await ipcRenderer.invoke('all-inbox:read-files', files.map((f) => f.path)).catch(() => [])
+                if (data.length && current === cur && (await run(w, cur.adapter.data.SEND_FILES(cur.chat.key, data, text, asFile), DOCUMENTS_TIMEOUT_MS)) === true) return true
+            }
             if (!(await bringTabTo(w, cur))) return false
             return sendFilesThroughTab(w, text, files, reply, asFile, cur)
         }
