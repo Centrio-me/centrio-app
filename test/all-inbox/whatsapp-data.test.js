@@ -59,6 +59,7 @@ test('a chat never opened is filled with WhatsApp\'s own loading of earlier mess
     const chat = chatOf(CHAT, [msg(100)], older, { contact: { name: 'Аня' } })
     const w = fakeWhatsApp({ [CHAT]: chat })
     await w.run(wa.HISTORY(CHAT))
+    await new Promise((r) => setTimeout(r, 20))
     assert.equal(w.calls.loadRecent, 1)
     assert.equal(w.calls.loadEarlier, 1)
     await new Promise((r) => setTimeout(r, 1600))

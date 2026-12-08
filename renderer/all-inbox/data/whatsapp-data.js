@@ -15,21 +15,24 @@ const EARLIER_EVERY_MS = 1500
 
 const WA_DATA_HELPER = `
 var __wd = window.__ciWaData || (window.__ciWaData = {});
-function __wdChat(id) { return __wd[id] || (__wd[id] = { limit: ${FIRST}, askedAt: 0, recentAsked: false }); }
-// WhatsApp's own loading: the newest part first for a chat never opened, then earlier messages until the window is full
+function __wdChat(id) { return __wd[id] || (__wd[id] = { limit: ${FIRST}, askedAt: 0, primed: false, busy: false, busyAt: 0 }); }
+// WhatsApp's own loading, one step after the other: the chat's newest part first (a chat never opened holds only its
+// encryption notice), then earlier messages until the window is full. Its own «loading» flags are not trusted: on a chat
+// that is not open they could stay up for good, and the history never came (live check 2026-12-08: 0 messages)
+function __wdStep(p, ms) { return Promise.race([Promise.resolve(p).catch(function () {}), new Promise(function (r) { setTimeout(r, ms); })]); }
 function __wdFill(chat, st) {
-    var ls = chat.msgs && chat.msgs.msgLoadState;
-    if (!ls || ls.isLoadingEarlierMsgs || ls.isLoadingRecentMsgs) return;
+    if (st.busy && Date.now() - st.busyAt < 15000) return;
     if (Date.now() - st.askedAt < ${EARLIER_EVERY_MS}) return;
     var L;
     try { L = window.require('WAWebChatLoadMessages'); } catch (e) { return; }
-    st.askedAt = Date.now();
-    if (!st.recentAsked && chat.msgs.length <= 1) {
-        st.recentAsked = true;
-        try { Promise.resolve(L.loadRecentMsgs({ chat: chat })).catch(function () {}); } catch (e) {}
-    }
-    if (ls.noEarlierMsgs || chat.msgs.length >= st.limit) return;
-    try { Promise.resolve(L.loadEarlierMsgs({ chat: chat })).catch(function () {}); } catch (e) {}
+    var ls = chat.msgs.msgLoadState || {};
+    var need = chat.msgs.length < st.limit && !ls.noEarlierMsgs;
+    if (!need && st.primed) return;
+    st.busy = true; st.busyAt = st.askedAt = Date.now();
+    var step = Promise.resolve();
+    if (!st.primed) { st.primed = true; step = step.then(function () { try { return __wdStep(L.loadRecentMsgs({ chat: chat }), 5000); } catch (e) {} }); }
+    if (need) step = step.then(function () { try { return __wdStep(L.loadEarlierMsgs({ chat: chat }), 8000); } catch (e) {} });
+    step.then(function () { st.busy = false; st.askedAt = Date.now(); }, function () { st.busy = false; });
 }
 `
 
