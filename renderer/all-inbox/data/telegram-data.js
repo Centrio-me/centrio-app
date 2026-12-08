@@ -443,6 +443,39 @@ function SEND(peerId, text, { replyTo = 0, threadId = 0, entities = [] } = {}) {
 })()`
 }
 
+/**
+ * Photos and files sent through Telegram's own sending of files (sendFile, the same the page's attach button uses), to the
+ * chat by its id: nothing goes through the tab. A photo goes as a photo, anything else (or everything, «как файл») as a
+ * file; the words go with the first one, as an answer when one is given. Nothing went: 'failed' (Centrio may try the tab's
+ * way); some went: 'unsure' (not sent again — they would come twice).
+ */
+function SEND_FILES(peerId, files, caption, asFile, replyTo) {
+    const pid = Number(peerId) || 0
+    return `(function () {
+    var M = window.rootScope && rootScope.managers;
+    if (!M || !M.appMessagesManager || typeof M.appMessagesManager.sendFile !== 'function') return 'missing';
+    var files = ${JSON.stringify(files || [])}, caption = ${JSON.stringify(String(caption || ''))}, asDoc = ${asFile ? 'true' : 'false'};
+    var reply = Number(${JSON.stringify(String(replyTo || '').replace(/[^0-9]/g, ''))});
+    if (!${pid} || !files.length) return 'failed';
+    function fileOf(f) { var bin = atob(f.data), bytes = new Uint8Array(bin.length); for (var k = 0; k < bin.length; k++) bytes[k] = bin.charCodeAt(k); return new File([bytes], f.name || 'file', { type: f.mime || 'application/octet-stream' }); }
+    function size(file) { return createImageBitmap(file).then(function (b) { var d = { w: b.width, h: b.height }; if (b.close) b.close(); return d; }, function () { return null; }); }
+    var chain = Promise.resolve(), sent = 0;
+    files.forEach(function (f, i) {
+        chain = chain.then(function () {
+            var file = fileOf(f), photo = !asDoc && /^image\\/(jpeg|png|webp)$/.test(file.type);
+            return (photo ? size(file) : Promise.resolve(null)).then(function (d) {
+                var o = { peerId: ${pid}, file: file, isMedia: !!(photo && d) };
+                if (photo && d) { o.width = d.w; o.height = d.h; o.objectURL = URL.createObjectURL(file); }
+                if (i === 0 && caption) o.caption = caption;
+                if (i === 0 && reply) o.replyToMsgId = reply;
+                return Promise.resolve(M.appMessagesManager.sendFile(o)).then(function () { sent++; });
+            });
+        });
+    });
+    return chain.then(function () { return true; }, function () { return sent ? 'unsure' : 'failed'; });
+})()`
+}
+
 /** The chat is read up to its newest message (what the page does when its chat is looked at). */
 function READ(peerId) {
     const pid = Number(peerId) || 0
@@ -477,4 +510,4 @@ function FULL_PICTURE(key) {
 // which chat the tab has open (to bring it there for what still goes through its field)
 const TAB_CHAT = 'window.appImManager && appImManager.chat ? String(appImManager.chat.peerId) : ""'
 
-module.exports = { HISTORY, OLDER, SEND, READ, FULL_PICTURE, TAB_CHAT, DATA_HELPER, FIRST, STEP, MOST }
+module.exports = { HISTORY, OLDER, SEND, SEND_FILES, READ, FULL_PICTURE, TAB_CHAT, DATA_HELPER, FIRST, STEP, MOST }

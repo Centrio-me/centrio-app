@@ -3,14 +3,14 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const vm = require('node:vm')
-const { HISTORY, OLDER, SEND, READ } = require('../../renderer/all-inbox/data/telegram-data')
+const { HISTORY, OLDER, SEND, SEND_FILES, READ } = require('../../renderer/all-inbox/data/telegram-data')
 
 const ME = 100
 const USER = 200
 const GROUP = -300
 
 function fakeTelegram({ peers, history, dialog = {}, canSend = true }) {
-    const calls = { sendText: [], readHistory: [], getHistory: [] }
+    const calls = { sendText: [], readHistory: [], getHistory: [], sendFile: [] }
     const managers = {
         appUsersManager: { getUser: async (id) => peers[id] || null },
         appChatsManager: { getChat: async (id) => peers[-id] || null },
@@ -21,6 +21,7 @@ function fakeTelegram({ peers, history, dialog = {}, canSend = true }) {
             reloadMessages: async () => [],
             canSendToPeer: async () => canSend,
             sendText: async (o) => { calls.sendText.push(o) },
+            sendFile: async (o) => { if (o.file.name === 'bad.bin') throw new Error('no'); calls.sendFile.push({ ...o, file: o.file.name, type: o.file.type }) },
             readHistory: async (o) => { calls.readHistory.push(o) }
         }
     }
@@ -143,4 +144,19 @@ test('reading marks the chat read up to its newest message only when there is so
     assert.deepEqual({ ...tg.calls.readHistory[0] }, { peerId: USER, maxId: 77 })
     const none = fakeTelegram({ peers: {}, history: {}, dialog: { unread_count: 0, top_message: 77 } })
     assert.equal(await none.run(READ(USER)), false)
+})
+
+test('telegram data: photos and files go through Telegram\'s own sending of files, the words with the first', async () => {
+    const tg = fakeTelegram({ peers: {}, history: {} })
+    class File { constructor(parts, name, o) { this.name = name; this.type = o.type } }
+    Object.assign(tg.ctx, { File, atob: (b) => Buffer.from(b, 'base64').toString('binary'), createImageBitmap: async () => ({ width: 800, height: 600 }), URL: { createObjectURL: () => 'blob:x' } })
+    const files = [{ name: 'a.jpg', mime: 'image/jpeg', data: 'AAAA' }, { name: 'b.pdf', mime: 'application/pdf', data: 'AAAA' }]
+    assert.equal(await tg.run(SEND_FILES(USER, files, 'смотри', false, '77')), true)
+    assert.deepEqual(tg.calls.sendFile.map((o) => [o.peerId, o.file, o.isMedia, o.caption || '', o.replyToMsgId || 0, o.width || 0]), [[USER, 'a.jpg', true, 'смотри', 77, 800], [USER, 'b.pdf', false, '', 0, 0]])
+    // «как файл»: the photo goes as a file
+    assert.equal(await tg.run(SEND_FILES(USER, [files[0]], '', true, '')), true)
+    assert.equal(tg.calls.sendFile[2].isMedia, false)
+    // nothing went: 'failed'; something went: 'unsure'
+    assert.equal(await tg.run(SEND_FILES(USER, [{ name: 'bad.bin', mime: 'x/y', data: 'AA==' }], '', false, '')), 'failed')
+    assert.equal(await tg.run(SEND_FILES(USER, [files[1], { name: 'bad.bin', mime: 'x/y', data: 'AA==' }], '', false, '')), 'unsure')
 })
