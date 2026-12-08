@@ -53,8 +53,23 @@ function __waWave(levels) {
 
 // the part shared by the list and the conversation: the store and how a message reads in one line
 const WA_STORE = `
+// WhatsApp's modules are asked for only once WhatsApp has drawn its chat list: asked while it was still starting, they were
+// set up out of WhatsApp's own order and the page never finished loading while «Все мессенджеры» was open (Oleg, 3.16.1,
+// 2026-12-08: «вацап веб не хотел грузиться пока не закрыл окно все мессенджеры»)
+// Once seen, the page stays ready (a narrow window may show only the open chat, #main, without the list).
+function __waReady() {
+    if (window.__ciWaReady) return true;
+    return (window.__ciWaReady = !!document.querySelector('#pane-side, #main'));
+}
 function __waStore() {
+    if (!__waReady()) return null;
     try { return typeof window.require === 'function' ? window.require('WAWebCollections') : null; } catch (e) { return null; }
+}
+// the chat a script works on: the one our window reads by its id (4.0, «данные вместо экрана»), else the tab's open one
+function __waChatNow(C) {
+    if (!C || !C.Chat) return null;
+    if (window.__ciPeerOverride) { try { return C.Chat.get(String(window.__ciPeerOverride)) || null; } catch (e) { return null; } }
+    return C.Chat.getActive ? C.Chat.getActive() : null;
 }
 function __waName(C, wid) {
     if (!wid) return '';
@@ -63,7 +78,7 @@ function __waName(C, wid) {
 }
 // a message of the open chat by the id our window has (the row's data-id, or WhatsApp's own short id)
 function __waMsg(C, id) {
-    var chat = C && C.Chat.getActive ? C.Chat.getActive() : null;
+    var chat = __waChatNow(C);
     if (!chat || !chat.msgs) return null;
     var all = chat.msgs.getModelsArray();
     for (var i = all.length - 1; i >= 0; i--) {
@@ -254,7 +269,7 @@ function whatsappChat({ AVATAR_HELPER, IMAGE_HELPER }) {
             var main = document.querySelector('#main');
             if (!main) return { title: '', subtitle: '', messages: [], none: true };
             var C = __waStore();
-            var active = C && C.Chat.getActive ? C.Chat.getActive() : null;
+            var active = __waChatNow(C);
             // a chat opened from here often comes with only its last message or two: WhatsApp loads earlier ones when its own list is
             // scrolled, which nobody does in a tab behind our window (Oleg, 2026-12-07: «открываются, но не грузят старые сообщения»)
             if (active && active.msgs && active.msgs.length < ${WA_FILL}) __waEarlier(active);
@@ -400,8 +415,7 @@ function whatsappChat({ AVATAR_HELPER, IMAGE_HELPER }) {
         // the page's own store, nothing is opened in the tab
         INFO: `(function () {${WA_STORE}
             var C = __waStore();
-            if (!C || !C.Chat.getActive) return null;
-            var a = C.Chat.getActive();
+            var a = __waChatNow(C);
             if (!a) return null;
             var server = a.id && a.id.server, title = __waTitle(C, a);
             if (server === 'g.us' || a.isGroup) {
@@ -507,7 +521,7 @@ function whatsappChat({ AVATAR_HELPER, IMAGE_HELPER }) {
         // answer a message (3.8.3): WhatsApp's own quote of the chat, set before the text is typed into its field
         REPLY: (id) => `(function () {${WA_STORE}
             var C = __waStore(), m = __waMsg(C, ${JSON.stringify(String(id))});
-            var chat = C && C.Chat.getActive ? C.Chat.getActive() : null;
+            var chat = __waChatNow(C);
             if (!m || !chat) return false;
             try { chat.composeQuotedMsg = m; return true; } catch (e) { return false; }
         })()`,
@@ -522,7 +536,7 @@ function whatsappChat({ AVATAR_HELPER, IMAGE_HELPER }) {
         // «у всех» revokes it (WhatsApp leaves «Вы удалили это сообщение»), otherwise it goes from this chat only
         DELETE: (id, forAll) => `(function () {${WA_STORE}
             var C = __waStore(), m = __waMsg(C, ${JSON.stringify(String(id))});
-            var chat = C && C.Chat.getActive ? C.Chat.getActive() : null;
+            var chat = __waChatNow(C);
             if (!m || !chat) return false;
             try {
                 var done = ${forAll ? 'true' : 'false'}
@@ -534,7 +548,7 @@ function whatsappChat({ AVATAR_HELPER, IMAGE_HELPER }) {
         // «Файл»: WhatsApp has no drop zone for documents — the files (read by the main process) are prepared as
         // documents by WhatsApp itself and sent to the open chat; the text is the caption of the first
         SEND_DOCUMENTS: (files, caption) => `(function () {${WA_STORE}
-            var C = __waStore(), chat = C && C.Chat.getActive ? C.Chat.getActive() : null;
+            var C = __waStore(), chat = __waChatNow(C);
             var files = ${JSON.stringify(files)}, caption = ${JSON.stringify(String(caption || ''))};
             if (!chat || !files.length) return false;
             var OD = window.require('WAWebMediaOpaqueData'), prepRaw = window.require('WAWebPrepRawMedia').prepRawMedia;
@@ -556,7 +570,7 @@ function whatsappChat({ AVATAR_HELPER, IMAGE_HELPER }) {
         // the open chat read, through WhatsApp's own «seen» (only when something in it is unread)
         READ: `(function () {${WA_STORE}
             var C = __waStore();
-            var chat = C && C.Chat.getActive ? C.Chat.getActive() : null;
+            var chat = __waChatNow(C);
             if (!chat || !(chat.unreadCount > 0)) return false;
             try {
                 var U = window.require('WAWebUpdateUnreadChatAction');
@@ -571,7 +585,7 @@ function whatsappChat({ AVATAR_HELPER, IMAGE_HELPER }) {
             var first = document.querySelector('#main [role=row]');
             if (!first) return false;
             var C = __waStore();
-            var chat = C && C.Chat.getActive ? C.Chat.getActive() : null;
+            var chat = __waChatNow(C);
             var lim = __waLimit(chat);
             var held = document.querySelectorAll('#main [role=row]').length;
             if (lim.n >= ${WA_MOST_MESSAGES}) return true;
@@ -585,4 +599,4 @@ function whatsappChat({ AVATAR_HELPER, IMAGE_HELPER }) {
     }
 }
 
-module.exports = { whatsappList, whatsappChat, __waWave }
+module.exports = { whatsappList, whatsappChat, __waWave, WA_STORE }

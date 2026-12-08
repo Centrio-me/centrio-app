@@ -20,6 +20,13 @@ function __vkPulse() {
     for (var i = 0; i < items.length && i < 6; i++) s += '|' + String(items[i].innerText || '').slice(0, 160);
     return s;
 }
+// the conversation a script is for: the one «Все мессенджеры» reads by its id (4.0), else the one open in the tab
+function __vkPeer() {
+    if (window.__ciPeerOverride) return Number(window.__ciPeerOverride);
+    var m0 = /\\/im\\/convo\\/(-?\\d+)/.exec(location.pathname);
+    return m0 ? Number(m0[1]) : 0;
+}
+function __vkH(peer) { var all = window.__ciVkHists || (window.__ciVkHists = {}); return all[peer] || null; }
 function __vkApi() { return window.vkApi && typeof window.vkApi.api === 'function' ? window.vkApi : null; }
 function __vkPeople(r) {
     var p = {};
@@ -103,7 +110,8 @@ function vkList() {
             } catch (e) {}
             // if VK's page did not follow the address, it is opened the plain way
             setTimeout(function () { if (!document.querySelector('.ConvoComposer__input, [class*=ConvoComposer]')) location.href = path; }, 1500);
-            if (window.__ciVkHist) window.__ciVkHist.at = 0;
+            var hs = window.__ciVkHists && window.__ciVkHists[peer];
+            if (hs) hs.at = 0;
             return true;
         })()`,
         locate: () => '(function () { return null; })()'
@@ -114,11 +122,10 @@ function vkChat() {
     return {
         CHAT: `(function () {${VK_COMMON}
             var api = __vkApi();
-            var m0 = /\\/im\\/convo\\/(-?\\d+)/.exec(location.pathname);
-            if (!api || !m0) return { title: '', subtitle: '', messages: [], none: true };
-            var peer = Number(m0[1]);
-            var h = window.__ciVkHist;
-            if (!h || h.peer !== peer) h = window.__ciVkHist = { peer: peer, at: 0, count: ${VK_MESSAGES}, data: null, busy: false };
+            var peer = __vkPeer();
+            if (!api || !peer) return { title: '', subtitle: '', messages: [], none: true };
+            var h = __vkH(peer);
+            if (!h) h = window.__ciVkHists[peer] = { peer: peer, at: 0, count: ${VK_MESSAGES}, data: null, busy: false };
             var pulse = __vkPulse();
             if (h.data && ((h.busy && Date.now() - (h.busyAt || 0) < 20000) || (Date.now() - h.at < ${VK_HISTORY_EVERY_MS} && pulse === h.pulse))) return h.data;
             h.busy = true; h.busyAt = Date.now(); h.pulse = pulse;
@@ -196,7 +203,7 @@ function vkChat() {
                     out.push(row);
                 });
                 var can = conv.can_write ? conv.can_write.allowed !== false : true;
-                h.data = { title: title, subtitle: subtitle, canWrite: can, messages: out };
+                h.data = { title: title, subtitle: subtitle, canWrite: can, messages: out, atEnd: true, atStart: typeof r.count === 'number' && (r.items || []).length >= r.count };
                 h.media = media;
                 h.polls = pollRefs;
                 h.at = Date.now(); h.busy = false;
@@ -209,7 +216,7 @@ function vkChat() {
             var r = el.getBoundingClientRect();
             if (!r.width || !r.height) return null;
             el.focus();
-            if (window.__ciVkHist) window.__ciVkHist.at = 0;
+            for (var k in (window.__ciVkHists || {})) window.__ciVkHists[k].at = 0;
             return { x: r.left + Math.min(40, r.width / 2), y: r.top + r.height / 2 };
         })()`,
         // a dropped file joins VK's message field; Enter there sends it with the text
@@ -229,7 +236,7 @@ function vkChat() {
         })()`,
         // a vote in a poll of the open conversation, through VK's own vote (indexes of the chosen options)
         VOTE: (id, indexes) => `(function () {${VK_COMMON}
-            var api = __vkApi(), h = window.__ciVkHist, ref = h && h.polls && h.polls[${JSON.stringify(String(id))}];
+            var api = __vkApi(), h = __vkH(__vkPeer()), ref = h && h.polls && h.polls[${JSON.stringify(String(id))}];
             var pick = ${JSON.stringify((indexes || []).map(Number).filter((n) => Number.isInteger(n) && n >= 0))};
             if (!api || !ref || !pick.length) return false;
             var ids = pick.map(function (i) { return ref.answers[i]; }).filter(function (x) { return x != null; });
@@ -242,9 +249,8 @@ function vkChat() {
         // the open conversation read, through VK's own «read» (only when something in it is unread)
         READ: `(function () {${VK_COMMON}
             var api = __vkApi();
-            var m0 = /\\/im\\/convo\\/(-?\\d+)/.exec(location.pathname);
-            if (!api || !m0) return false;
-            var peer = Number(m0[1]);
+            var peer = __vkPeer();
+            if (!api || !peer) return false;
             return Promise.resolve(api.api('messages.getConversationsById', { peer_ids: peer })).then(function (r) {
                 var c = r && r.items && r.items[0];
                 if (!c || !(c.unread_count > 0)) return false;
@@ -255,8 +261,8 @@ function vkChat() {
             }).catch(function () { return false; });
         })()`,
         // a voice message of the open conversation, from VK's own address of it
-        MEDIA: (id) => `(function () {
-            var h = window.__ciVkHist, url = h && h.media && h.media[${JSON.stringify(String(id))}];
+        MEDIA: (id) => `(function () {${VK_COMMON}
+            var h = __vkH(__vkPeer()), url = h && h.media && h.media[${JSON.stringify(String(id))}];
             if (!url || url.indexOf('https://') !== 0) return null;
             return fetch(url).then(function (r) { return r.ok ? r.blob() : null; }).then(function (blob) {
                 if (!blob || blob.size > ${VK_MEDIA_MAX_BYTES}) return null;
@@ -269,8 +275,8 @@ function vkChat() {
             }).catch(function () { return null; });
         })()`,
         // earlier messages: VK is asked for more of the history next time
-        OLDER: `(function () {
-            var h = window.__ciVkHist;
+        OLDER: `(function () {${VK_COMMON}
+            var h = __vkH(__vkPeer());
             if (!h || h.count >= 200) return false;
             h.count += ${VK_OLDER_STEP}; h.at = 0;
             return true;
@@ -278,4 +284,35 @@ function vkChat() {
     }
 }
 
-module.exports = { vkList, vkChat }
+// 4.0: a VK conversation read and written by its id through VK's own API caller on the page — the tab keeps the
+// conversation it has, nothing is typed into it
+function vkData() {
+    const chat = vkChat()
+    const withPeer = (key, code) => {
+        const peer = /^-?\d+$/.test(String(key)) ? String(key) : '0'
+        return `(function () { window.__ciPeerOverride = ${peer}; try { return ${code}; } finally { window.__ciPeerOverride = 0; } })()`
+    }
+    // VK not ready yet (no API caller on the page) is no answer, not an empty conversation
+    const HISTORY_OF = `(function () { var r = ${chat.CHAT}; return r && typeof r.then === 'function' ? r.then(function (x) { return x && x.none ? null : x; }) : (r && r.none ? null : r); })()`
+    return {
+        HISTORY: (key) => withPeer(key, HISTORY_OF),
+        OLDER: (key) => withPeer(key, chat.OLDER),
+        READ: (key) => withPeer(key, chat.READ),
+        SEND: (key, text, opts = {}) => withPeer(key, `(function () {${VK_COMMON}
+            var api = __vkApi(), peer = __vkPeer();
+            if (!api) return 'missing';
+            if (!peer) return false;
+            var p = { peer_id: peer, message: ${JSON.stringify(String(text || ''))}, random_id: Math.floor(Math.random() * 2147483647) };
+            var reply = Number(${JSON.stringify(String(opts.replyTo || ''))}.split('_')[0]);
+            if (reply > 0) p.reply_to = reply;
+            return Promise.resolve(api.api('messages.send', p)).then(function (r) {
+                var h = __vkH(peer); if (h) h.at = 0;
+                if (window.__ciVkList) window.__ciVkList.at = 0;
+                return r != null;
+            }, function () { return false; });
+        })()`),
+        TAB_CHAT: `(function () { var m0 = /\\/im\\/convo\\/(-?\\d+)/.exec(location.pathname); return m0 ? m0[1] : ''; })()`
+    }
+}
+
+module.exports = { vkList, vkChat, vkData }

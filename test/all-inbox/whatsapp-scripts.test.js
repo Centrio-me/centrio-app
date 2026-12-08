@@ -30,7 +30,8 @@ test('a round video message (ptv) is a video, drawn round', () => {
 function mediaAnswer(stage) {
     const msg = { id: { _serialized: 'ABC', id: 'ABC' }, type: 'video', mimetype: 'video/mp4', mediaData: { mediaStage: stage } }
     const C = { Chat: { getActive: () => ({ msgs: { getModelsArray: () => [msg] } }) } }
-    const sandbox = { window: { require: () => C }, Promise, Blob, Proxy, AbortController, URL, setTimeout, Date, fetch: async () => ({ ok: false }) }
+    // a page WhatsApp has finished loading
+    const sandbox = { window: { require: () => C, __ciWaReady: true }, Promise, Blob, Proxy, AbortController, URL, setTimeout, Date, fetch: async () => ({ ok: false }) }
     sandbox.window.window = sandbox.window
     return vm.runInNewContext(wa.MEDIA('ABC'), sandbox)
 }
@@ -49,7 +50,7 @@ const waList = adapterFor('https://web.whatsapp.com/')
 
 function listTitles(chats) {
     const C = { Chat: { getModelsArray: () => chats }, Contact: { get: () => null } }
-    const sandbox = { window: { require: () => C }, document: { querySelectorAll: () => [] }, Date, Promise, Object, setTimeout }
+    const sandbox = { window: { require: () => C }, document: { querySelectorAll: () => [], querySelector: (s) => (s === '#pane-side, #main' ? {} : null) }, Date, Promise, Object, setTimeout }
     sandbox.window.window = sandbox.window
     return [...vm.runInNewContext(waList.LIST, sandbox)].map((c) => c.title)
 }
@@ -103,4 +104,16 @@ test('the read messages grow with each scroll to the top, up to a thousand', () 
 test('a chat opened with only its last messages asks WhatsApp for earlier ones at once', () => {
     assert.ok(wa.CHAT.includes('active.msgs.length < 40) __waEarlier(active)'))
     assert.ok(wa.CHAT.includes('L.loadEarlierMsgs({ chat: chat })'))
+})
+
+// 3.16.1 (Oleg, 2026-12-08): WhatsApp Web did not finish loading while «Все мессенджеры» was open — the list asked for
+// WhatsApp's modules every 2 s while the page was still starting
+test('nothing of WhatsApp is asked for before its page has drawn the chat list or a chat', () => {
+    let asked = 0
+    const sandbox = { window: { require: () => { asked++; return { Chat: { getModelsArray: () => [] } } } }, document: { querySelectorAll: () => [], querySelector: () => null }, Date, Promise, Object, setTimeout }
+    sandbox.window.window = sandbox.window
+    assert.deepEqual([...vm.runInNewContext(waList.LIST, sandbox)], [])
+    assert.equal(asked, 0)
+    assert.equal(vm.runInNewContext(require('../../renderer/all-inbox/tab-home').CURRENT.whatsapp, sandbox), '')
+    assert.equal(asked, 0)
 })

@@ -196,10 +196,23 @@ const UNREAD_DETECT_SCRIPT = `(function() {
         : hostname.indexOf('telegram') !== -1
         ? ['[aria-label*="unread" i]', '.ListItem-badge', '.badge', '.Badge', '.counter', '.Counter', '[class*="unread" i]', '[class*="badge" i]', '[data-testid*="unread" i]', '[data-testid*="badge" i]']
         : ['.unread-count', '.badge-counter', '.chat-unread-count', '.conversations-badge', '[aria-label*="unread" i]', '[class*="unread" i]', '[class*="badge-count" i]', '[class*="unreadcount" i]', '[data-testid*="unread" i]', '[data-testid*="badge" i]']
-    var domCount = scanSelectors(selectors)
-    if (typeof titleCount === 'number' && titleCount > 0) return titleCount
-    if (typeof domCount === 'number' && domCount > 0) return domCount
-    return 0
+    function fromPage() {
+        var domCount = scanSelectors(selectors)
+        if (typeof titleCount === 'number' && titleCount > 0) return titleCount
+        if (typeof domCount === 'number' && domCount > 0) return domCount
+        return 0
+    }
+    // Telegram (Web K): its own count of unread chats that are not muted — the number on its «All chats» folder. The
+    // first visible badge of the page was that folder's while no chat was open, but a chat's own «1» once a chat was
+    // open, so the counter jumped 18 ↔ 1 every 5 s (2026-12-08).
+    var tg = hostname.indexOf('telegram') !== -1 && window.rootScope && rootScope.managers && rootScope.managers.dialogsStorage
+    if (tg && typeof tg.getFolder === 'function') {
+        return Promise.resolve(tg.getFolder(0)).then(function (f) {
+            var set = f && f.unreadUnmutedPeerIds
+            return set && typeof set.size === 'number' ? set.size : fromPage()
+        }, fromPage)
+    }
+    return fromPage()
 })()`
 
 const UNREAD_POLL_MS = 5000

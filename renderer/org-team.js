@@ -124,21 +124,26 @@ function createOrgTeamApi({
     // The server says "Not a member of this organization" when the team was deleted or the person was removed
     // while this app still holds the old team in its cached account. Refresh the account from the server, forget
     // the team locally and report the step as fine: being in no team is a normal state, not a sync problem.
+    // Only the server's own words count: a bare 403 (a new check on the server, a proxy, a passing failure) used to be taken
+    // for «removed from the team», and every work sign-in on the computer was wiped (TEAM, 2026-12-08: «вылетели все
+    // мессенджеры после обновления»).
     function isMembershipLost(result) {
         if (!result || result.success) return false
         const text = String(result.error || result.message || '')
-        return /not a member/i.test(text) || String(result.code || result.status) === '403'
+        return /not a member/i.test(text)
     }
 
     async function handleMembershipLost() {
+        // The account itself must confirm it: no team in it any more. If the server cannot be asked, or still names a
+        // team, nothing is wiped (the next check asks again).
+        let user = null
         try {
             const me = await authorizedInvoke('api-me')
-            const user = me?.success ? (me.data?.user || me.data) : null
-            if (user && user.email) {
-                const nextUser = { ...user, orgSummary: user.orgSummary || null }
-                cloudStore.setUser(nextUser)
-            }
+            user = me?.success ? (me.data?.user || me.data) : null
         } catch {}
+        if (!user || !user.email) return
+        cloudStore.setUser({ ...user, orgSummary: user.orgSummary || null })
+        if (user.orgSummary && user.orgSummary.orgId) { tick(); return }
         state.orgForcedTheme = null
         // the server says he is no longer in the team: his work sign-ins go (review M1)
         invokeIpc('team:wipe-sessions', 'all').catch(() => {})
@@ -465,6 +470,7 @@ function createOrgTeamApi({
     const PRESENCE_MS = 30 * 1000
     const ACCOUNT_CHECK_MS = 60 * 1000
     const TEAM_DEVICE_KEY = 'centrio-team-device'
+    const TEAM_SIGNED_OUT_KEY = 'centrio-team-signed-out'
     let presenceTimer = null
     let accountTimer = null
     let liveOrgId = null
@@ -479,6 +485,11 @@ function createOrgTeamApi({
     }
     function forgetTeamDevice() {
         try { localStorage.removeItem(TEAM_DEVICE_KEY) } catch {}
+        try { localStorage.removeItem(TEAM_SIGNED_OUT_KEY) } catch {}
+    }
+    // set by the «Выйти» button (renderer/cloud.js), not by a session the app lost by itself
+    function signedOutOnPurpose(userId) {
+        try { return localStorage.getItem(TEAM_SIGNED_OUT_KEY) === String(userId) } catch { return false }
     }
 
     const notesUi = createTeamNotes({
@@ -577,12 +588,15 @@ function createOrgTeamApi({
         return res
     }
 
-    // Signing out (or into another account) ends this device's work sign-ins, as removal does.
+    // Signing out (or into another account) ends this device's work sign-ins, as removal does. An account the app lost by
+    // itself (an expired or refused session, a server change) is not a sign-out: the work sign-ins stay until the person
+    // signs in again — to another account they go then (TEAM, 2026-12-08: all work messengers were wiped at once).
     async function checkAccountChange() {
         const device = readTeamDevice()
         if (!device) return
         const user = cloudStore.getUser()
         if (user && user.id === device.userId) return
+        if (!user && !signedOutOnPurpose(device.userId)) return
         await runPendingCommands()
         try {
             await wipeTeamSessions('all')

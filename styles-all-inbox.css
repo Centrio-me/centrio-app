@@ -447,6 +447,9 @@ html[data-mode="light"] .aic, html[data-theme="light"] .aic {
     --link-in: #3390ec; --link-out: #3390ec;
 }
 .aic-list { display: flex; flex-direction: column; gap: 2px; max-width: 760px; margin: 0 auto; padding-bottom: 6px; }
+/* a short conversation sits at the bottom, by the field, as in messengers (4.0: a chat of one message hung at the top
+   over an empty window) */
+.aic-list { box-sizing: border-box; min-height: 100%; justify-content: flex-end; }
 .aic-loading { padding: 40px; text-align: center; color: var(--text-muted); font-size: 13px; }
 
 /* the date floats at the top while scrolling */
