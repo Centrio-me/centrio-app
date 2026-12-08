@@ -34,11 +34,21 @@ function topicError(e) {
 }
 
 /**
+ * The group this is about: the one chosen in «Все мессенджеры» (read by its id, window.__ciPeerOverride — it was checked to
+ * have topics when it was read), else the one open in the tab
+ */
+function tabOrChosenChat() {
+    var over = window.__ciPeerOverride
+    if (over) return { peerId: over, isForum: true }
+    return window.appImManager && window.appImManager.chat
+}
+
+/**
  * Runs in the Telegram tab. op: 'create' (a new topic named title) or 'rename' (topic topicId gets the name title).
  * Resolves { ok: true, id } or { ok: false, error } — never rejects.
  */
 function tgTopicEdit(op, topicId, title) {
-    var chat = window.appImManager && window.appImManager.chat
+    var chat = tabOrChosenChat()
     var m = window.rootScope && window.rootScope.managers
     var name = topicName(title)
     if (!chat || !m || !m.apiManager || !(chat.isForum || chat.isForumTopic)) return Promise.resolve({ ok: false, error: 'nochat' })
@@ -75,7 +85,7 @@ function tgTopicEdit(op, topicId, title) {
 
 /** Runs in the Telegram tab: may the person make topics in the open group? true / false, null when it cannot be told */
 function tgTopicRights() {
-    var chat = window.appImManager && window.appImManager.chat
+    var chat = tabOrChosenChat()
     var m = window.rootScope && window.rootScope.managers
     if (!chat || !m || !m.appChatsManager || !(chat.isForum || chat.isForumTopic)) return Promise.resolve(null)
     return Promise.resolve(m.appChatsManager.hasRights(Math.abs(Number(chat.peerId)), 'manage_topics'))
@@ -94,6 +104,6 @@ const TOPIC_ERRORS = {
 }
 
 // the text put into a page script: the functions above, as they are
-const TOPIC_EDIT_HELPER = pageFunctions({ topicName, madeTopicId, topicError, tgTopicEdit, tgTopicRights })
+const TOPIC_EDIT_HELPER = pageFunctions({ topicName, madeTopicId, topicError, tabOrChosenChat, tgTopicEdit, tgTopicRights })
 
-module.exports = { topicName, madeTopicId, topicError, tgTopicEdit, tgTopicRights, TOPIC_ERRORS, TOPIC_EDIT_HELPER }
+module.exports = { topicName, madeTopicId, topicError, tabOrChosenChat, tgTopicEdit, tgTopicRights, TOPIC_ERRORS, TOPIC_EDIT_HELPER }

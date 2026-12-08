@@ -204,6 +204,7 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         // a group with topics (Telegram): a topic is opened in the tab by its id, and the chips follow what the tab shows
         onTopic: async (id) => {
             const w = tab()
+            if (w && isData(current) && typeof current.adapter.data.TOPICS === 'function') { showThread(current, id); return }
             if (!w || !current || typeof current.adapter.OPEN_TOPIC !== 'function') return
             const ok = await run(w, current.adapter.OPEN_TOPIC(id))
             if (ok === true) { current.topicAt = 0; poll() }
@@ -219,7 +220,10 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
             const res = got && typeof got === 'object' ? got : { ok: false, error: 'failed' }
             if (res.ok && current === cur) {
                 cur.topicAt = 0
-                if (op === 'create' && res.id) await run(w, cur.adapter.OPEN_TOPIC(String(res.id)))
+                if (op === 'create' && res.id) {
+                    if (isData(cur) && typeof cur.adapter.data.TOPICS === 'function') { showThread(cur, res.id); return res }
+                    await run(w, cur.adapter.OPEN_TOPIC(String(res.id)))
+                }
                 // Telegram draws the new topic in its list a moment later: the list is asked again then
                 setTimeout(() => { if (current === cur) { cur.topicAt = 0; poll() } }, 1500)
                 poll()
@@ -375,7 +379,7 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         }
         if (!cur.confirmed) { cur.confirmed = true; view.setMismatch(false, ''); if (typeof cur.onConfirmed === 'function') cur.onConfirmed() }
         // a picture whose answer was lost: a new session, so the next read brings every picture again
-        if (missingImages(data.messages, cur.images)) cur.script = withImageMemo(cur.adapter.data.HISTORY(cur.chat.key), newSession())
+        if (missingImages(data.messages, cur.images)) cur.script = withImageMemo(cur.adapter.data.HISTORY(cur.chat.key, cur.thread), newSession())
         cur.history = keepMediaSizes(cur.history || [], resolveImages(data.messages, cur.images))
         cur.atStart = data.atStart === true
         lastRows = buildTimeline(cur.history, Date.now())
@@ -388,9 +392,50 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
             cur.hurrying = true
             setTimeout(() => { cur.hurrying = false; if (current === cur) poll(true) }, PICTURE_HURRY_MS)
         }
-        const sub = [data.subtitle, cur.chat.messengerName].filter(Boolean).join(' · ')
+        // a group with topics (Telegram): its topics are read from Telegram's own list by the group's id, and a chip shows
+        // one topic here without touching the tab (before, the tab was moved to the topic and nothing here changed)
+        if (data.forum && typeof cur.adapter.data.TOPICS === 'function') dataTopics(w, cur)
+        const topic = data.forum ? topicTitle(cur) : ''
+        const sub = [topic ? `Тема: ${topic}` : data.subtitle, cur.chat.messengerName].filter(Boolean).join(' · ')
         view.setSubtitle(sub)
         onSubtitle(cur.chat, data.subtitle)
+    }
+
+    // the name of the topic shown (data mode), '' for the whole group
+    function topicTitle(cur) {
+        if (!cur.thread) return ''
+        const t = (cur.topics || []).find((x) => String(x.id) === String(cur.thread))
+        return t ? t.title : ''
+    }
+
+    function dataTopics(w, cur) {
+        if (Date.now() - (cur.topicAt || 0) > TOPICS_EVERY_MS && !cur.topicsAsked) {
+            cur.topicsAsked = true
+            cur.topicAt = Date.now()
+            withTimeout(w.executeJavaScript(cur.adapter.data.TOPICS(cur.chat.key)).catch(() => null), READ_TIMEOUT_MS * 3).then((list) => {
+                cur.topicsAsked = false
+                if (current === cur && Array.isArray(list)) { cur.topics = list; view.setTopics(list, topicTitle(cur)) }
+            })
+        }
+        // may the person make and rename topics here: asked once for the chat (null: cannot be told, the buttons stay)
+        if (cur.topicRights === undefined && typeof cur.adapter.TOPIC_RIGHTS === 'string') {
+            cur.topicRights = null
+            run(w, cur.adapter.TOPIC_RIGHTS, READ_TIMEOUT_MS).then((yes) => { if (current === cur) { cur.topicRights = yes === false ? false : yes === true ? true : null; if (cur.topics) view.setTopics(cur.topics, topicTitle(cur), true) } })
+        }
+        if (cur.topics) view.setTopics(cur.topics, topicTitle(cur))
+    }
+
+    // one topic (or, with no id, the whole group) is shown here, read by its id — the tab stays where it is
+    function showThread(cur, id) {
+        cur.thread = Number(id) || 0
+        cur.history = []
+        cur.atStart = false
+        cur.script = withImageMemo(cur.adapter.data.HISTORY(cur.chat.key, cur.thread), newSession())
+        cur.topicAt = 0
+        lastRows = []
+        view.setOpening()
+        if (cur.topics) view.setTopics(cur.topics, topicTitle(cur))
+        poll()
     }
 
     // The messenger behind our window does not see the person (the keyboard is in Centrio, the page counts as «away»),
@@ -427,7 +472,7 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
     let lastMarked = 0
     function markRead(w) {
         if (!current || !view.isReading()) return
-        const code = isData(current) ? current.adapter.data.READ(current.chat.key) : current.adapter.READ
+        const code = isData(current) ? current.adapter.data.READ(current.chat.key, current.thread) : current.adapter.READ
         if (typeof code !== 'string') return
         if (Date.now() - lastMarked < MARK_READ_EVERY_MS) return
         lastMarked = Date.now()
@@ -518,7 +563,7 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
             // Telegram takes our marks as its entities; WhatsApp's text already carries its own marks (send())
             // VK has no marks: its text goes without them
             const { text: plain, entities } = cur.service === 'telegram' || cur.service === 'max' ? entitiesOf(text) : cur.service === 'vk' ? { text: entitiesOf(text).text, entities: [] } : { text, entities: [] }
-            const code = cur.adapter.data.SEND(cur.chat.key, plain, { replyTo: reply ? String(reply.id).split('+')[0] : '', entities })
+            const code = cur.adapter.data.SEND(cur.chat.key, plain, { replyTo: reply ? String(reply.id).split('+')[0] : '', entities, threadId: cur.thread || 0 })
             const sent = await withTimeout(w.executeJavaScript(code).catch(() => false), DATA_SEND_TIMEOUT_MS)
             if (sent === true) return true
             // only when the messenger's own sending is not there at all (an update renamed it) is the text typed into the
@@ -799,7 +844,7 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
                 const data = await ipcRenderer.invoke('all-inbox:read-files', files.map((f) => f.path)).catch(() => [])
                 if (data.length && current === cur) {
                     const replyId = reply ? String(reply.id).split('+')[0] : ''
-                    const said = await run(w, cur.adapter.data.SEND_FILES(cur.chat.key, data, text, asFile, replyId), DOCUMENTS_TIMEOUT_MS)
+                    const said = await run(w, cur.adapter.data.SEND_FILES(cur.chat.key, data, text, asFile, replyId, cur.thread || 0), DOCUMENTS_TIMEOUT_MS)
                     if (said === true) return true
                     if (said !== 'failed' && said !== 'missing' && said !== false) return false
                 }
@@ -842,7 +887,7 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         if (isData(current)) {
             if (current.atStart) return
             const cur = current
-            w.executeJavaScript(cur.adapter.data.OLDER(cur.chat.key)).then((more) => { if (more && current === cur) poll() }).catch(() => {})
+            w.executeJavaScript(cur.adapter.data.OLDER(cur.chat.key, cur.thread)).then((more) => { if (more && current === cur) poll() }).catch(() => {})
             return
         }
         // the tab was scrolled up for the person: only then it is brought back to its newest (toNewest)
@@ -856,7 +901,7 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         if (!adapter) { close(); return false }
         // pictures cross from the tab once per opened chat (chat-adapters.js withImageMemo)
         const session = newSession()
-        current = { chat, adapter, service: adapterId, match: false, onConfirmed, confirmed: false, openedAt: Date.now(), script: withImageMemo(adapter.data ? adapter.data.HISTORY(chat.key) : adapter.CHAT, session), images: new Map() }
+        current = { chat, adapter, service: adapterId, match: false, onConfirmed, confirmed: false, openedAt: Date.now(), thread: 0, script: withImageMemo(adapter.data ? adapter.data.HISTORY(chat.key, 0) : adapter.CHAT, session), images: new Map() }
         loadReactions(adapter)
         pending.clear()
         pressed.clear()
