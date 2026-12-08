@@ -8,6 +8,36 @@
 const WA_CHATS = 150
 const WA_ALL_CHATS = 1500
 const WA_MESSAGES = 120
+// earlier messages: each scroll to the top shows this many more, up to the most (as Telegram and MAX, chat-adapters.js)
+const WA_OLDER_STEP = 80
+const WA_MOST_MESSAGES = 1000
+// a chat holding fewer messages than this is asked for earlier ones as soon as it is open
+const WA_FILL = 40
+// how many of the open chat's messages are read: it grows with each scroll to the top and starts again in another chat
+// (only the last 120 were ever read, so a longer history never came, Oleg 2026-12-07: «не грузят старые сообщения»)
+const WA_LIMIT_HELPER = `
+function __waLimit(chat) {
+    var at = chat && chat.id ? chat.id._serialized : '';
+    var lim = window.__ciWaLimit;
+    if (!lim || lim.at !== at) lim = window.__ciWaLimit = { at: at, n: ${WA_MESSAGES} };
+    return lim;
+}
+// WhatsApp's own loading of earlier messages (the argument is { chat }: given the chat itself it throws). Asked for at most every
+// 1.5 s per chat, and never while it loads or once it says there are none.
+function __waEarlier(chat) {
+    var st = chat && chat.msgs && chat.msgs.msgLoadState;
+    if (!st || st.noEarlierMsgs || st.isLoadingEarlierMsgs) return !!st;
+    var key = chat.id ? chat.id._serialized : '', asked = window.__ciWaEarlier || (window.__ciWaEarlier = {});
+    if (asked[key] && Date.now() - asked[key] < 1500) return true;
+    try {
+        var L = window.require('WAWebChatLoadMessages');
+        if (!L || typeof L.loadEarlierMsgs !== 'function') return false;
+        asked[key] = Date.now();
+        Promise.resolve(L.loadEarlierMsgs({ chat: chat })).catch(function () {});
+        return true;
+    } catch (e) { return false; }
+}
+`
 const WA_AVATARS_AT_ONCE = 6
 
 // a voice message's wave as WhatsApp keeps it (a level per step, its own scale) → levels 0..31 for our player; it ran in
@@ -106,9 +136,15 @@ function __waReactions(C, m) {
         }).filter(Boolean).slice(0, 8);
     } catch (e) { return []; }
 }
+// A chat with someone not in the contacts can have no name of its own yet (often one known only by a hidden id): it was left
+// out of the list, so «Все мессенджеры» missed chats WhatsApp shows (3.16.1). The name they gave themselves, then the
+// number, as WhatsApp does.
 function __waTitle(C, chat) {
     var c = chat.contact;
-    return (c && (c.name || c.verifiedName)) || chat.formattedTitle || chat.name || '';
+    var named = (c && (c.name || c.verifiedName)) || chat.formattedTitle || chat.name || (c && (c.pushname || c.formattedName)) || '';
+    if (named) return named;
+    var id = chat.id || {};
+    return id.server === 'c.us' && /^[0-9]{5,}$/.test(String(id.user || '')) ? '+' + id.user : '';
 }
 function __waGroup(chat) { return !!(chat && (chat.isGroup || (chat.id && chat.id.server === 'g.us'))); }
 function __waLine(m) {
@@ -214,11 +250,14 @@ function whatsappList({ AVATAR_HELPER }) {
 /** @param {{ AVATAR_HELPER: string, IMAGE_HELPER: string }} helpers */
 function whatsappChat({ AVATAR_HELPER, IMAGE_HELPER }) {
     return {
-        CHAT: `(function () {${AVATAR_HELPER}${IMAGE_HELPER}${WA_STORE}
+        CHAT: `(function () {${AVATAR_HELPER}${IMAGE_HELPER}${WA_STORE}${WA_LIMIT_HELPER}
             var main = document.querySelector('#main');
             if (!main) return { title: '', subtitle: '', messages: [], none: true };
             var C = __waStore();
             var active = C && C.Chat.getActive ? C.Chat.getActive() : null;
+            // a chat opened from here often comes with only its last message or two: WhatsApp loads earlier ones when its own list is
+            // scrolled, which nobody does in a tab behind our window (Oleg, 2026-12-07: «открываются, но не грузят старые сообщения»)
+            if (active && active.msgs && active.msgs.length < ${WA_FILL}) __waEarlier(active);
             var byId = {};
             if (active && active.msgs) active.msgs.getModelsArray().forEach(function (m) { if (m.id) byId[m.id.id] = m; });
             var head = main.querySelector('header');
@@ -236,7 +275,7 @@ function whatsappChat({ AVATAR_HELPER, IMAGE_HELPER }) {
             // pictures sent together are one «album» message in WhatsApp's store, with no file of its own: the pictures are its
             // children, and each is taken on its own (Oleg, 2026-11-17: «картинки в вацапе не работают»)
             var entries = [];
-            for (var r0 = Math.max(0, rows.length - ${WA_MESSAGES}); r0 < rows.length; r0++) {
+            for (var r0 = Math.max(0, rows.length - __waLimit(active).n); r0 < rows.length; r0++) {
                 var rw = rows[r0], rid = rw.querySelector('[data-id]'), aid = rid && rid.getAttribute('data-id'), am = aid && byId[aid];
                 if (am && am.type === 'album' && active && active.msgs) {
                     var kids = active.msgs.getModelsArray().filter(function (k) { return k.type !== 'album' && k.parentMsgKey && k.parentMsgKey.id === aid; });
@@ -526,9 +565,20 @@ function whatsappChat({ AVATAR_HELPER, IMAGE_HELPER }) {
                 });
             } catch (e) { return false; }
         })()`,
-        OLDER: `(function () {
+        // more of what the page holds is read first; once all of it is, WhatsApp loads earlier messages with its own command
+        // (the page's scroll to the top did not always load them in a tab hidden behind our window), the scroll as a fallback
+        OLDER: `(function () {${WA_STORE}${WA_LIMIT_HELPER}
             var first = document.querySelector('#main [role=row]');
             if (!first) return false;
+            var C = __waStore();
+            var chat = C && C.Chat.getActive ? C.Chat.getActive() : null;
+            var lim = __waLimit(chat);
+            var held = document.querySelectorAll('#main [role=row]').length;
+            if (lim.n >= ${WA_MOST_MESSAGES}) return true;
+            lim.n = Math.min(${WA_MOST_MESSAGES}, lim.n + ${WA_OLDER_STEP});
+            // the page already holds enough to show more
+            if (held >= lim.n) return true;
+            if (__waEarlier(chat)) return true;
             first.scrollIntoView({ block: 'start' });
             return true;
         })()`

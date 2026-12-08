@@ -56,17 +56,53 @@ function isGroupChat(rows) {
     return new Set(incoming.map((r) => r.author).filter(Boolean)).size >= 2
 }
 
-// while the chat opens in the tab and is read: Centrio's mark turns about its own axis in the middle of the window
-function openingMark() {
+// While the chat opens in the tab and is read, and when it did not open: a card of its own in the middle of the window, solid
+// enough to be read on every background (3.16.1: the grey words of «Чат пока не открылся» could not be read on the light
+// wallpapers, Oleg 2026-12-07). The messenger's mark turns in a ring of its colour; a word on what is slow comes after a moment.
+function cardLogo(chat, stuck) {
+    const logo = el('div', stuck ? 'aic-oc-logo is-stuck' : 'aic-oc-logo')
+    logo.append(Object.assign(el('img'), { src: (chat && chat.messengerIcon) || 'assets/logo.png', alt: '' }))
+    return logo
+}
+
+function openingMark(chat, service) {
     const box = el('div', 'aic-opening')
     box.setAttribute('role', 'status')
-    const mark = el('div', 'aic-opening-mark')
-    mark.append(Object.assign(el('img'), { src: 'assets/logo.png', alt: '' }))
-    box.append(mark, el('div', 'aic-opening-text', 'Открываю чат…'))
+    if (service) box.dataset.service = service
+    const card = el('div', 'aic-oc')
+    const title = el('div', 'aic-oc-title', 'Открываем чат')
+    title.append(el('span', 'aic-oc-dots'))
+    card.append(cardLogo(chat, false), title)
+    const name = chat && chat.messengerName
+    if (name) card.append(el('div', 'aic-oc-text is-later', `${name} ещё загружается, обычно это пара секунд`))
+    box.append(card)
     return box
 }
 
-function createChatView({ onNewest = () => {}, onDismissPending = () => {}, host, onSend, onOpenInTab, onClose, onOlder, onLink, onPicture, onPickFiles, onDescribeFiles, onPasteImage, canReply = () => false, onEdit = null, canEdit = () => false, onReact = null, reactionsFor = () => [], onDelete = null, canDelete = () => false, onMedia = () => Promise.resolve(null), canPlay = () => false, onFile = null, canFile = () => false, onInfo = null, canInfo = () => false, onVote = null, canVote = () => false, onTopic = null, onTopicEdit = null, canTopicEdit = () => false, onTranscribe = null, canTranscribe = () => false }) {
+function stuckCard(chat, service, { onReload, onOpenInTab }) {
+    const box = el('div', 'aic-opening is-stuck')
+    box.setAttribute('role', 'status')
+    if (service) box.dataset.service = service
+    const name = (chat && chat.messengerName) || 'Мессенджер'
+    const card = el('div', 'aic-oc')
+    const acts = el('div', 'aic-oc-acts')
+    if (onReload) {
+        const again = el('button', 'aic-oc-btn is-primary', `Перезагрузить ${name}`)
+        again.type = 'button'
+        again.addEventListener('click', () => onReload())
+        acts.append(again)
+    }
+    const go = el('button', `aic-oc-btn${onReload ? '' : ' is-primary'}`, 'Открыть вкладку')
+    go.type = 'button'
+    go.addEventListener('click', () => onOpenInTab())
+    acts.append(go)
+    card.append(cardLogo(chat, true), el('div', 'aic-oc-title', 'Чат пока не открылся'),
+        el('div', 'aic-oc-text', `${name} ещё загружается или в нём не выполнен вход`), acts)
+    box.append(card)
+    return box
+}
+
+function createChatView({ onReloadTab = null, onNewest = () => {}, onDismissPending = () => {}, host, onSend, onOpenInTab, onClose, onOlder, onLink, onPicture, onPickFiles, onDescribeFiles, onPasteImage, canReply = () => false, onEdit = null, canEdit = () => false, onReact = null, reactionsFor = () => [], onDelete = null, canDelete = () => false, onMedia = () => Promise.resolve(null), canPlay = () => false, onFile = null, canFile = () => false, onInfo = null, canInfo = () => false, onVote = null, canVote = () => false, onTopic = null, onTopicEdit = null, canTopicEdit = () => false, onTranscribe = null, canTranscribe = () => false }) {
     const root = el('section', 'aic')
     root.hidden = true
     root.dataset.bg = readBackground()
@@ -104,6 +140,8 @@ function createChatView({ onNewest = () => {}, onDismissPending = () => {}, host
 
     const drafts = sharedDrafts
     let chatId = ''
+    // the chat being opened and its messenger, for the opening and «не открылся» cards
+    let openingFor = { chat: null, service: '' }
     let shownOnce = false // the field has shown for this chat (it takes the cursor then)
     let chatIsSaved = false // «Избранное»: nobody else to delete a message for
     // a failure says what happened and what to do; a red edge for a moment said nothing (3.8.3 check)
@@ -631,8 +669,9 @@ function createChatView({ onNewest = () => {}, onDismissPending = () => {}, host
     function closeZoom() { lightbox.hide() }
 
     return {
-        show(chat) {
+        show(chat, service = '') {
             root.hidden = false
+            openingFor = { chat, service }
             // the split's own layer (zone placeholders, handles) lies over the page above everything; while our
             // window is open it steps aside, or in three columns the window can't be clicked (3.8.3)
             document.body.classList.add('all-inbox-chat-open')
@@ -649,7 +688,7 @@ function createChatView({ onNewest = () => {}, onDismissPending = () => {}, host
             unseen = 0
             unreadAtOpen = Math.max(0, Number(chat.unread) || 0)
             startId = ''
-            list.replaceChildren(openingMark())
+            list.replaceChildren(openingMark(chat, service))
             // the window comes in softly each time a chat is opened
             root.classList.remove('is-opening')
             void root.offsetWidth
@@ -768,21 +807,19 @@ function createChatView({ onNewest = () => {}, onDismissPending = () => {}, host
                 lastSig = null
                 round.stop()
                 if (openTitle) list.replaceChildren()
-                else if (!list.querySelector('.aic-opening')) list.replaceChildren(openingMark())
+                else if (!list.querySelector('.aic-opening')) list.replaceChildren(openingMark(openingFor.chat, openingFor.service))
             }
         },
         // the chat has not shown up for a while: said plainly, with the way out, instead of turning forever
         setStuck() {
             const box = list.querySelector('.aic-opening')
             if (!box || box.classList.contains('is-stuck')) return
-            const stuck = el('div', 'aic-opening is-stuck')
-            stuck.setAttribute('role', 'status')
-            const go = el('button', 'aic-stuck-btn', 'Открыть в мессенджере')
-            go.type = 'button'
-            go.addEventListener('click', () => onOpenInTab())
-            stuck.append(el('div', 'aic-opening-text', 'Чат пока не открылся'),
-                el('div', 'aic-stuck-text', 'Мессенджер ещё загружается или в нём не выполнен вход.'), go)
-            list.replaceChildren(stuck)
+            list.replaceChildren(stuckCard(openingFor.chat, openingFor.service, { onReload: onReloadTab, onOpenInTab }))
+        },
+        // the tab is reloaded from the card above: the chat is shown opening again
+        setOpening() {
+            lastSig = null
+            list.replaceChildren(openingMark(openingFor.chat, openingFor.service))
         },
         setCanWrite(on) {
             const firstShow = on && !shownOnce

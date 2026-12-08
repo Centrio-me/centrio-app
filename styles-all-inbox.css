@@ -323,7 +323,7 @@ html[data-fx] .aic-head { border-bottom-color: rgba(255, 255, 255, .06); }
 .aic[data-bg="paper"], .aib-swatch[data-bg="paper"] { background: var(--aic-doodles-dark), linear-gradient(170deg, #efe6d6 0%, #e6dcc8 100%); background-size: 360px 360px, auto; }
 .aic[data-bg="graphite"], .aib-swatch[data-bg="graphite"] { background: radial-gradient(rgba(255,255,255,.06) 1px, transparent 1.2px), linear-gradient(180deg, #1b1d22, #121317); background-size: 18px 18px, auto; }
 .aic:is([data-bg="paper"], [data-bg="telegram-light"], [data-bg="whatsapp-light"]) .aic-day > span { background: rgba(255, 255, 255, .62); color: #2f3a2a; }
-.aic:is([data-bg="paper"], [data-bg="telegram-light"], [data-bg="whatsapp-light"]) :is(.aic-loading, .aic-opening-text) { color: #3d4636; text-shadow: none; }
+.aic:is([data-bg="paper"], [data-bg="telegram-light"], [data-bg="whatsapp-light"]) .aic-loading { color: #3d4636; text-shadow: none; }
 /* END chat wallpapers */
 .aib-swatch[data-bg="plain"] { background: var(--bg-primary); }
 .aic[data-bg]:not([data-bg="plain"]) .aic-day > span { background: rgba(0, 0, 0, .35); color: #fff; backdrop-filter: blur(6px); }
@@ -388,6 +388,43 @@ webview.inbox-warm:not(.active) { display: flex; opacity: 0; pointer-events: non
 .ai-notice-btn:hover, .ai-empty-btn:hover { background: var(--accent-dim); }
 .ai-notice-btn:focus-visible, .ai-empty-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ai-empty-btn { margin-top: 12px; }
+/* a messenger with no chats yet (all-inbox.js loadingNotice, 3.16.1): «WhatsApp загружается…» in its own colour, its mark in a
+   turning ring; «… не отвечает» in amber, with «Перезагрузить» */
+.ai-loading {
+    --ring: var(--accent);
+    display: grid; grid-template-columns: 40px 1fr auto; gap: 12px; margin: 4px 8px 8px; padding: 11px 12px; border-radius: 14px;
+    border: 1px solid color-mix(in srgb, var(--ring) 24%, transparent);
+    background: linear-gradient(135deg, color-mix(in srgb, var(--ring) 11%, transparent), color-mix(in srgb, var(--ring) 3%, transparent));
+}
+.ai-loading[data-service="whatsapp"] { --ring: #25d366; }
+.ai-loading[data-service="telegram"] { --ring: #2aabee; }
+.ai-loading[data-service="max"] { --ring: #7c6cf6; }
+.ai-loading[data-service="vk"] { --ring: #0077ff; }
+.ai-loading[data-service="instagram"] { --ring: #e1306c; }
+.ai-loading.is-stuck { --ring: #f59e0b; }
+.ai-loading-logo { position: relative; width: 40px; height: 40px; }
+.ai-loading-logo img { position: absolute; inset: 6px; width: 28px; height: 28px; border-radius: 50%; object-fit: cover; }
+.ai-loading-logo::before {
+    content: ''; position: absolute; inset: 0; border-radius: 50%;
+    border: 2.5px solid color-mix(in srgb, var(--ring) 20%, transparent); border-top-color: var(--ring); animation: aic-ring 1.1s linear infinite;
+}
+.ai-loading.is-stuck .ai-loading-logo::before { animation: none; border-color: color-mix(in srgb, var(--ring) 55%, transparent); }
+.ai-loading-words { min-width: 0; }
+.ai-loading-title { color: var(--text-primary); font-size: 13.5px; font-weight: 700; line-height: 1.3; overflow-wrap: anywhere; }
+.ai-loading-text { margin-top: 2px; color: var(--text-secondary); font-size: 12px; line-height: 1.35; }
+.ai-loading-btn {
+    grid-column: 2 / -1; justify-self: start; height: 32px; padding: 0 13px; border: 0; border-radius: 10px; background: var(--accent); color: #fff;
+    font: inherit; font-size: 12.5px; font-weight: 600; white-space: nowrap; cursor: pointer;
+}
+.ai-loading-btn:hover { filter: brightness(1.1); }
+.ai-loading-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* on the messenger's button: a small turning ring while it loads, «!» when it does not answer */
+.ai-src-spin {
+    width: 13px; height: 13px; border-radius: 50%; flex: none;
+    border: 2px solid color-mix(in srgb, var(--accent) 25%, transparent); border-top-color: var(--accent); animation: aic-ring 1s linear infinite;
+}
+.ai-src-warn { width: 16px; height: 16px; border-radius: 50%; flex: none; background: #f59e0b; color: #1a1200; font-size: 11px; font-weight: 800; line-height: 16px; text-align: center; }
+@media (prefers-reduced-motion: reduce) { .ai-loading-logo::before, .ai-src-spin { animation: none; } }
 .ai-src:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ai-src-dot {
     min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: #fff;
@@ -793,26 +830,61 @@ html[data-theme="light"] .aic-skel:not(.is-out) { background-color: rgba(0, 0, 0
 .aic-row.is-out .aic-contact-btn { color: inherit; }
 .aic-contact-btn:hover { background: color-mix(in srgb, currentColor 10%, transparent); }
 
-/* the chat is opening: Centrio's mark turns about its own axis in the middle of the window (chat-view.js openingMark) */
+/* the chat is opening, or did not open (chat-view.js openingMark, stuckCard): a solid, frosted card in the middle of the
+   window, so its words read on every wallpaper (3.16.1: grey words on the light ones could not be read). The messenger's
+   mark turns in a ring of its own colour */
 .aic-opening {
-    position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
-    pointer-events: none; animation: aic-fade .2s ease-out;
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px;
+    pointer-events: none; animation: aic-fade .2s ease-out; --ring: var(--accent);
 }
-.aic-opening-mark { position: relative; width: 64px; height: 64px; perspective: 400px; }
-.aic-opening-mark::before {
-    content: ''; position: absolute; inset: -18px; border-radius: 50%;
-    background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 45%, transparent), transparent);
-    animation: aic-glow 1.6s ease-in-out infinite;
+.aic-opening[data-service="whatsapp"] { --ring: #25d366; }
+.aic-opening[data-service="telegram"] { --ring: #2aabee; }
+.aic-opening[data-service="max"] { --ring: #7c6cf6; }
+.aic-opening[data-service="vk"] { --ring: #0077ff; }
+.aic-opening[data-service="instagram"] { --ring: #e1306c; }
+.aic-opening.is-stuck { pointer-events: auto; }
+.aic-oc {
+    width: min(392px, 100%); padding: 22px 24px 20px; border-radius: 18px; text-align: center;
+    background: rgba(32, 36, 46, .9); color: #eef0f8; backdrop-filter: blur(14px) saturate(1.2);
+    box-shadow: 0 16px 40px -12px rgba(0, 0, 0, .7), 0 0 0 1px rgba(255, 255, 255, .07);
+    animation: aic-rise .25s ease-out;
 }
-.aic-opening-mark img {
-    position: relative; width: 100%; height: 100%; border-radius: 18px; object-fit: contain;
-    animation: aic-turn 1.4s cubic-bezier(.45, .05, .55, .95) infinite; filter: drop-shadow(0 8px 18px rgba(0, 0, 0, .35));
+.aic-oc-logo { position: relative; width: 52px; height: 52px; margin: 0 auto 12px; }
+.aic-oc-logo img { position: absolute; inset: 7px; width: 38px; height: 38px; border-radius: 50%; object-fit: cover; }
+.aic-oc-logo::before {
+    content: ''; position: absolute; inset: 0; border-radius: 50%;
+    border: 2.5px solid color-mix(in srgb, var(--ring) 20%, transparent); border-top-color: var(--ring);
+    animation: aic-ring 1.1s linear infinite;
 }
-.aic-opening-text { font-size: 13px; font-weight: 600; color: rgba(255, 255, 255, .75); letter-spacing: .01em; text-shadow: 0 1px 6px rgba(0, 0, 0, .4); }
-html[data-theme="light"] .aic[data-bg="plain"] .aic-opening-text { color: var(--text-secondary); text-shadow: none; }
-@keyframes aic-turn { from { transform: rotateY(0deg); } to { transform: rotateY(360deg); } }
-@keyframes aic-glow { 50% { opacity: .45; transform: scale(.85); } }
-@media (prefers-reduced-motion: reduce) { .aic-opening-mark img { animation: none; } .aic-opening-mark::before { animation: none; } }
+.aic-oc-logo.is-stuck::before { animation: none; border: 0; background: rgba(245, 158, 11, .16); }
+.aic-oc-logo.is-stuck img { inset: 9px; width: 34px; height: 34px; }
+.aic-oc-title { font-size: 16px; font-weight: 700; line-height: 1.3; }
+.aic-oc-dots { display: inline-block; width: 18px; text-align: left; }
+.aic-oc-dots::after { content: '...'; display: inline-block; overflow: hidden; vertical-align: bottom; animation: aic-dots 1.2s steps(4) infinite; }
+.aic-oc-text { margin-top: 6px; font-size: 13px; line-height: 1.45; color: #a3a8bd; }
+/* «… ещё загружается» only when the chat takes a moment: a quick opening shows just the mark */
+.aic-oc-text.is-later { opacity: 0; animation: aic-fade .4s ease-out 1.8s forwards; }
+.aic-oc-acts { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 16px; }
+.aic-oc-btn {
+    height: 34px; padding: 0 14px; border: 1px solid rgba(255, 255, 255, .12); border-radius: 10px; background: rgba(255, 255, 255, .08);
+    color: #e6e7f2; font: inherit; font-size: 13px; font-weight: 600; white-space: nowrap; cursor: pointer;
+}
+.aic-oc-btn.is-primary { border-color: transparent; background: var(--accent); color: #fff; }
+.aic-oc-btn:hover { filter: brightness(1.1); }
+.aic-oc-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* light wallpapers and the light plain window: a light card */
+.aic:is([data-bg="paper"], [data-bg="telegram-light"], [data-bg="whatsapp-light"]) .aic-oc,
+html:is([data-theme="light"], [data-mode="light"]) .aic:is([data-bg="plain"], [data-bg="whatsapp"]) .aic-oc {
+    background: rgba(255, 255, 255, .86); color: #1f2330; box-shadow: 0 16px 40px -12px rgba(40, 30, 10, .35), 0 0 0 1px rgba(0, 0, 0, .06);
+}
+.aic:is([data-bg="paper"], [data-bg="telegram-light"], [data-bg="whatsapp-light"]) .aic-oc-text,
+html:is([data-theme="light"], [data-mode="light"]) .aic:is([data-bg="plain"], [data-bg="whatsapp"]) .aic-oc-text { color: #5b6172; }
+.aic:is([data-bg="paper"], [data-bg="telegram-light"], [data-bg="whatsapp-light"]) .aic-oc-btn:not(.is-primary),
+html:is([data-theme="light"], [data-mode="light"]) .aic:is([data-bg="plain"], [data-bg="whatsapp"]) .aic-oc-btn:not(.is-primary) {
+    background: rgba(0, 0, 0, .05); color: #2b3040; border-color: rgba(0, 0, 0, .1);
+}
+@keyframes aic-ring { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .aic-oc-logo::before, .aic-oc-dots::after { animation: none; } .aic-oc-text.is-later { animation-duration: 0s; animation-delay: 0s; } }
 
 /* avatars drawn smoothly when the picture is scaled down */
 .ai-ava > img:not(.ai-service), .aic-ava > img, .aic-avatar img, .aic-contact-ava img { image-rendering: auto; transform: translateZ(0); }
@@ -1152,16 +1224,6 @@ body.all-inbox-chat-open #splitPicker { display: none !important; }
 
 @media (prefers-reduced-motion: reduce) { .aic-ask, .aic-ask-card, .aic-toast { animation: none; } }
 
-/* the chat did not open (chat-view.js setStuck) */
-.aic-opening.is-stuck { pointer-events: auto; gap: 8px; text-align: center; padding: 0 24px; }
-.aic-stuck-text { max-width: 300px; font-size: 12.5px; line-height: 1.45; color: rgba(255, 255, 255, .6); text-shadow: 0 1px 6px rgba(0, 0, 0, .4); }
-html[data-theme="light"] .aic[data-bg="plain"] .aic-stuck-text { color: var(--text-muted); text-shadow: none; }
-.aic-stuck-btn {
-    margin-top: 6px; padding: 8px 16px; border: 0; border-radius: 10px; background: var(--accent); color: #fff;
-    font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
-}
-.aic-stuck-btn:hover { filter: brightness(1.1); }
-.aic-stuck-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 
 /* ── 3.8.3 look check ── */
@@ -1212,7 +1274,7 @@ html[data-theme="light"] .aic-meta.is-floating .aic-check { color: #fff; }
 /* the default wallpaper is a dark slab; on the light theme it draws as the light WhatsApp one (the other wallpapers are the person's choice) */
 html[data-theme="light"] .aic[data-bg="whatsapp"] { background: var(--aic-doodles-dark), #efeae2; background-size: 360px 360px, auto; }
 html[data-theme="light"] .aic[data-bg="whatsapp"] .aic-day > span { background: rgba(255, 255, 255, .62); color: #2f3a2a; }
-html[data-theme="light"] .aic[data-bg="whatsapp"] :is(.aic-loading, .aic-opening-text) { color: #3d4636; text-shadow: none; }
+html[data-theme="light"] .aic[data-bg="whatsapp"] .aic-loading { color: #3d4636; text-shadow: none; }
 /* a header with something solid under it, so the words in it can be read */
 html[data-theme="light"] .aic-head { background: rgba(255, 255, 255, .94); }
 html[data-theme="light"] .aic-head .aic-btn.aic-icon { color: #3f3f46; }

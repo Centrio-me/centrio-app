@@ -23,6 +23,8 @@ const STUCK_AFTER_MS = 10000
 // a tab found on another chat is brought back to the right one this many times, this far apart
 const REOPEN_TRIES = 3
 const REOPEN_AFTER_MS = 2500
+// after «Перезагрузить …» on the card: the time the page is given to come back before the chat is asked for again
+const RELOAD_GRACE_MS = 10000
 // the open chat is read this seldom while another window is in front; not at all while Centrio is hidden
 const AWAY_POLL_MS = 6000
 const READ_TIMEOUT_MS = 2500
@@ -116,8 +118,20 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         host,
         onSend: send,
         // closed by the person: a chat still on its way to open must not come back (all-inbox.js openChat)
-        onOpenInTab: () => { const chat = current && current.chat; close(); onClosed(); if (chat) onOpenTab(chat) },
+        onOpenInTab: () => { const chat = current && current.chat; close('tab'); onClosed(); if (chat) onOpenTab(chat) },
         onClose: () => { close(); onClosed() },
+        // «Перезагрузить WhatsApp» on «Чат пока не открылся»: the tab starts again, and the chat is opened in it once it is back
+        onReloadTab: () => {
+            const w = tab()
+            const cur = current
+            if (!w || !cur) return
+            try { w.reload() } catch {}
+            // the page needs a while to come back: the chat is asked for again only after it, and «не открылся» waits too
+            cur.openedAt = Date.now() + RELOAD_GRACE_MS
+            cur.reopens = 0
+            cur.reopenedAt = cur.openedAt
+            view.setOpening()
+        },
         onDismissPending: (id) => { pending.drop(id); redraw() },
         onOlder: older,
         onNewest: jumpToNewest,
@@ -438,7 +452,11 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         if (!(await stillHere(w, cur))) return false
         const point = await run(w, cur.adapter.COMPOSER)
         if (!point || typeof point.x !== 'number') return false
-        if (!(await typeAt(w, point, text))) return false
+        // words of several lines go in as one paste where the messenger takes it (MAX): its field sends on a typed line
+        // break, so only the first line of a message went and the rest was lost (checked live 2026-12-08, as with edits in 3.15.1)
+        const runs = /\n/.test(text) && typeof cur.adapter.PASTE_TEXT === 'function' ? runsOf(text) : null
+        const pasted = !!runs && !runs.some((r) => r.marks.length) && await pasteAt(w, point, cur.adapter.PASTE_TEXT(runs.map((r) => r.text).join('')))
+        if (!pasted && !(await typeAt(w, point, text))) return false
         pressEnter(w)
         return true
     }
@@ -720,7 +738,7 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         pressed.clear()
         lastRows = []
         setEmojiSet(adapterId)
-        view.show(chat)
+        view.show(chat, adapterId)
         // a note waiting to be sent on goes into the field of the chat that was chosen
         const waiting = window.__centrioPendingNote
         if (waiting) { window.__centrioPendingNote = null; view.prefill({ ...waiting, text: marksForService(waiting.text, adapterId) }); document.dispatchEvent(new CustomEvent('all-inbox-note-delivered')) }
@@ -731,13 +749,15 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         return true
     }
 
-    function close() {
+    /** @param {'tab'} [why] 'tab': the person goes on in the messenger's own tab, which keeps the chat (tab-home.js) */
+    function close(why) {
+        const chat = current && current.chat
         current = null
         clearInterval(timer)
         timer = null
         view.hide()
-        // the row of the chat stops looking open in the list
-        onHidden()
+        // the row of the chat stops looking open in the list; the tab gets its own chat back unless it keeps ours
+        onHidden(chat, why === 'tab' ? 'tab' : '')
     }
 
     return { open, close, isOpen: () => !!current }

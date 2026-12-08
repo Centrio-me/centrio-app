@@ -902,7 +902,9 @@ const max = {
                     // stands in instead (Oleg, 3.15.1: «кружочки без превью»)
                     try {
                         var rv = roundEl.querySelector('video');
-                        var kept = (window.__ciMxRoundPic || {})[id];
+                        // kept by chat and message: the same message id may stand in another chat
+                        var keptKey = location.pathname + '|' + id;
+                        var kept = (window.__ciMxRoundPic || {})[keptKey];
                         var rBtn = roundEl.querySelector('button.video');
                         var rBg = rBtn ? /url\\(["']?([^"')]+)/.exec(rBtn.style.backgroundImage || '') : null;
                         var rImg = roundEl.querySelector('img');
@@ -920,7 +922,7 @@ const max = {
                             roundPic = lit > 4 ? roundCanvas.toDataURL('image/jpeg', 0.82) : '';
                         }
                         // once played, MAX swaps its preview for the player: the preview seen is kept for the message
-                        if (!kept && /^data:image\\//.test(roundPic)) (window.__ciMxRoundPic || (window.__ciMxRoundPic = {}))[id] = roundPic;
+                        if (!kept && /^data:image\\//.test(roundPic)) (window.__ciMxRoundPic || (window.__ciMxRoundPic = {}))[keptKey] = roundPic;
                     } catch (e) { roundPic = ''; }
                 }
                 if (videoEl || roundCanvas) kind = 'video';
@@ -1246,17 +1248,30 @@ const max = {
                 var hush = function () { var vs = round.querySelectorAll('video, audio'); for (var h = 0; h < vs.length; h++) { vs[h].muted = true; } if (window.__ciPlayed) window.__ciPlayed.muted = true; };
                 var srcOf = function (v) { var a = v && (v.currentSrc || v.src || ''); return /^(https:|blob:)/i.test(a) ? { v: v, a: a } : null; };
                 var addr = function () { return srcOf(round.querySelector('video')) || srcOf(window.__ciPlayed); };
+                // MAX plays every round message in one video element of its own, which keeps the address of the one played
+                // before: taken at once, that was the earlier message's video, and two round messages became the same one
+                // (Oleg, 2026-12-08: «последние 2 кружочка … идентичны»). An address that was there before the press, or that
+                // was taken for another message, is waited past — unless MAX gives no other (the same one played again).
+                var owner = window.__ciMxRoundSrc || (window.__ciMxRoundSrc = {});
+                var before = {};
+                [].forEach.call(document.querySelectorAll('video'), function (v) { var a = v.currentSrc || v.src; if (a) before[a] = true; });
+                var stale = function (a) { return (owner[a] && owner[a] !== key) || (before[a] && owner[a] !== key); };
                 hush();
-                if (!addr()) (round.querySelector('button.video') || round.querySelector('button') || round).click();
+                var own = addr();
+                if (!own || stale(own.a)) (round.querySelector('button.video') || round.querySelector('button') || round).click();
                 var started = Date.now();
                 (function wait() {
                     hush();
                     var got = addr();
+                    // the address of another message: MAX has not changed it yet; after a while it is taken as it is,
+                    // but never one known to be another message's
+                    if (got && stale(got.a) && (owner[got.a] || Date.now() - started < 2500)) got = null;
                     if (!got) {
                         if (Date.now() - started > 6000) { window.__ciHushUntil = 0; try { if (window.__ciPlayed) window.__ciPlayed.pause(); } catch (e) {} return resolve(null); }
                         return setTimeout(wait, 100);
                     }
                     window.__ciHushUntil = 0;
+                    owner[got.a] = key;
                     try { got.v.pause(); } catch (e) {}
                     // the sound is given back for when the person plays it in MAX itself
                     // (only once it stays paused: if MAX starts it again, it is paused again and stays silent)
@@ -1265,11 +1280,11 @@ const max = {
                     try {
                         var shot = function () {
                             // a preview already seen is better than a frame of a paused, maybe undrawn video (a black one)
-                            if (!got.v.videoWidth || (window.__ciMxRoundPic || {})[${JSON.stringify(String(id))}]) return;
+                            if (!got.v.videoWidth || (window.__ciMxRoundPic || {})[key]) return;
                             var c = document.createElement('canvas'); c.width = 240; c.height = 240;
                             var side = Math.min(got.v.videoWidth, got.v.videoHeight);
                             c.getContext('2d').drawImage(got.v, (got.v.videoWidth - side) / 2, (got.v.videoHeight - side) / 2, side, side, 0, 0, 240, 240);
-                            (window.__ciMxRoundPic || (window.__ciMxRoundPic = {}))[${JSON.stringify(String(id))}] = c.toDataURL('image/jpeg', 0.82);
+                            (window.__ciMxRoundPic || (window.__ciMxRoundPic = {}))[key] = c.toDataURL('image/jpeg', 0.82);
                         };
                         if (got.v.readyState >= 2) shot(); else got.v.addEventListener('loadeddata', shot, { once: true });
                     } catch (e) {}
