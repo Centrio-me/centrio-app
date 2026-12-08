@@ -9,6 +9,7 @@ const { withListMemo, resolveListAvatars } = require('./list-memo')
 const { mergeInbox, filterInbox } = require('./merge')
 const { attachPanelResize } = require('./panel-resize')
 const { createChatController, clickAt } = require('./chat-controller')
+const { chatAdapterFor } = require('./chat-adapters')
 const { createTabHomes } = require('./tab-home')
 const { loadingState } = require('./loading-state')
 const { sharedDrafts } = require('./drafts')
@@ -200,7 +201,14 @@ function createAllInbox({ state, switchTab, tGet, ipcRenderer, canOpen, store = 
         // the right chat not in the tab: it is opened again (chat-controller.js); the second time not by a remembered address
         onReopen: (chat, attempt) => bringTabToChat(chat, { forget: attempt > 1 }),
         // «Открыть в мессенджере» from a split: the messenger comes into the focused pane
-        onOpenTab: (chat) => { if (state.splitMode) switchTab(chat.messengerId) },
+        onOpenTab: (chat) => {
+            if (state.splitMode) switchTab(chat.messengerId)
+            // a chat read by its id (4.0) is not open in the tab: it is opened there now, and stays (tab-home.js letGo)
+            const view = webviewOf(chat.messengerId)
+            let id = ''
+            try { id = adapterFor(view?.getURL() || '')?.id || '' } catch {}
+            if (chatAdapterFor(id)?.data) bringTabToChat(chat).catch(() => {})
+        },
         onHidden: (chat, why) => {
             unhostTabs(); activeId = ''; listEl.querySelectorAll('.ai-row.is-active').forEach((r) => r.classList.remove('is-active'))
             // the messenger's tab goes back to the chat it had open, unless the person goes on there with ours (tab-home.js)
@@ -712,6 +720,13 @@ function createAllInbox({ state, switchTab, tGet, ipcRenderer, canOpen, store = 
         try { adapter = adapterFor(view.getURL()) } catch {}
         if (!adapter) return
         const run = (code, ms = READ_TIMEOUT_MS) => withTimeout(view.executeJavaScript(code).catch(() => null), ms)
+        // 4.0, «данные вместо экрана»: the chat is read from the messenger's data by its id; the tab keeps its own chat (it
+        // is only noted, in case files are sent through it — tab-home.js puts it back when our window closes)
+        if (chatAdapterFor(adapter.id)?.data) {
+            chats?.open(chat, adapter.id)
+            tabHomes.remember(chat.messengerId, adapter)
+            return
+        }
         // our conversation window comes at once with «Открываю чат…»; the tab behind it is brought to the chat meanwhile.
         // Once the right chat is confirmed open, its address is remembered for next time
         chats?.open(chat, adapter.id, async () => {

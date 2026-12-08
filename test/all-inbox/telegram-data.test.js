@@ -1,0 +1,146 @@
+// «Все мессенджеры» 4.0: a Telegram chat is read from Telegram's own data by its id (data/telegram-data.js). The page
+// scripts run here against a small stand-in of Telegram's store.
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const vm = require('node:vm')
+const { HISTORY, OLDER, SEND, READ } = require('../../renderer/all-inbox/data/telegram-data')
+
+const ME = 100
+const USER = 200
+const GROUP = -300
+
+function fakeTelegram({ peers, history, dialog = {}, canSend = true }) {
+    const calls = { sendText: [], readHistory: [], getHistory: [] }
+    const managers = {
+        appUsersManager: { getUser: async (id) => peers[id] || null },
+        appChatsManager: { getChat: async (id) => peers[-id] || null },
+        dialogsStorage: { getDialogOnly: async () => dialog },
+        appMessagesManager: {
+            getHistory: async (o) => { calls.getHistory.push(o); const all = history[o.peerId] || []; const mids = all.map((m) => m.mid).sort((a, b) => b - a).slice(0, o.limit); return { history: mids, count: all.length, isEnd: { top: mids.length >= all.length } } },
+            getMessageByPeer: async (peerId, mid) => (history[peerId] || []).find((m) => m.mid === mid) || null,
+            reloadMessages: async () => [],
+            canSendToPeer: async () => canSend,
+            sendText: async (o) => { calls.sendText.push(o) },
+            readHistory: async (o) => { calls.readHistory.push(o) }
+        }
+    }
+    const window = { rootScope: { managers, myId: ME } }
+    window.window = window
+    const ctx = vm.createContext({ ...window, window, Promise, Date, Math, String, Number, Array, Object, JSON, setTimeout })
+    // copied out of the page realm, as executeJavaScript does
+    const run = async (code) => { const v = await vm.runInContext(code, ctx); return v === undefined ? v : JSON.parse(JSON.stringify(v)) }
+    return { run, calls, ctx }
+}
+
+const msg = (mid, extra = {}) => ({ _: 'message', mid, date: 1765180800 + mid, message: '', pFlags: {}, ...extra })
+
+test('a chat is read by its id: text, side, read ticks, formatting and the person', async () => {
+    const tg = fakeTelegram({
+        peers: { [USER]: { first_name: 'Аня', last_name: 'К', status: { _: 'userStatusOnline' } } },
+        history: { [USER]: [
+            msg(1, { fromId: USER, message: 'привет **не жирный**' }),
+            msg(2, { fromId: ME, pFlags: { out: true }, message: 'жирный и курсив', entities: [{ _: 'messageEntityBold', offset: 0, length: 6 }, { _: 'messageEntityItalic', offset: 9, length: 6 }] }),
+            msg(3, { fromId: ME, pFlags: { out: true }, message: 'ещё' })
+        ] },
+        dialog: { read_outbox_max_id: 2 }
+    })
+    const r = await tg.run(HISTORY(USER))
+    assert.equal(r.title, 'Аня К')
+    assert.equal(r.subtitle, 'в сети')
+    assert.equal(r.canWrite, true)
+    assert.equal(r.atEnd, true)
+    assert.equal(r.atStart, true)
+    assert.deepEqual(r.messages.map((m) => m.id), ['1', '2', '3'])
+    assert.equal(r.messages[0].out, false)
+    assert.equal(r.messages[0].text, 'привет **не жирный**')
+    assert.equal(r.messages[0].marked, '')
+    assert.equal(r.messages[1].marked, '**жирный** и __курсив__')
+    assert.equal(r.messages[1].read, true)
+    assert.equal(r.messages[2].read, false)
+    // in a chat with one person nobody's name stands over the messages
+    assert.equal(r.messages[0].author, '')
+})
+
+test('in a group the author is named, service messages are events, an album is one message', async () => {
+    const photo = (id) => ({ _: 'messageMediaPhoto', photo: { id, sizes: [{ _: 'photoSize', type: 'x', w: 800, h: 600 }] } })
+    const tg = fakeTelegram({
+        peers: { [GROUP]: { title: 'Команда', participants_count: 3, pFlags: {} }, [USER]: { first_name: 'Олег' } },
+        history: { [GROUP]: [
+            { _: 'messageService', mid: 1, date: 1, fromId: USER, action: { _: 'messageActionChatAddUser' }, pFlags: {} },
+            msg(2, { fromId: USER, grouped_id: 'g1', media: photo(1) }),
+            msg(3, { fromId: USER, grouped_id: 'g1', media: photo(2), message: 'фото с выезда' }),
+            msg(4, { fromId: USER, reply_to: { reply_to_msg_id: 3 }, message: 'ответ' })
+        ] }
+    })
+    const r = await tg.run(HISTORY(GROUP))
+    assert.equal(r.title, 'Команда')
+    assert.equal(r.subtitle, '3 участника')
+    assert.equal(r.messages[0].kind, 'service')
+    assert.match(r.messages[0].text, /^Олег добавил/)
+    const album = r.messages[1]
+    assert.equal(album.kind, 'photo')
+    assert.equal(album.album.length, 2)
+    assert.equal(album.text, 'фото с выезда')
+    assert.equal(album.author, 'Олег')
+    assert.equal(r.messages[2].reply, 'фото с выезда')
+    assert.equal(r.messages[2].replyTitle, 'Олег')
+    assert.equal(r.messages.length, 3)
+})
+
+test('voice, video, file, sticker and poll keep their kinds', async () => {
+    const doc = (attributes, extra = {}) => ({ _: 'messageMediaDocument', document: { _: 'document', attributes, size: 2048, thumbs: [], ...extra } })
+    const tg = fakeTelegram({
+        peers: { [USER]: { first_name: 'Аня' } },
+        history: { [USER]: [
+            msg(1, { media: doc([{ _: 'documentAttributeAudio', duration: 65, pFlags: { voice: true }, waveform: [1, 2, 3] }]) }),
+            msg(2, { media: doc([{ _: 'documentAttributeVideo', duration: 9, w: 320, h: 320, pFlags: { round_message: true } }]) }),
+            msg(3, { media: doc([{ _: 'documentAttributeFilename', file_name: 'отчёт.pdf' }]) }),
+            msg(4, { media: doc([{ _: 'documentAttributeSticker' }], { mime_type: 'application/x-tgsticker' }) }),
+            msg(5, { media: { _: 'messageMediaPoll', poll: { question: 'Когда?', answers: [{ text: 'Сегодня', option: [0] }], pFlags: {} }, results: {} } })
+        ] }
+    })
+    const r = await tg.run(HISTORY(USER))
+    assert.deepEqual(r.messages.map((m) => m.kind), ['voice', 'video', 'file', 'sticker', 'poll'])
+    assert.equal(r.messages[0].duration, '1:05')
+    assert.deepEqual(r.messages[0].waveBytes, [1, 2, 3])
+    assert.equal(r.messages[1].round, true)
+    assert.equal(r.messages[2].name, 'отчёт.pdf')
+    assert.equal(r.messages[2].size, '2 КБ')
+    assert.equal(r.messages[4].poll.question, 'Когда?')
+})
+
+test('earlier messages: the window grows until Telegram says the chat begins', async () => {
+    const many = Array.from({ length: 150 }, (_, i) => msg(i + 1, { message: `m${i + 1}` }))
+    const tg = fakeTelegram({ peers: { [USER]: { first_name: 'Аня' } }, history: { [USER]: many } })
+    let r = await tg.run(HISTORY(USER))
+    assert.equal(r.messages.length, 60)
+    assert.equal(r.messages[59].id, '150')
+    assert.equal(r.atStart, false)
+    assert.equal(await tg.run(OLDER(USER)), true)
+    r = await tg.run(HISTORY(USER))
+    assert.equal(r.messages.length, 120)
+    await tg.run(OLDER(USER))
+    r = await tg.run(HISTORY(USER))
+    assert.equal(r.messages.length, 150)
+    assert.equal(r.atStart, true)
+    assert.equal(await tg.run(OLDER(USER)), false)
+})
+
+test('sending goes to the chat by its id, with the reply and the marks as entities', async () => {
+    const tg = fakeTelegram({ peers: {}, history: {} })
+    assert.equal(await tg.run(SEND(USER, 'жирный текст', { replyTo: '42+x', entities: [{ _: 'messageEntityBold', offset: 0, length: 6 }] })), true)
+    const o = tg.calls.sendText[0]
+    assert.equal(o.peerId, USER)
+    assert.equal(o.text, 'жирный текст')
+    assert.equal(o.replyToMsgId, 42)
+    assert.equal(o.noMarkdown, true)
+    assert.equal(o.entities[0]._, 'messageEntityBold')
+})
+
+test('reading marks the chat read up to its newest message only when there is something unread', async () => {
+    const tg = fakeTelegram({ peers: {}, history: {}, dialog: { unread_count: 2, top_message: 77 } })
+    assert.equal(await tg.run(READ(USER)), true)
+    assert.deepEqual({ ...tg.calls.readHistory[0] }, { peerId: USER, maxId: 77 })
+    const none = fakeTelegram({ peers: {}, history: {}, dialog: { unread_count: 0, top_message: 77 } })
+    assert.equal(await none.run(READ(USER)), false)
+})

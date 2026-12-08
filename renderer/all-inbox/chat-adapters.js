@@ -162,6 +162,8 @@ function __ciMarked(el, drop) {
 `
 
 const telegram = {
+    // «данные вместо экрана» (4.0): the conversation is read and written by the chat's id, the tab is not touched
+    data: require('./data/telegram-data'),
     CHAT: `(function () {${AVATAR_HELPER}${IMAGE_HELPER}${LIMIT_HELPER}${TOPIC_HELPER}
         // Telegram keeps the previous chats on the page too: only the active one counts
         var chat = document.querySelector('.chats-container > .chat.active, #column-center .chat.active');
@@ -251,7 +253,7 @@ const telegram = {
         }
         // a voice message's waveform from Telegram's own message (asked once, ready by the next read)
         var waves = window.__ciTgWaves || (window.__ciTgWaves = {});
-        var peerNow = window.appImManager && appImManager.chat ? appImManager.chat.peerId : 0;
+        var peerNow = (window.__ciPeerOverride ? { peerId: window.__ciPeerOverride } : window.appImManager && appImManager.chat) ? appImManager.chat.peerId : 0;
         function waveOf(mid) {
             var k = peerNow + '_' + mid;
             if (waves[k] !== undefined) return waves[k] || null;
@@ -466,7 +468,7 @@ const telegram = {
         }
         // a group with topics: inside a topic the header names the topic first and the group after it («В <группа>»); the
         // chat is known by the group's name, and the topic is told apart (3.8.8, Oleg: «каналы с темами не поддерживаются»)
-        var tgChat = window.appImManager && appImManager.chat;
+        var tgChat = (window.__ciPeerOverride ? { peerId: window.__ciPeerOverride } : window.appImManager && appImManager.chat);
         var inTopic = !!(tgChat && tgChat.isForumTopic && titles.length > 1);
         return {
             title: inTopic ? __ciText(titles[titles.length - 1]) : (titles[0] ? __ciText(titles[0]) : ''),
@@ -530,7 +532,7 @@ const telegram = {
     // edit an own message (3.8.3) through Telegram's own edit; Telegram itself refuses what may not be edited
     EDIT: (id, text, entities = []) => `(function () {
         var mid = Number(${JSON.stringify(String(id))}), text = ${JSON.stringify(String(text))}, entities = ${JSON.stringify(entities)};
-        var c = window.appImManager && appImManager.chat;
+        var c = (window.__ciPeerOverride ? { peerId: window.__ciPeerOverride } : window.appImManager && appImManager.chat);
         if (!mid || !c || !text) return false;
         var M = rootScope.managers;
         return M.appMessagesManager.getMessageByPeer(c.peerId, mid).then(function (m) {
@@ -542,7 +544,7 @@ const telegram = {
     // a reaction (3.8.3) through Telegram's own; the same reaction again takes it off
     REACT: (id, emoji) => `(function () {
         var mid = Number(${JSON.stringify(String(id))}), emoticon = ${JSON.stringify(String(emoji))};
-        var c = window.appImManager && appImManager.chat;
+        var c = (window.__ciPeerOverride ? { peerId: window.__ciPeerOverride } : window.appImManager && appImManager.chat);
         if (!mid || !c || !emoticon) return false;
         var M = rootScope.managers;
         return M.appMessagesManager.getMessageByPeer(c.peerId, mid).then(function (m) {
@@ -558,7 +560,7 @@ const telegram = {
     // delete an own message (3.8.3) through Telegram's own; «у всех» revokes it for the other side too
     DELETE: (id, forAll) => `(function () {
         var mid = Number(${JSON.stringify(String(id))});
-        var c = window.appImManager && appImManager.chat;
+        var c = (window.__ciPeerOverride ? { peerId: window.__ciPeerOverride } : window.appImManager && appImManager.chat);
         if (!mid || !c) return false;
         return Promise.resolve(rootScope.managers.appMessagesManager.deleteMessages(c.peerId, [mid], ${forAll ? 'true' : 'false'}))
             .then(function () { return true; }, function () { return false; });
@@ -570,7 +572,7 @@ const telegram = {
     // a vote in a poll of the open chat, through Telegram's own vote (indexes of the chosen options)
     VOTE: (id, indexes) => `(function () {
         var mid = Number(${JSON.stringify(String(id))}), pick = ${JSON.stringify((indexes || []).map(Number).filter((n) => Number.isInteger(n) && n >= 0))};
-        var c = window.appImManager && appImManager.chat;
+        var c = (window.__ciPeerOverride ? { peerId: window.__ciPeerOverride } : window.appImManager && appImManager.chat);
         if (!mid || !c || !pick.length) return false;
         var M = rootScope.managers;
         return M.appMessagesManager.getMessageByPeer(c.peerId, mid).then(function (m) {
@@ -584,7 +586,7 @@ const telegram = {
     })()`,
     // the open chat read up to its newest message, through Telegram's own «read» (only when something is unread)
     READ: `(function () {
-        var c = window.appImManager && appImManager.chat;
+        var c = (window.__ciPeerOverride ? { peerId: window.__ciPeerOverride } : window.appImManager && appImManager.chat);
         if (!c || !c.peerId || !window.rootScope) return false;
         var M = rootScope.managers;
         return M.dialogsStorage.getDialogOnly(c.peerId).then(function (d) {
@@ -595,7 +597,7 @@ const telegram = {
     // a voice message, an audio file or a video of the open chat, taken through Telegram's own downloader
     MEDIA: (id) => `(function () {
         var mid = Number(${JSON.stringify(String(id))});
-        var chat = window.appImManager && appImManager.chat;
+        var chat = (window.__ciPeerOverride ? { peerId: window.__ciPeerOverride } : window.appImManager && appImManager.chat);
         if (!mid || !chat || !window.appDownloadManager || !window.rootScope) return null;
         return rootScope.managers.appMessagesManager.getMessageByPeer(chat.peerId, mid).then(function (m) {
             var doc = m && m.media && m.media.document;
@@ -615,7 +617,7 @@ const telegram = {
     })()`,
     // what the open channel, group or person says about itself: its name, address, people or number and description (3.8.7)
     INFO: `(function () {
-        var chat = window.appImManager && appImManager.chat;
+        var chat = (window.__ciPeerOverride ? { peerId: window.__ciPeerOverride } : window.appImManager && appImManager.chat);
         if (!chat || !window.rootScope) return null;
         var pid = Number(chat.peerId), m = rootScope.managers;
         if (pid > 0) {
@@ -640,7 +642,7 @@ const telegram = {
     // the topics of the open group with topics: their names and unread counts, read from the list Telegram draws for them
     // in the tab (it is opened for a moment and closed again)
     TOPICS: `(function () {${TOPIC_HELPER}
-        var chat = window.appImManager && appImManager.chat, d = window.appDialogsManager;
+        var chat = (window.__ciPeerOverride ? { peerId: window.__ciPeerOverride } : window.appImManager && appImManager.chat), d = window.appDialogsManager;
         if (!chat || !d || !(chat.isForum || chat.isForumTopic) || typeof d.toggleForumTabByPeerId !== 'function') return null;
         var peerId = chat.peerId;
         return Promise.resolve(d.toggleForumTabByPeerId(peerId, true)).then(function () {
@@ -693,7 +695,7 @@ const telegram = {
     })()`,
     // one topic of the open group with topics, or (no id) all of them together as before
     OPEN_TOPIC: (thread) => `(function () {
-        var chat = window.appImManager && appImManager.chat;
+        var chat = (window.__ciPeerOverride ? { peerId: window.__ciPeerOverride } : window.appImManager && appImManager.chat);
         if (!chat || typeof appImManager.setInnerPeer !== 'function') return false;
         var t = Number(${JSON.stringify(String(thread || ''))});
         try { appImManager.setInnerPeer(t ? { peerId: chat.peerId, threadId: t } : { peerId: chat.peerId }); return true; } catch (e) { return false; }
@@ -701,7 +703,7 @@ const telegram = {
     // a document (any file) of the open chat, taken through Telegram's own downloader, with its name (3.8.7)
     FILE: (id) => `(function () {
         var mid = Number(${JSON.stringify(String(id))});
-        var chat = window.appImManager && appImManager.chat;
+        var chat = (window.__ciPeerOverride ? { peerId: window.__ciPeerOverride } : window.appImManager && appImManager.chat);
         if (!mid || !chat || !window.appDownloadManager || !window.rootScope) return null;
         return rootScope.managers.appMessagesManager.getMessageByPeer(chat.peerId, mid).then(function (m) {
             var doc = m && m.media && m.media.document;
@@ -739,7 +741,7 @@ const telegram = {
         // the page knows whether the chat's newest message is loaded: until it is, the caller asks again — one press only
         // reached the next part of a channel (3.15.1, Oleg: «кнопка вниз не доводит до последнего, останавливается на
         // каком-то дне»)
-        var bubbles = window.appImManager && appImManager.chat && appImManager.chat.bubbles;
+        var bubbles = (window.__ciPeerOverride ? { peerId: window.__ciPeerOverride } : window.appImManager && appImManager.chat) && appImManager.chat.bubbles;
         var loaded = bubbles && bubbles.scrollable && bubbles.scrollable.loadedAll;
         return loaded && loaded.bottom === false ? 'more' : true;
     })()`
@@ -1539,16 +1541,20 @@ function withImageMemo(chatScript, session) {
             memo.k[key] = value.length;
             return value;
         }
-        var r = ${chatScript};
-        if (!r || !r.messages) return r;
-        for (var i = 0; i < r.messages.length; i++) {
-            var m = r.messages[i];
-            m.media = once(m.media, 'm' + m.id);
-            m.avatar = once(m.avatar, m.avatarKey);
-            if (m.album) for (var j = 0; j < m.album.length; j++) m.album[j].src = once(m.album[j].src, m.album[j].key);
-            if (m.webpage) m.webpage.image = once(m.webpage.image, 'w' + m.id);
+        function fix(r) {
+            if (!r || !r.messages) return r;
+            for (var i = 0; i < r.messages.length; i++) {
+                var m = r.messages[i];
+                m.media = once(m.media, 'm' + m.id);
+                m.avatar = once(m.avatar, m.avatarKey);
+                if (m.album) for (var j = 0; j < m.album.length; j++) m.album[j].src = once(m.album[j].src, m.album[j].key);
+                if (m.webpage) m.webpage.image = once(m.webpage.image, 'w' + m.id);
+            }
+            return r;
         }
-        return r;
+        // a reader of the messenger's data (4.0) answers later: its answer is memoised the same way
+        var r0 = ${chatScript};
+        return r0 && typeof r0.then === 'function' ? r0.then(fix) : fix(r0);
     })()`
 }
 

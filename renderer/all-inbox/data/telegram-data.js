@@ -345,6 +345,7 @@ function HISTORY(peerId) {
                 kind: kind,
                 author: group && !isOut ? (__st.names[fromId] || '') : '',
                 avatar: group && !isOut ? __avatar(fromId) : '',
+                avatarKey: group && !isOut ? 'a' + fromId : '',
                 avatarText: '',
                 group: group ? 'u' + fromId + '_' + groupN : '',
                 forwarded: fwd,
@@ -415,12 +416,14 @@ function OLDER(peerId) {
  * A text sent through Telegram's own sending (the same the page's field uses), to the chat by its id: nothing is typed into
  * the tab. Marks of our field arrive as Telegram's entities; a reply goes with the id of the message answered.
  */
-function SEND(peerId, text, { replyTo = 0, threadId = 0 } = {}) {
+function SEND(peerId, text, { replyTo = 0, threadId = 0, entities = [] } = {}) {
     const pid = Number(peerId) || 0
     return `(function () {
     var M = window.rootScope && rootScope.managers;
     if (!M || !${pid}) return false;
-    var o = { peerId: ${pid}, text: ${JSON.stringify(String(text || ''))}, clearDraft: true };
+    // the words go as they are (noMarkdown: a «*» typed is a «*»); our marks come as Telegram's own entities
+    var o = { peerId: ${pid}, text: ${JSON.stringify(String(text || ''))}, noMarkdown: true };
+    var ents = ${JSON.stringify(Array.isArray(entities) ? entities : [])}; if (ents.length) o.entities = ents;
     var r = Number(${JSON.stringify(String(replyTo || '').replace(/[^0-9]/g, ''))}); if (r) o.replyToMsgId = r;
     var t = Number(${JSON.stringify(String(threadId || '').replace(/[^0-9]/g, ''))}); if (t) o.threadId = t;
     return Promise.resolve(M.appMessagesManager.sendText(o)).then(function () { return true; }, function () { return false; });
