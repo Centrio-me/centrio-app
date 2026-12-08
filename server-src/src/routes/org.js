@@ -32,6 +32,7 @@ const {
   creditSeatPayment,
   planSeatOrder
 } = require('../lib/org')
+const { planUltraSeats, planUltraUpgrade, ultraCoversPeriod, TEAM_PLAN } = require('../lib/team-ultra-plan')
 
 // Корпоративная версия (TEAM) — Phase 1 (см. Obsidian → Centrio →
 // Корпоративная версия → план + журнал реализации). Organizations, seats,
@@ -1315,7 +1316,6 @@ router.get('/:orgId/alerts', authMiddleware, requireOrgRole(['OWNER', 'ADMIN']),
 router.post('/:orgId/seats/create-payment', seatPaymentLimiter, authMiddleware, requireOrgRole(['OWNER']), async (req, res) => {
   try {
     const period = req.body?.period === 'year' ? 'year' : 'month'
-    const cfg = SEAT_PLANS[period]
 
     const org = await prisma.organization.findUnique({ where: { id: req.params.orgId } })
     if (!org) return res.status(404).json({ success: false, error: 'Организация не найдена' })
@@ -1323,9 +1323,12 @@ router.post('/:orgId/seats/create-payment', seatPaymentLimiter, authMiddleware, 
     const order = planSeatOrder(org, req.body, { minSeats: MIN_SEATS, maxSeats: MAX_SEATS_SELF_SERVICE })
     if (order.error) return res.status(400).json({ success: false, error: order.error })
     const seats = order.seats
-    // adding seats mid-period is billed at the monthly rate, prorated by the days left
-    const unit = order.mode === 'add' ? parseFloat(SEAT_PLANS.month.pricePerSeat) : parseFloat(cfg.pricePerSeat)
-    const totalAmount = Math.max(1, Math.round(unit * seats * order.factor * 100) / 100).toFixed(2)
+    // TEAM or TEAM Ultra (2026-12-08): the owner picks with body.plan = 'ultra'; seats added to a team whose VPN
+    // covers the period are always Ultra seats. Adding seats mid-period is billed at the monthly rate, prorated.
+    const priced = planUltraSeats(org, order, { wantsUltra: req.body?.plan === 'ultra', period, teamSeatPlans: SEAT_PLANS })
+    if (priced.error) return res.status(400).json({ success: false, error: priced.error })
+    const cfg = priced.seatPlan
+    const totalAmount = Math.max(1, Math.round(priced.unitPrice * seats * order.factor * 100) / 100).toFixed(2)
     const ikey = uuidv4()
 
     const { data: yk } = await axios.post(`${YK_API}/payments`, {
@@ -1337,7 +1340,7 @@ router.post('/:orgId/seats/create-payment', seatPaymentLimiter, authMiddleware, 
       confirmation: { type: 'redirect', return_url: `${FRONT}/team?payment=success` },
       capture: true,
       description: `${cfg.label} × ${seats}`,
-      metadata: { orgId: org.id, userId: req.user.id, seats, period, months: cfg.months, mode: order.mode },
+      metadata: { orgId: org.id, userId: req.user.id, seats, period, months: cfg.months, mode: order.mode, ...(priced.teamPlan ? { teamPlan: priced.teamPlan } : {}) },
       receipt: {
         customer: { email: req.user.email },
         items: [{
@@ -1366,7 +1369,8 @@ router.post('/:orgId/seats/create-payment', seatPaymentLimiter, authMiddleware, 
         months: cfg.months,
         orgId: org.id,
         seats,
-        days: order.days
+        days: order.days,
+        teamPlan: priced.teamPlan
       }
     })
 
@@ -1374,6 +1378,79 @@ router.post('/:orgId/seats/create-payment', seatPaymentLimiter, authMiddleware, 
   } catch (err) {
     console.error('Org seat payment create error:', err.response?.data || err.message)
     res.status(500).json({ success: false, error: 'Ошибка создания платежа' })
+  }
+})
+
+// ── POST /api/org/:orgId/seats/ultra-upgrade ────────────────────────────
+// TEAM Ultra (2026-12-08): adds Centrio VPN to an already paid TEAM period — every seat, for the days left
+// (299 ₽ a seat a month, 249 ₽ when more than a month is left). The VPN then renews with the seats.
+// Credited by the same paths as any seat payment (status poll, webhooks) through creditSeatPayment.
+router.post('/:orgId/seats/ultra-upgrade', seatPaymentLimiter, authMiddleware, requireOrgRole(['OWNER']), async (req, res) => {
+  try {
+    const org = await prisma.organization.findUnique({ where: { id: req.params.orgId } })
+    if (!org) return res.status(404).json({ success: false, error: 'Организация не найдена' })
+    const upgrade = planUltraUpgrade(org)
+    if (upgrade.error) return res.status(400).json({ success: false, error: upgrade.error })
+
+    const label = `Centrio TEAM Ultra — VPN для ${upgrade.seats} мест на ${upgrade.days} дн.`
+    const { data: yk } = await axios.post(`${YK_API}/payments`, {
+      amount: { value: upgrade.amount, currency: 'RUB' },
+      confirmation: { type: 'redirect', return_url: `${FRONT}/team?payment=success` },
+      capture: true,
+      description: label,
+      metadata: { orgId: org.id, userId: req.user.id, seats: upgrade.seats, days: upgrade.days, mode: 'ultra-upgrade', teamPlan: TEAM_PLAN.ULTRA_UPGRADE },
+      receipt: {
+        customer: { email: req.user.email },
+        items: [{
+          description: label,
+          quantity: '1.00',
+          amount: { value: upgrade.amount, currency: 'RUB' },
+          vat_code: 1,
+          payment_mode: 'full_payment',
+          payment_subject: 'service'
+        }]
+      }
+    }, {
+      auth: ykAuth(),
+      headers: { 'Idempotence-Key': uuidv4() }
+    })
+
+    await prisma.payment.create({
+      data: {
+        userId: req.user.id,
+        amount: parseFloat(upgrade.amount),
+        currency: 'RUB',
+        status: 'PENDING',
+        provider: 'yookassa',
+        providerPayId: yk.id,
+        plan: 'TEAM',
+        months: 1,
+        orgId: org.id,
+        seats: upgrade.seats,
+        days: upgrade.days,
+        teamPlan: TEAM_PLAN.ULTRA_UPGRADE
+      }
+    })
+
+    res.json({ success: true, data: { paymentId: yk.id, confirmationUrl: yk.confirmation.confirmation_url, amount: upgrade.amount, days: upgrade.days } })
+  } catch (err) {
+    console.error('Org ultra upgrade payment error:', err.response?.data || err.message)
+    res.status(500).json({ success: false, error: 'Ошибка создания платежа' })
+  }
+})
+
+// ── GET /api/org/:orgId/seats/ultra-quote ───────────────────────────────
+// What «Перейти на TEAM Ultra» costs right now, for the site to show before the owner pays.
+router.get('/:orgId/seats/ultra-quote', authMiddleware, requireOrgRole(['OWNER']), async (req, res) => {
+  try {
+    const org = await prisma.organization.findUnique({ where: { id: req.params.orgId } })
+    if (!org) return res.status(404).json({ success: false, error: 'Организация не найдена' })
+    const upgrade = planUltraUpgrade(org)
+    if (upgrade.error) return res.status(400).json({ success: false, error: upgrade.error })
+    res.json({ success: true, data: upgrade })
+  } catch (err) {
+    console.error('Org ultra quote error:', err.message)
+    res.status(500).json({ success: false, error: 'Ошибка расчёта' })
   }
 })
 
@@ -1395,6 +1472,10 @@ router.post('/:orgId/seats/create-payment-fride', seatPaymentLimiter, authMiddle
 
     const org = await prisma.organization.findUnique({ where: { id: req.params.orgId } })
     if (!org) return res.status(404).json({ success: false, error: 'Организация не найдена' })
+    // TEAM Ultra is sold in rubles only for now (2026-12-08): an EUR payment would add seats without the VPN.
+    if (req.body?.plan === 'ultra' || ultraCoversPeriod(org)) {
+      return res.status(400).json({ success: false, error: 'TEAM Ultra пока оплачивается только в рублях (ЮKassa)' })
+    }
 
     const order = planSeatOrder(org, req.body, { minSeats: MIN_SEATS, maxSeats: MAX_SEATS_SELF_SERVICE })
     if (order.error) return res.status(400).json({ success: false, error: order.error })

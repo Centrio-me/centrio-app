@@ -181,6 +181,7 @@ model Payment {
   days          Int?
   orgId         String?
   seats         Int?
+  teamPlan      String?
   invoice       Invoice?
   organization  Organization? @relation(fields: [orgId], references: [id])
   user          User          @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -232,6 +233,9 @@ model Organization {
   logoUrl              String?
   vpnConfigName        String?
   vpnConfigLink        String?
+  ultraUntil           DateTime?
+  autoRenewUltra       Boolean                  @default(false)
+  teamVpnAccess        TeamVpnAccess[]
   invoices             Invoice[]
   auditLogs            OrgAuditLog[]
   invites              OrgInvite[]
@@ -930,4 +934,25 @@ model OrgNoteRead {
   note   OrgNote  @relation(fields: [noteId], references: [id], onDelete: Cascade)
 
   @@unique([noteId, userId])
+}
+
+// TEAM Ultra (2026-12-08): one row per employee VPN subscription at the provider (lib/team-vpn-access.js).
+model TeamVpnAccess {
+  id              String       @id @default(uuid())
+  orgId           String
+  userId          String
+  mode            String
+  activeKey       String?      @unique
+  status          String
+  subscriptionId  String?
+  subscriptionUrl String?
+  expiresAt       DateTime?
+  chargedUsdMinor Int          @default(0)
+  lastError       String?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  organization    Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@index([orgId, status])
+  @@index([mode, status, updatedAt])
 }
