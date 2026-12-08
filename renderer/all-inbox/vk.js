@@ -156,7 +156,8 @@ function vkChat() {
                 else if (people[peer] && people[peer].seen) subtitle = (people[peer].sex === 1 ? 'была ' : 'был ') + 'в ' + clock(people[peer].seen);
                 var out = [];
                 var items = (r.items || []).slice().reverse();
-                items.forEach(function (m) {
+                // one message VK writes in a way we do not know never keeps the whole chat from showing: it is left out
+                items.forEach(function (m) { try {
                     var id = String(m.id), base = { out: !!m.out, read: !!(m.out && conv.out_read >= m.id), at: m.date * 1000, time: clock(m.date) };
                     var who = people[m.from_id];
                     if (isChat && !m.out && who) { base.author = who.name; base.avatar = who.photo; base.avatarKey = 'vka' + m.from_id; base.group = 'g' + m.from_id; }
@@ -201,7 +202,7 @@ function vkChat() {
                     if (row.kind === 'text' && !row.text) return;
                     if (photos.length > 1 && !row.text && row.kind === 'text') return;
                     out.push(row);
-                });
+                } catch (e) {} });
                 var can = conv.can_write ? conv.can_write.allowed !== false : true;
                 h.data = { title: title, subtitle: subtitle, canWrite: can, messages: out, atEnd: true, atStart: typeof r.count === 'number' && (r.items || []).length >= r.count };
                 h.media = media;

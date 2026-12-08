@@ -62,7 +62,9 @@ function whatsappData({ IMAGE_HELPER }) {
     var out = [];
     // what was left out and why (counts only): a reader that shows nothing says where its messages went
     var dropped = { noId: 0, event: 0, empty: 0 };
-    for (var i = 0; i < list.length; i++) {
+    // one message WhatsApp writes in a way we do not know never keeps the whole chat from showing: it is left out
+    // (one voice message did that in 3.17.0: «Чат пока не открылся», Oleg)
+    for (var i = 0; i < list.length; i++) { try {
         // a message is known by WhatsApp's whole key where the model gives it, else by its own short id (both are what
         // __waMsg finds it by for answers, reactions and files)
         var m = list[i], mk = m.id || {}, type = m.type;
@@ -129,7 +131,7 @@ function whatsappData({ IMAGE_HELPER }) {
             at: at,
             time: m.t ? clock(m.t) : ''
         });
-    }
+    } catch (e) { dropped.failed = (dropped.failed || 0) + 1; } }
     var canWrite = true;
     try {
         if (chat.isReadOnly) canWrite = false;

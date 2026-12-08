@@ -15,6 +15,8 @@ const MOST_MESSAGES = 1000
 const FRESH_MS = 15000
 const LIST_FRESH_MS = 60000
 const LIST_PAGES = 12
+// a chat not found in the first pages: MAX's list is read further, up to this many pages
+const LIST_PAGES_DEEP = 60
 const MEDIA_MAX_BYTES = 100 * 1024 * 1024
 const FILE_MAX_BYTES = 40 * 1024 * 1024
 const REACTIONS = ['👍', '❤️', '😂', '🔥', '😮', '😢', '👏', '🙏']
@@ -72,16 +74,17 @@ function __mxdPeople(ids) {
     }));
 }
 // MAX's chat list, page after page, and the title of every chat as MAX's list shows it
-function __mxdList(force) {
+function __mxdList(force, deep) {
     if (__mxd.listBusy) return __mxd.listBusy;
     if (!force && Date.now() - __mxd.listAt < ${LIST_FRESH_MS}) return Promise.resolve(true);
+    var most = deep ? ${LIST_PAGES_DEEP} : ${LIST_PAGES};
     var got = [], pages = 0;
     function page(marker) {
         return __mxAsk(53, { marker: marker }, 10000).then(function (r) {
             if (!r || r.error) return pages > 0;
             pages++;
             (r.chats || []).forEach(function (c) { got.push(c); });
-            if (r.marker && pages < ${LIST_PAGES} && (r.chats || []).length) return page(r.marker);
+            if (r.marker && pages < most && (r.chats || []).length) return page(r.marker);
             return true;
         });
     }
@@ -98,20 +101,58 @@ function __mxdList(force) {
             var ids = Object.keys(__mxd.chats).sort(function (a, b) { return (__mxd.chats[b].lastEventTime || 0) - (__mxd.chats[a].lastEventTime || 0); });
             ids.forEach(function (id) { __mxdTitlesOf(__mxd.chats[id]).forEach(function (t) { if (t && !(t in titles)) titles[t] = __mxd.chats[id].id; }); });
             __mxd.titles = titles;
+            // the same names compared by letters and digits only (an emoji, «ё», a double space or a capital letter in a
+            // name kept a chat from being found: «Чат пока не открылся», owner 2026-12-08)
+            var norm = {};
+            Object.keys(titles).forEach(function (t) { var n = __mxdNorm(t); if (n && !(n in norm)) norm[n] = titles[t]; });
+            __mxd.norm = norm;
             __mxd.listAt = Date.now();
             return true;
         });
     }).then(function (v) { __mxd.listBusy = null; return v; }, function () { __mxd.listBusy = null; return false; });
     return __mxd.listBusy;
 }
-// the chat id of a chat of Centrio's list (its title), or of a chat id itself
+function __mxdNorm(t) { return String(t || '').toLowerCase().replace(/ё/g, 'е').replace(/[^\\p{L}\\p{N}]/gu, ''); }
+function __mxdKnown(key) {
+    if (__mxd.titles[key] != null) return __mxd.titles[key];
+    var n = __mxdNorm(key);
+    return n && __mxd.norm && __mxd.norm[n] != null ? __mxd.norm[n] : null;
+}
+// the chat the tab has open, when it is the one asked for (its id is in the tab's address): asked from MAX by its id when
+// MAX's list has not given it yet
+function __mxdFromTab(key) {
+    var m0 = /^\\/(-?[0-9]+)$/.exec(location.pathname);
+    if (!m0) return Promise.resolve(null);
+    var id = m0[1], n = __mxdNorm(key);
+    function fits() { var c = __mxd.chats[id]; return c && __mxdTitlesOf(c).some(function (t) { return __mxdNorm(t) === n; }) ? c.id : null; }
+    if (__mxd.chats[id]) return Promise.resolve(fits());
+    return __mxAsk(48, { chatIds: [__mxdI64(id)] }, 8000).then(function (r) {
+        var c = r && r.chats && r.chats[0];
+        if (!c) return null;
+        __mxd.chats[String(c.id)] = c;
+        return (c.type === 'DIALOG' ? __mxdPeople([__mxdOther(c)]) : Promise.resolve()).then(fits);
+    }, function () { return null; });
+}
+// the chat id of a chat of Centrio's list (its title), or of a chat id itself: by MAX's list (the name as MAX writes it,
+// then by letters and digits only), by the chat open in the tab, and by MAX's whole list as the last way
 function __mxdChatId(key) {
     if (typeof key === 'number') return Promise.resolve(key);
     key = String(key || '');
     if (/^-?[0-9]+$/.test(key)) return Promise.resolve(Number(key));
-    key = key.replace(/\s+/g, ' ').trim();
-    if (__mxd.titles[key] != null) return Promise.resolve(__mxd.titles[key]);
-    return __mxdList(Date.now() - __mxd.listAt > 10000).then(function () { return __mxd.titles[key] != null ? __mxd.titles[key] : null; });
+    key = key.replace(/\\s+/g, ' ').trim();
+    var known = __mxdKnown(key);
+    if (known != null) return Promise.resolve(known);
+    function keep(id) { if (id != null) __mxd.titles[key] = id; return id; }
+    return __mxdList(Date.now() - __mxd.listAt > 10000).then(function () {
+        var id = __mxdKnown(key);
+        if (id != null) return id;
+        return __mxdFromTab(key).then(function (fromTab) {
+            if (fromTab != null) return keep(fromTab);
+            if (__mxd.deepAt && Date.now() - __mxd.deepAt < 60000) return null;
+            __mxd.deepAt = Date.now();
+            return __mxdList(true, true).then(function () { return keep(__mxdKnown(key)); });
+        });
+    });
 }
 function __mxdKey() { var o = window.__ciPeerOverride; return o != null && o !== 0 && o !== '' ? o : ''; }
 function __mxdFind(chatId, id) {
@@ -198,7 +239,8 @@ function __mxdBuild(chatId, h) {
     // what the other side has read, in a private chat: MAX keeps it as the time of the last read in participants
     var readTill = other && chat.participants ? Number(chat.participants[other]) || 0 : 0;
     var out = [], lastGroupKey = '', groupN = 0;
-    for (var i = 0; i < msgs.length; i++) {
+    // one message MAX writes in a way we do not know never keeps the whole chat from showing: it is left out
+    for (var i = 0; i < msgs.length; i++) { try {
         var m = msgs[i];
         if (m.status === 'REMOVED') continue;
         var isOut = __mxd.me ? String(m.sender) === __mxd.me : (type === 'DIALOG' && String(m.sender) !== other);
@@ -285,7 +327,7 @@ function __mxdBuild(chatId, h) {
             webpage: webpage,
             time: __mxdClock(m.time || 0)
         });
-    }
+    } catch (e) { __mxd.skipped = (__mxd.skipped || 0) + 1; } }
     if (unknown.length) __mxdPeople(unknown);
     var subtitle = '';
     if (group && chat.participantsCount) subtitle = chat.participantsCount + ' участников';

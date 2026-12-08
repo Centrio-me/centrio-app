@@ -8,7 +8,7 @@ const { chatAdapterFor } = require('../../renderer/all-inbox/chat-adapters')
 const mx = chatAdapterFor('max')
 const ME = 1001, OLEG = 2002, BIG = '115623648203093036'
 
-function fakeMax({ chats, history = [] } = {}) {
+function fakeMax({ chats, history = [], hidden = [], names = {}, path = '/77' } = {}) {
     const asked = []
     const words = { asks: 0 }
     const listeners = []
@@ -25,7 +25,8 @@ function fakeMax({ chats, history = [] } = {}) {
                     { id: 88, type: 'DIALOG', participants: { [ME]: 1, 3003: 1 } },
                     { id: -500, type: 'CHAT', title: 'Работа', participants: { [ME]: 1, [OLEG]: 1 } }
                 ], marker: null }),
-                32: (p) => ({ contacts: p.contactIds.map((id) => ({ id, names: id === OLEG ? [{ name: 'Олег Т', type: 'ONEME' }] : [{ firstName: 'Анна', type: 'ONEME' }, { name: 'Аня', type: 'CUSTOM' }] })) }),
+                48: (p) => ({ chats: hidden.filter((c) => p.chatIds.includes(c.id)) }),
+                32: (p) => ({ contacts: p.contactIds.map((id) => ({ id, names: names[id] ? [{ name: names[id], type: 'ONEME' }] : id === OLEG ? [{ name: 'Олег Т', type: 'ONEME' }] : [{ firstName: 'Анна', type: 'ONEME' }, { name: 'Аня', type: 'CUSTOM' }] })) }),
                 49: () => ({ messages: history }),
                 64: () => ({ message: { id: 1 } }),
                 202: () => (++words.asks > 1 ? { transcription: 'привет всем', transcriptionStatus: 1 } : { transcriptionStatus: 0 }),
@@ -39,7 +40,7 @@ function fakeMax({ chats, history = [] } = {}) {
             setTimeout(() => listeners.forEach((fn) => fn({ data: u.buffer })), 1)
         }
     }
-    const window = { location: { pathname: '/77' } }
+    const window = { location: { pathname: path } }
     window.window = window
     const ctx = vm.createContext({ ...window, window, WebSocket, Event: class { constructor(t) { this.type = t } }, dispatchEvent: () => true, document: { createElement: () => ({}) },
         TextEncoder, TextDecoder, BigInt, DataView, Uint8Array, ArrayBuffer, Promise, Date, Math, String, Number, Array, Object, JSON, setTimeout, fetch: async () => ({ ok: false }) })
@@ -131,4 +132,24 @@ test('max data: a photo already shown stays when MAX gives it a new address (no 
     assert.equal(photo.kind, 'photo')
     assert.equal(photo.media, 'data:image/jpeg;base64,AAAA')
     assert.equal(fetched, 0)
+})
+
+test('max data: a name written a little differently (case, «ё», spaces, emoji) still finds the chat', async () => {
+    const f = fakeMax({ history: [msg(1)] })
+    assert.equal((await f.run(mx.data.HISTORY('олег  т'))).title, 'Олег Т')
+    assert.equal((await f.run(mx.data.HISTORY('Олег Т 🔥'))).title, 'Олег Т')
+})
+
+test('max data: a chat MAX\'s list has not given is found as the chat open in the tab', async () => {
+    const SASHA = 4004
+    const f = fakeMax({ history: [msg(1)], path: '/99', names: { [SASHA]: 'Алекс Фрол' }, hidden: [{ id: 99, type: 'DIALOG', participants: { [ME]: 1, [SASHA]: 1 } }] })
+    const r = await f.run(mx.data.HISTORY('Алекс Фрол'))
+    assert.equal(r.title, 'Алекс Фрол')
+    assert.equal(f.asked.filter((a) => a.opcode === 49).pop().payload.chatId, 99)
+})
+
+test('max data: one message of an unknown shape is left out, the chat still shows', async () => {
+    const f = fakeMax({ history: [msg(1), msg(2, { attaches: [null] }), msg(3)] })
+    const r = await f.run(mx.data.HISTORY('Олег Т'))
+    assert.deepEqual(r.messages.map((m) => m.id), ['1', '3'])
 })

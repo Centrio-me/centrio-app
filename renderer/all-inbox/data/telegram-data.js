@@ -266,7 +266,8 @@ function HISTORY(peerId) {
             var pm = msgs[pw].media;
             if (pm && pm._ === 'messageMediaPhoto' && pm.photo) { __photoPic('tgd:' + peerId + ':' + msgs[pw].mid, pm.photo); warmed++; }
         }
-        for (var i = 0; i < msgs.length; i++) {
+        // one message Telegram writes in a way we do not know never keeps the whole chat from showing: it is left out
+        for (var i = 0; i < msgs.length; i++) { try {
             var m = msgs[i];
             var at = (m.date || 0) * 1000;
             var fromId = m.fromId || __peerOf(m.from_id) || (m.pFlags && m.pFlags.out ? me : peerId);
@@ -374,7 +375,7 @@ function HISTORY(peerId) {
                 webpage: webpage,
                 time: __clock(m.date || 0)
             });
-        }
+        } catch (e) { __st.skipped = (__st.skipped || 0) + 1; } }
         return {
             title: peerId === me ? 'Избранное' : (__st.names[peerId] || (isUser ? [peer.first_name, peer.last_name].filter(Boolean).join(' ') : peer.title) || ''),
             subtitle: subtitleOf(peer, broadcast),
