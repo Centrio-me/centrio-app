@@ -29,6 +29,8 @@ function fakeMax({ chats, history = [], hidden = [], names = {}, path = '/77' } 
                 32: (p) => ({ contacts: p.contactIds.map((id) => ({ id, names: names[id] ? [{ name: names[id], type: 'ONEME' }] : id === OLEG ? [{ name: 'Олег Т', type: 'ONEME' }] : [{ firstName: 'Анна', type: 'ONEME' }, { name: 'Аня', type: 'CUSTOM' }] })) }),
                 49: () => ({ messages: history }),
                 64: () => ({ message: { id: 1 } }),
+                80: () => ({ url: 'https://up.oneme.ru/upload?photoIds=7' }),
+                87: () => ({ info: [{ url: 'https://fu.oneme.ru/file', fileId: 55, token: 't' }] }),
                 202: () => (++words.asks > 1 ? { transcription: 'привет всем', transcriptionStatus: 1 } : { transcriptionStatus: 0 }),
                 67: () => ({ message: {} }), 66: () => ({}), 178: () => ({ reactionInfo: {} }), 179: () => ({}), 50: () => ({})
             })[f.opcode]
@@ -49,7 +51,16 @@ function fakeMax({ chats, history = [], hidden = [], names = {}, path = '/77' } 
     vm.runInContext(`${require('../../renderer/all-inbox/data/max-socket').MAX_SOCKET}; __mxSock(true);`, ctx)
     const page = new WebSocket(); page.send(new Uint8Array([10, 0, 0, 1, 0, 1, 0, 0, 0, 0]))
     const run = async (code) => { const v = await vm.runInContext(code, ctx); return v === undefined ? v : JSON.parse(JSON.stringify(v)) }
-    return { run, asked, ctx }
+    // MAX's own news, as its server pushes them (cmd 0)
+    const push = (opcode, payload) => {
+        const body = ctx.__mxPack(payload)
+        const u = new Uint8Array(10 + body.length)
+        u[0] = 10; u[1] = 0; u[4] = opcode >> 8; u[5] = opcode & 255
+        u[7] = body.length >> 16; u[8] = (body.length >> 8) & 255; u[9] = body.length & 255
+        u.set(body, 10)
+        listeners.forEach((fn) => fn({ data: u.buffer }))
+    }
+    return { run, asked, ctx, push }
 }
 
 const msg = (id, extra = {}) => ({ id, sender: OLEG, time: 1765180800000 + Number(String(id).slice(-3)), text: 'm' + id, type: 'USER', ...extra })
@@ -152,4 +163,32 @@ test('max data: one message of an unknown shape is left out, the chat still show
     const f = fakeMax({ history: [msg(1), msg(2, { attaches: [null] }), msg(3)] })
     const r = await f.run(mx.data.HISTORY('Олег Т'))
     assert.deepEqual(r.messages.map((m) => m.id), ['1', '3'])
+})
+
+test('max data: photos and files go by MAX\'s own uploads, then one message with all of them', async () => {
+    const f = fakeMax()
+    const posted = []
+    Object.assign(f.ctx, { atob: (b) => Buffer.from(b, 'base64').toString('binary'), Blob: class { constructor(parts, o) { this.size = parts[0].length; this.type = o.type } }, FormData: class { append(k, v, n) { this.k = k; this.n = n } } })
+    f.ctx.fetch = async (url, opts) => {
+        posted.push({ url, field: opts.body && opts.body.k, range: opts.headers && opts.headers['Content-Range'] })
+        if (/up\.oneme/.test(url)) return { ok: true, json: async () => ({ photos: { 7: { token: 'ph-tok' } } }) }
+        setTimeout(() => f.push(136, { fileId: 55 }), 5)
+        return { ok: true }
+    }
+    const files = [{ name: 'a.png', mime: 'image/png', data: 'AAAA' }, { name: 'b.pdf', mime: 'application/pdf', data: 'AAAA' }]
+    assert.equal(await f.run(mx.data.SEND_FILES('Олег Т', files, 'смотри', false, BIG)), true)
+    assert.deepEqual(posted.map((p) => p.field || p.range), ['file', '0-2/3'])
+    const s = f.asked.find((a) => a.opcode === 64).payload
+    assert.equal(s.chatId, 77)
+    assert.equal(s.message.text, 'смотри')
+    assert.deepEqual(s.message.attaches, [{ _type: 'PHOTO', photoToken: 'ph-tok' }, { _type: 'FILE', fileId: 55 }])
+    assert.deepEqual(s.message.link, { type: 'REPLY', messageId: BIG })
+})
+
+test('max data: a failed upload sends nothing and says so (the tab\'s way may be tried)', async () => {
+    const f = fakeMax()
+    Object.assign(f.ctx, { atob: (b) => Buffer.from(b, 'base64').toString('binary'), Blob: class { constructor(parts, o) { this.size = parts[0].length; this.type = o.type } }, FormData: class { append() {} } })
+    f.ctx.fetch = async () => ({ ok: false, status: 500 })
+    assert.equal(await f.run(mx.data.SEND_FILES('Олег Т', [{ name: 'a.png', mime: 'image/png', data: 'AAAA' }], '', false, '')), 'failed')
+    assert.equal(f.asked.filter((a) => a.opcode === 64).length, 0)
 })
