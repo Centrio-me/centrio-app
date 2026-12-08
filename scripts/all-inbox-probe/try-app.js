@@ -83,10 +83,11 @@ const TAB_CHAT = {
             await s.run(`(function () { var v = document.querySelector('.aic-scroll'); if (v) { v.dispatchEvent(new WheelEvent('wheel', { deltaY: -800 })); v.scrollTop = 0; } return true; })()`)
             await sleep(4000)
             const afterOlder = await s.run(`document.querySelectorAll('.aic-list .aic-row[data-id]').length`)
+            const photos = await s.run(`(function () { return { empty: document.querySelectorAll('.aic-list .aic-photo.is-empty').length, shown: document.querySelectorAll('.aic-list .aic-photo img, .aic-list .aic-album img').length }; })()`)
             const shot = await s.send('Page.captureScreenshot', { format: 'png' })
             if (shot && shot.result && shot.result.data) fs.writeFileSync(path.join(__dirname, `try-app-${service}-${pick.i}.png`), Buffer.from(shot.result.data, 'base64'))
             const after = await tabChat(TAB_CHAT[service])
-            out.chats.push({ service, row: pick.i, firstMs, first: shown, after3s: later, afterScrollUp: afterOlder, tabKeptItsChat: after === before, tabBefore: before ? 'a chat' : 'none' })
+            out.chats.push({ service, row: pick.i, photos, firstMs, first: shown, after3s: later, afterScrollUp: afterOlder, tabKeptItsChat: after === before, tabBefore: before ? 'a chat' : 'none' })
             await s.run(`(function () { var x = document.querySelector('.aic-x'); if (x) x.click(); return !!x; })()`)
             await sleep(1500)
         }

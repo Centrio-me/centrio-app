@@ -27,6 +27,8 @@ const REOPEN_AFTER_MS = 2500
 const RELOAD_GRACE_MS = 10000
 // the open chat is read this seldom while another window is in front; not at all while Centrio is hidden
 const AWAY_POLL_MS = 6000
+// pictures still coming in a chat read by its id: the next read comes this soon
+const PICTURE_HURRY_MS = 1000
 const READ_TIMEOUT_MS = 2500
 // a chat read by its id may wait for the messenger's server the first time (a big group took 14 s on a live account,
 // 2026-12-08; the next reads took 50 ms): it is waited for, and said to have not opened only after that
@@ -278,9 +280,9 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
     let lastPollAt = 0
     // the messenger being typed into: Telegram and MAX take formatting from their own keys
     let typingFor = ''
-    async function poll() {
+    async function poll(hurry) {
         if (!current || reading) return
-        if (current.confirmed && (isHidden() || (isAway() && Date.now() - lastPollAt < AWAY_POLL_MS))) return
+        if (current.confirmed && (isHidden() || (hurry !== true && isAway() && Date.now() - lastPollAt < AWAY_POLL_MS))) return
         lastPollAt = Date.now()
         // the person switched to a messenger themselves: our window steps aside. In a split the messenger is kept under
         // our window without being the active tab (all-inbox.js hostTab) — there a click on a messenger says it instead
@@ -380,6 +382,12 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         redraw()
         view.setCanWrite(data.canWrite !== false)
         markRead(w)
+        // pictures on their way: read again shortly, also while our window is not in front (it waited 6 s then, and the
+        // photos looked stuck at «Фото загружается…»)
+        if (data.picturesLoading === true && !cur.hurrying) {
+            cur.hurrying = true
+            setTimeout(() => { cur.hurrying = false; if (current === cur) poll(true) }, PICTURE_HURRY_MS)
+        }
         const sub = [data.subtitle, cur.chat.messengerName].filter(Boolean).join(' · ')
         view.setSubtitle(sub)
         onSubtitle(cur.chat, data.subtitle)

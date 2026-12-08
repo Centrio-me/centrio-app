@@ -28,7 +28,9 @@ function __mxUnpack(b) {
     function bin(n) { var s = b.slice(i, i + n); i += n; return s; }
     function map(n) { var o = {}; for (var k = 0; k < n; k++) { var key = read(); o[String(key)] = read(); } return o; }
     function arr(n) { var a = []; for (var k = 0; k < n; k++) a.push(read()); return a; }
-    function ext(n) { i += 1 + n; return null; }
+    // MAX wraps numbers (ids, times) as an extension of type 1 holding a MessagePack value of its own (checked live
+    // 2026-12-08: every id came as an extension)
+    function ext(n) { var type = dv.getInt8(i); i += 1; var data = b.subarray(i, i + n); i += n; return type === 1 ? __mxUnpack(data) : null; }
     function read() {
         var t = b[i++], v;
         if (t < 0x80) return t; if (t <= 0x8f) return map(t & 15); if (t <= 0x9f) return arr(t & 15); if (t <= 0xbf) return str(t & 31); if (t >= 0xe0) return t - 256;

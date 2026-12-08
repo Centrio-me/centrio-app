@@ -273,6 +273,7 @@ function __mxdBuild(chatId, h) {
         canWrite: !channel || String(chat.owner) === __mxd.me,
         messages: out,
         atEnd: true,
+        picturesLoading: (function () { var all = window.__centrioInboxImages || {}; for (var k in all) if (all[k] && all[k].busy) return true; return false; })(),
         atStart: !!h.atStart
     };
 }
@@ -307,7 +308,7 @@ function maxData({ IMAGE_HELPER }) {
             if (h.msgs && !h.stale && Date.now() - h.at < ${FRESH_MS}) return __mxdBuild(chatId, h);
             if (h.busy && Date.now() - h.busyAt < 12000) return h.msgs ? __mxdBuild(chatId, h) : null;
             h.busy = true; h.busyAt = Date.now(); h.stale = false;
-            return __mxAsk(49, { chatId: chatId, from: Date.now() + 60000, forward: 0, backward: h.limit, getMessages: true }, 10000).then(function (r) {
+            return __mxAsk(49, { chatId: __mxdI64(chatId), from: Date.now() + 60000, forward: 0, backward: h.limit, getMessages: true }, 10000).then(function (r) {
                 h.busy = false;
                 if (!r || r.error) { h.stale = true; return h.msgs ? __mxdBuild(chatId, h) : null; }
                 h.msgs = r.messages || [];
@@ -326,7 +327,7 @@ function maxData({ IMAGE_HELPER }) {
             var last = h && h.msgs && h.msgs.length ? h.msgs.reduce(function (a, b) { return (b.time || 0) > (a.time || 0) ? b : a; }) : null;
             if (!last || (c && !(c.newMessages > 0) && h.readAt === last.id)) return false;
             h.readAt = last.id;
-            return __mxAsk(50, { type: 'READ_MESSAGE', chatId: chatId, messageId: __mxdI64(last.id), mark: Date.now() }, 8000).then(function (r) {
+            return __mxAsk(50, { type: 'READ_MESSAGE', chatId: __mxdI64(chatId), messageId: __mxdI64(last.id), mark: Date.now() }, 8000).then(function (r) {
                 if (c) c.newMessages = 0;
                 return !!(r && !r.error);
             });`),
@@ -340,7 +341,7 @@ function maxData({ IMAGE_HELPER }) {
             var reply = ${JSON.stringify(String(opts.replyTo || ''))};
             if (reply) message.link = { type: 'REPLY', messageId: __mxdI64(reply) };
             if (!window.__ciMx || !window.__ciMx.ws) { __mxSock(); return 'missing'; }
-            return __mxAsk(64, { chatId: chatId, message: message, notify: true }, 12000).then(function (r) {
+            return __mxAsk(64, { chatId: __mxdI64(chatId), message: message, notify: true }, 12000).then(function (r) {
                 var h = __mxd.hist[chatId]; if (h) h.stale = true;
                 return !!(r && !r.error);
             });`),
@@ -358,14 +359,14 @@ function maxData({ IMAGE_HELPER }) {
                 if (!m || (m.attaches && m.attaches.length)) return false;
                 var ENT = { messageEntityBold: 'STRONG', messageEntityItalic: 'EMPHASIZED', messageEntityUnderline: 'UNDERLINE', messageEntityStrike: 'STRIKETHROUGH' };
                 var elements = ${JSON.stringify(entities || [])}.filter(function (e) { return ENT[e._]; }).map(function (e) { return { type: ENT[e._], from: e.offset, length: e.length }; });
-                return __mxAsk(67, { chatId: chatId, messageId: __mxdI64(m.id), text: ${JSON.stringify(String(text || ''))}, elements: elements, attachments: [] }, 10000).then(function (r) {
+                return __mxAsk(67, { chatId: __mxdI64(chatId), messageId: __mxdI64(m.id), text: ${JSON.stringify(String(text || ''))}, elements: elements, attachments: [] }, 10000).then(function (r) {
                     var h = __mxd.hist[chatId]; if (h) h.stale = true;
                     return !!(r && !r.error);
                 });`),
             DELETE: (id, forAll) => forMessage(`
                 var m = __mxdFind(chatId, ${JSON.stringify(String(id))});
                 if (!m) return false;
-                return __mxAsk(66, { chatId: chatId, messageIds: [__mxdI64(m.id)], forMe: ${forAll ? 'false' : 'true'} }, 10000).then(function (r) {
+                return __mxAsk(66, { chatId: __mxdI64(chatId), messageIds: [__mxdI64(m.id)], forMe: ${forAll ? 'false' : 'true'} }, 10000).then(function (r) {
                     var h = __mxd.hist[chatId]; if (h) h.stale = true;
                     return !!(r && !r.error);
                 });`),
@@ -375,7 +376,7 @@ function maxData({ IMAGE_HELPER }) {
                 if (!m) return false;
                 var e = ${JSON.stringify(String(emoji || ''))};
                 var mine = m.reactionInfo && m.reactionInfo.yourReaction === e;
-                var ask = mine ? __mxAsk(179, { chatId: chatId, messageId: __mxdI64(m.id) }, 10000) : __mxAsk(178, { chatId: chatId, messageId: __mxdI64(m.id), reaction: { reactionType: 'EMOJI', id: e } }, 10000);
+                var ask = mine ? __mxAsk(179, { chatId: __mxdI64(chatId), messageId: __mxdI64(m.id) }, 10000) : __mxAsk(178, { chatId: __mxdI64(chatId), messageId: __mxdI64(m.id), reaction: { reactionType: 'EMOJI', id: e } }, 10000);
                 return ask.then(function (r) {
                     var h = __mxd.hist[chatId]; if (h) h.stale = true;
                     return !!(r && !r.error);
@@ -388,7 +389,7 @@ function maxData({ IMAGE_HELPER }) {
                 var src = m.link && m.link.type === 'FORWARD' && m.link.message ? m.link.message : m;
                 var a = (src.attaches || []).filter(function (x) { return x._type === 'AUDIO' || x._type === 'VIDEO'; })[0];
                 if (!a) return null;
-                var where = a._type === 'AUDIO' ? Promise.resolve(a.url || '') : __mxAsk(83, { chatId: chatId, messageId: __mxdI64(src.id || m.id), videoId: a.videoId }, 10000).then(function (r) {
+                var where = a._type === 'AUDIO' ? Promise.resolve(a.url || '') : __mxAsk(83, { chatId: __mxdI64(chatId), messageId: __mxdI64(src.id || m.id), videoId: a.videoId }, 10000).then(function (r) {
                     if (!r || r.error) return '';
                     // the best MP4 MAX offers
                     var best = '', q = 0;
@@ -407,7 +408,7 @@ function maxData({ IMAGE_HELPER }) {
                 var src = m.link && m.link.type === 'FORWARD' && m.link.message ? m.link.message : m;
                 var a = (src.attaches || []).filter(function (x) { return x._type === 'FILE'; })[0];
                 if (!a) return null;
-                return __mxAsk(88, { chatId: chatId, messageId: __mxdI64(src.id || m.id), fileId: a.fileId }, 10000).then(function (r) {
+                return __mxAsk(88, { chatId: __mxdI64(chatId), messageId: __mxdI64(src.id || m.id), fileId: a.fileId }, 10000).then(function (r) {
                     var url = r && typeof r.url === 'string' ? r.url : '';
                     if (!/^https:/i.test(url)) return null;
                     return fetch(url, { credentials: 'omit' }).then(function (x) { return x.ok ? x.blob() : null; }).then(function (blob) { return __mxdData(blob, a.name || '', ${FILE_MAX_BYTES}); });

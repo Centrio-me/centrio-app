@@ -383,7 +383,9 @@ function HISTORY(peerId) {
             messages: out,
             // the newest message is always there: this is the chat's own end, not a window of it
             atEnd: true,
-            atStart: !!c.done
+            atStart: !!c.done,
+            // pictures still coming: Centrio reads again soon instead of at its slower pace while the window is not in front
+            picturesLoading: __st.loading > 0
         };
     }
     function plural(n, one, few, many) { var a = n % 10, b = n % 100; return n + ' ' + (a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 10 || b >= 20) ? few : many); }
