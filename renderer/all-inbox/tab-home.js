@@ -7,7 +7,7 @@
 // which chat the tab shows: Telegram's peer, WhatsApp's chat id, MAX's address of the chat ('' for none)
 const CURRENT = {
     telegram: `(function () { try { var c = window.appImManager && appImManager.chat; return c && c.peerId ? String(c.peerId) : ''; } catch (e) { return ''; } })()`,
-    whatsapp: `(function () { try { if (!document.querySelector('#pane-side')) return ''; var C = window.require('WAWebCollections'); var a = C && C.Chat.getActive ? C.Chat.getActive() : null; return a && a.id ? String(a.id._serialized || '') : ''; } catch (e) { return ''; } })()`,
+    whatsapp: `(function () { try { if (!window.__ciWaReady && !document.querySelector('#pane-side, #main')) return ''; var C = window.require('WAWebCollections'); var a = C && C.Chat.getActive ? C.Chat.getActive() : null; return a && a.id ? String(a.id._serialized || '') : ''; } catch (e) { return ''; } })()`,
     max: `(function () { var p = location.pathname; return p.charAt(0) === '/' && /^-?[0-9]+$/.test(p.slice(1)) ? p : ''; })()`,
 }
 

@@ -31,7 +31,7 @@ function fakeWhatsApp(chats, { send = true } = {}) {
     if (send) modules.WAWebSendTextMsgChatAction = { sendTextMsgToChat: async (chat, text, opts) => { calls.sent.push({ chat: chat.id._serialized, text, quoted: opts.quotedMsg ? opts.quotedMsg.id.id : null }) } }
     const window = { require: (n) => { if (!(n in modules)) throw new Error('no ' + n); return modules[n] } }
     window.window = window
-    const document = { querySelector: (sel) => (sel === '#pane-side' ? {} : null) }
+    const document = { querySelector: (sel) => (String(sel).includes('#pane-side') ? {} : null) }
     const ctx = vm.createContext({ ...window, window, document, Promise, Date, Math, String, Number, Array, Object, JSON, setTimeout, URL, Blob: class {}, fetch: async () => ({ ok: false }) })
     const run = async (code) => { const v = await vm.runInContext(code, ctx); return v === undefined ? v : JSON.parse(JSON.stringify(v)) }
     return { run, calls }

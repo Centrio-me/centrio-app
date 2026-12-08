@@ -56,7 +56,11 @@ const WA_STORE = `
 // WhatsApp's modules are asked for only once WhatsApp has drawn its chat list: asked while it was still starting, they were
 // set up out of WhatsApp's own order and the page never finished loading while «Все мессенджеры» was open (Oleg, 3.16.1,
 // 2026-12-08: «вацап веб не хотел грузиться пока не закрыл окно все мессенджеры»)
-function __waReady() { return !!document.querySelector('#pane-side'); }
+// Once seen, the page stays ready (a narrow window may show only the open chat, #main, without the list).
+function __waReady() {
+    if (window.__ciWaReady) return true;
+    return (window.__ciWaReady = !!document.querySelector('#pane-side, #main'));
+}
 function __waStore() {
     if (!__waReady()) return null;
     try { return typeof window.require === 'function' ? window.require('WAWebCollections') : null; } catch (e) { return null; }
