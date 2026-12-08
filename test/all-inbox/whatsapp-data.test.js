@@ -31,7 +31,8 @@ function fakeWhatsApp(chats, { send = true } = {}) {
     if (send) modules.WAWebSendTextMsgChatAction = { sendTextMsgToChat: async (chat, text, opts) => { calls.sent.push({ chat: chat.id._serialized, text, quoted: opts.quotedMsg ? opts.quotedMsg.id.id : null }) } }
     const window = { require: (n) => { if (!(n in modules)) throw new Error('no ' + n); return modules[n] } }
     window.window = window
-    const ctx = vm.createContext({ ...window, window, Promise, Date, Math, String, Number, Array, Object, JSON, setTimeout, URL, Blob: class {}, fetch: async () => ({ ok: false }) })
+    const document = { querySelector: (sel) => (sel === '#pane-side' ? {} : null) }
+    const ctx = vm.createContext({ ...window, window, document, Promise, Date, Math, String, Number, Array, Object, JSON, setTimeout, URL, Blob: class {}, fetch: async () => ({ ok: false }) })
     const run = async (code) => { const v = await vm.runInContext(code, ctx); return v === undefined ? v : JSON.parse(JSON.stringify(v)) }
     return { run, calls }
 }
@@ -99,4 +100,19 @@ test('reading is only sent when something is unread', async () => {
     assert.equal(await w.run(wa.READ(CHAT)), true)
     assert.equal(await w.run(wa.READ('b@c.us')), false)
     assert.deepEqual(w.calls.seen, [CHAT])
+})
+
+test('WhatsApp still starting (no chat list drawn) is not asked for its modules at all', async () => {
+    let asked = 0
+    const window = { require: () => { asked++; throw new Error('too early') } }
+    window.window = window
+    const document = { querySelector: () => null }
+    const ctx = vm.createContext({ ...window, window, document, Promise, Date, Math, String, Number, Array, Object, JSON, setTimeout })
+    assert.equal(await vm.runInContext(wa.HISTORY(CHAT), ctx), null)
+    assert.equal(vm.runInContext(wa.TAB_CHAT, ctx), '')
+    const { whatsappList } = require('../../renderer/all-inbox/whatsapp')
+    const { AVATAR_HELPER } = require('../../renderer/all-inbox/adapters')
+    document.querySelectorAll = () => []
+    assert.deepEqual(JSON.parse(JSON.stringify(vm.runInContext(whatsappList({ AVATAR_HELPER }).LIST, ctx))), [])
+    assert.equal(asked, 0)
 })

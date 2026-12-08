@@ -30,7 +30,7 @@ test('a round video message (ptv) is a video, drawn round', () => {
 function mediaAnswer(stage) {
     const msg = { id: { _serialized: 'ABC', id: 'ABC' }, type: 'video', mimetype: 'video/mp4', mediaData: { mediaStage: stage } }
     const C = { Chat: { getActive: () => ({ msgs: { getModelsArray: () => [msg] } }) } }
-    const sandbox = { window: { require: () => C }, Promise, Blob, Proxy, AbortController, URL, setTimeout, Date, fetch: async () => ({ ok: false }) }
+    const sandbox = { window: { require: () => C }, document: { querySelector: (s) => (s === '#pane-side' ? {} : null) }, Promise, Blob, Proxy, AbortController, URL, setTimeout, Date, fetch: async () => ({ ok: false }) }
     sandbox.window.window = sandbox.window
     return vm.runInNewContext(wa.MEDIA('ABC'), sandbox)
 }
@@ -49,7 +49,7 @@ const waList = adapterFor('https://web.whatsapp.com/')
 
 function listTitles(chats) {
     const C = { Chat: { getModelsArray: () => chats }, Contact: { get: () => null } }
-    const sandbox = { window: { require: () => C }, document: { querySelectorAll: () => [] }, Date, Promise, Object, setTimeout }
+    const sandbox = { window: { require: () => C }, document: { querySelector: (s) => (s === '#pane-side' ? {} : null), querySelectorAll: () => [] }, Date, Promise, Object, setTimeout }
     sandbox.window.window = sandbox.window
     return [...vm.runInNewContext(waList.LIST, sandbox)].map((c) => c.title)
 }
@@ -74,7 +74,7 @@ function older({ held, limit, noEarlier = false }) {
     const rows = Array.from({ length: held }, () => ({ scrollIntoView() {} }))
     const sandbox = {
         window: { require: (name) => (name === 'WAWebChatLoadMessages' ? loader : C), __ciWaLimit: limit == null ? undefined : { at: 'chat@c.us', n: limit } },
-        document: { querySelector: () => rows[0] || null, querySelectorAll: () => rows },
+        document: { querySelector: (s) => (s === '#pane-side' ? {} : rows[0] || null), querySelectorAll: () => rows },
         Promise,
         Date,
     }

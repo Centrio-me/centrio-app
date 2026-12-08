@@ -53,7 +53,12 @@ function __waWave(levels) {
 
 // the part shared by the list and the conversation: the store and how a message reads in one line
 const WA_STORE = `
+// WhatsApp's modules are asked for only once WhatsApp has drawn its chat list: asked while it was still starting, they were
+// set up out of WhatsApp's own order and the page never finished loading while «Все мессенджеры» was open (Oleg, 3.16.1,
+// 2026-12-08: «вацап веб не хотел грузиться пока не закрыл окно все мессенджеры»)
+function __waReady() { return !!document.querySelector('#pane-side'); }
 function __waStore() {
+    if (!__waReady()) return null;
     try { return typeof window.require === 'function' ? window.require('WAWebCollections') : null; } catch (e) { return null; }
 }
 // the chat a script works on: the one our window reads by its id (4.0, «данные вместо экрана»), else the tab's open one
