@@ -203,7 +203,7 @@ function vkChat() {
                     out.push(row);
                 });
                 var can = conv.can_write ? conv.can_write.allowed !== false : true;
-                h.data = { title: title, subtitle: subtitle, canWrite: can, messages: out, atEnd: true, atStart: (r.items || []).length >= (r.count || 0) };
+                h.data = { title: title, subtitle: subtitle, canWrite: can, messages: out, atEnd: true, atStart: typeof r.count === 'number' && (r.items || []).length >= r.count };
                 h.media = media;
                 h.polls = pollRefs;
                 h.at = Date.now(); h.busy = false;
