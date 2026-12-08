@@ -33,6 +33,8 @@ var __mxd = window.__ciMxData || (window.__ciMxData = { chats: {}, people: {}, m
         if (id != null && __mxd.hist[id]) __mxd.hist[id].stale = true;
         else for (var k in __mxd.hist) __mxd.hist[k].stale = true;
         if (f.opcode === 128 || f.opcode === 135) __mxd.listAt = 0;
+        // a file uploaded by us is ready on MAX's side (its message can be sent)
+        if (f.opcode === 136 && p.fileId != null) (__mxd.ready || (__mxd.ready = {}))[String(p.fileId)] = 1;
     };
 })();
 // every way MAX may write a person's name: the name saved for them first (as MAX's list shows it), each as «name» and as
@@ -410,6 +412,60 @@ function maxData({ IMAGE_HELPER }) {
                 var h = __mxd.hist[chatId]; if (h) h.stale = true;
                 return !!(r && !r.error);
             });`),
+        // photos and files sent by MAX's own uploads (80 photo, 87 file, as its clients do), then one message with all of
+        // them and the words: nothing is typed or dropped into the tab. Everything is uploaded before anything is sent, so a
+        // failure sends nothing ('failed': Centrio may try the tab's way); a message whose answer was lost says 'unsure' and
+        // is not sent again (it may have gone)
+        SEND_FILES: (key, files, caption, asFile, replyTo) => forChat(key, `
+            var files = ${JSON.stringify(files || [])}, caption = ${JSON.stringify(String(caption || ''))}, asDoc = ${asFile ? 'true' : 'false'};
+            var reply = ${JSON.stringify(String(replyTo || ''))};
+            if (!window.__ciMx || !window.__ciMx.ws) { __mxSock(); return 'missing'; }
+            if (!files.length) return 'failed';
+            var ready = __mxd.ready || (__mxd.ready = {});
+            function blobOf(f) { var bin = atob(f.data), bytes = new Uint8Array(bin.length); for (var k = 0; k < bin.length; k++) bytes[k] = bin.charCodeAt(k); return new Blob([bytes], { type: f.mime || 'application/octet-stream' }); }
+            function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+            function photo(f) {
+                return __mxAsk(80, { count: 1, profile: false }, 10000).then(function (r) {
+                    if (!r || r.error || !r.url) throw new Error('photo url');
+                    var fd = new FormData(); fd.append('file', blobOf(f), f.name || 'photo.jpg');
+                    return fetch(r.url, { method: 'POST', body: fd }).then(function (res) { if (!res.ok) throw new Error('photo upload ' + res.status); return res.json(); }).then(function (j) {
+                        var ph = j && j.photos || {}, ids = Object.keys(ph), q = /[?&](?:photos|photoIds)=([^&]+)/.exec(r.url);
+                        var id = q ? decodeURIComponent(q[1]) : ids[0], got = ph[id] || (ids.length === 1 ? ph[ids[0]] : null);
+                        if (!got || !got.token) throw new Error('photo token');
+                        return { _type: 'PHOTO', photoToken: got.token };
+                    });
+                });
+            }
+            function file(f) {
+                return __mxAsk(87, { count: 1 }, 10000).then(function (r) {
+                    var info = r && r.info && r.info[0];
+                    if (!info || !info.url || info.fileId == null) throw new Error('file url');
+                    var b = blobOf(f);
+                    return fetch(info.url, { method: 'POST', headers: { 'Content-Disposition': 'attachment; filename=' + encodeURIComponent(f.name || 'file'), 'Content-Range': '0-' + (b.size - 1) + '/' + b.size }, body: b }).then(function (res) {
+                        if (!res.ok) throw new Error('file upload ' + res.status);
+                        // MAX says when the file is ready (136); the message is sent anyway after a while, and asked again while
+                        // MAX answers that it is not ready
+                        var until = Date.now() + 20000;
+                        return (function wait() { return ready[String(info.fileId)] || Date.now() > until ? null : sleep(500).then(wait); })();
+                    }).then(function () { return { _type: 'FILE', fileId: __mxdI64(info.fileId) }; });
+                });
+            }
+            var attaches = [], chain = Promise.resolve();
+            files.forEach(function (f) { chain = chain.then(function () { return (!asDoc && /^image\\/(jpeg|png|gif|webp|bmp)$/.test(f.mime) ? photo(f) : file(f)).then(function (a) { attaches.push(a); }); }); });
+            return chain.then(function () {
+                var cid = Math.max(Date.now(), (window.__ciMxCid || 0) + 1); window.__ciMxCid = cid;
+                var message = { text: caption, cid: cid, elements: [], attaches: attaches };
+                if (reply) message.link = { type: 'REPLY', messageId: __mxdI64(reply) };
+                function send(n) {
+                    return __mxAsk(64, { chatId: __mxdI64(chatId), message: message, notify: true }, 20000).then(function (r) {
+                        if (r && r.error && /not.ready/i.test(r.error) && n < 15) return sleep(2000).then(function () { return send(n + 1); });
+                        var h = __mxd.hist[chatId]; if (h) h.stale = true;
+                        if (r === null) return 'unsure';
+                        return r && !r.error ? true : 'failed';
+                    });
+                }
+                return send(0);
+            }, function (e) { window.__ciMxErr = { at: Date.now(), e: String(e && e.message || e).slice(0, 120) }; return 'failed'; });`),
         TAB_CHAT: `(function () {${MAX_SOCKET}${MAX_DATA_HELPER}
             var m0 = /^\\/(-?[0-9]+)$/.exec(location.pathname);
             if (!m0) return '';

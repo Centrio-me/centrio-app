@@ -313,6 +313,48 @@ function vkData() {
                 return r != null;
             }, function () { return false; });
         })()`),
+        // photos and files by VK's own uploads (the server VK gives for the conversation, then saved by VK), then one message
+        // with all of them and the words — nothing goes through the tab. Everything is uploaded before anything is sent:
+        // a failure sends nothing ('failed': Centrio may try the tab's way); a lost answer says 'unsure' (not sent again)
+        SEND_FILES: (key, files, caption, asFile, replyTo) => withPeer(key, `(function () {${VK_COMMON}
+            var api = __vkApi(), peer = __vkPeer();
+            if (!api) return 'missing';
+            var files = ${JSON.stringify(files || [])}, caption = ${JSON.stringify(String(caption || ''))}, asDoc = ${asFile ? 'true' : 'false'};
+            var reply = Number(${JSON.stringify(String(replyTo || ''))}.split('_')[0]);
+            if (!peer || !files.length) return 'failed';
+            function blobOf(f) { var bin = atob(f.data), bytes = new Uint8Array(bin.length); for (var k = 0; k < bin.length; k++) bytes[k] = bin.charCodeAt(k); return new Blob([bytes], { type: f.mime || 'application/octet-stream' }); }
+            function upload(url, field, f) { var fd = new FormData(); fd.append(field, blobOf(f), f.name || 'file'); return fetch(url, { method: 'POST', body: fd }).then(function (r) { if (!r.ok) throw new Error('upload ' + r.status); return r.json(); }); }
+            function photo(f) {
+                return Promise.resolve(api.api('photos.getMessagesUploadServer', { peer_id: peer })).then(function (srv) { return upload(srv.upload_url, 'photo', f); }).then(function (u) {
+                    if (!u || !u.photo || u.photo === '[]') throw new Error('photo upload');
+                    return api.api('photos.saveMessagesPhoto', { server: u.server, photo: u.photo, hash: u.hash });
+                }).then(function (saved) {
+                    var p = saved && saved[0];
+                    if (!p) throw new Error('photo save');
+                    return 'photo' + p.owner_id + '_' + p.id + (p.access_key ? '_' + p.access_key : '');
+                });
+            }
+            function doc(f) {
+                return Promise.resolve(api.api('docs.getMessagesUploadServer', { type: 'doc', peer_id: peer })).then(function (srv) { return upload(srv.upload_url, 'file', f); }).then(function (u) {
+                    if (!u || !u.file) throw new Error('doc upload');
+                    return api.api('docs.save', { file: u.file, title: f.name || 'file' });
+                }).then(function (saved) {
+                    var d = saved && (saved.doc || (saved[0] && (saved[0].doc || saved[0])));
+                    if (!d || d.id == null) throw new Error('doc save');
+                    return 'doc' + d.owner_id + '_' + d.id;
+                });
+            }
+            var refs = [], chain = Promise.resolve();
+            files.forEach(function (f) { chain = chain.then(function () { return (!asDoc && /^image\\/(jpeg|png|gif|webp|bmp)$/.test(f.mime) ? photo(f) : doc(f)).then(function (r) { refs.push(r); }); }); });
+            return chain.then(function () {
+                var p = { peer_id: peer, message: caption, attachment: refs.join(','), random_id: Math.floor(Math.random() * 2147483647) };
+                if (reply > 0) p.reply_to = reply;
+                return Promise.resolve(api.api('messages.send', p)).then(function (r) {
+                    var h = __vkH(peer); if (h) h.at = 0;
+                    return r != null ? true : 'unsure';
+                }, function () { return 'unsure'; });
+            }, function (e) { window.__ciVkErr = { at: Date.now(), what: 'files', e: String(e && (e.error_code || e.message) || e).slice(0, 120) }; return 'failed'; });
+        })()`),
         TAB_CHAT: `(function () { var m0 = /\\/im\\/convo\\/(-?\\d+)/.exec(location.pathname); return m0 ? m0[1] : ''; })()`
     }
 }

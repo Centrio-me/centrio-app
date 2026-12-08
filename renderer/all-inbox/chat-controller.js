@@ -793,9 +793,16 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         // files still go through the tab's own field (4.0, first step): the tab is brought to the chat by its id first
         if (isData(cur) && files.length) {
             // WhatsApp prepares and sends the files itself, to the chat by its id
+            // (and Telegram, MAX and VK by their own uploads): the tab's field is the way only when nothing went. A send whose
+            // answer was lost or that went in part is not repeated through the tab — the files would come twice
             if (typeof cur.adapter.data.SEND_FILES === 'function') {
                 const data = await ipcRenderer.invoke('all-inbox:read-files', files.map((f) => f.path)).catch(() => [])
-                if (data.length && current === cur && (await run(w, cur.adapter.data.SEND_FILES(cur.chat.key, data, text, asFile), DOCUMENTS_TIMEOUT_MS)) === true) return true
+                if (data.length && current === cur) {
+                    const replyId = reply ? String(reply.id).split('+')[0] : ''
+                    const said = await run(w, cur.adapter.data.SEND_FILES(cur.chat.key, data, text, asFile, replyId), DOCUMENTS_TIMEOUT_MS)
+                    if (said === true) return true
+                    if (said !== 'failed' && said !== 'missing' && said !== false) return false
+                }
             }
             if (!(await bringTabTo(w, cur))) return false
             return sendFilesThroughTab(w, text, files, reply, asFile, cur)
