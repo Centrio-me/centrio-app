@@ -35,7 +35,7 @@ function summary(r, t0) {
         for (const k of Object.keys(filled)) { const v = m[k]; if (Array.isArray(v) ? v.length : v) filled[k]++ }
     }
     const ids = (r.messages || []).map((m) => m.id)
-    return { ms: Date.now() - t0, hasTitle: !!r.title, subtitleLen: (r.subtitle || '').length, canWrite: r.canWrite, atStart: r.atStart, n: ids.length, uniqueIds: new Set(ids).size, kinds, filled }
+    return { ms: Date.now() - t0, held: r.held, dropped: r.dropped, hasTitle: !!r.title, subtitleLen: (r.subtitle || '').length, canWrite: r.canWrite, atStart: r.atStart, n: ids.length, uniqueIds: new Set(ids).size, kinds, filled }
 }
 
 ;(async () => {
@@ -61,6 +61,8 @@ function summary(r, t0) {
             const raw = () => s.run(`(() => { const C = window.require('WAWebCollections'); const c = C.Chat.get(${JSON.stringify(id)}); const ls = c && c.msgs && c.msgs.msgLoadState || {}; const st = window.__ciWaData && window.__ciWaData[${JSON.stringify(id)}] || {}; return { hasMsgs: !!(c && c.msgs), n: c && c.msgs ? c.msgs.length : -1, arr: c && c.msgs && c.msgs.getModelsArray ? c.msgs.getModelsArray().length : -1, types: c && c.msgs ? [...new Set(c.msgs.getModelsArray().map((m) => m.type))] : [], noEarlier: !!ls.noEarlierMsgs, loadingEarlier: !!ls.isLoadingEarlierMsgs, loadingRecent: !!ls.isLoadingRecentMsgs, st: { limit: st.limit, primed: st.primed, busy: st.busy } } })()`)
             let t0 = Date.now(); row.first = summary(await s.run(wa.HISTORY(id)), t0)
             row.rawFirst = await raw()
+            // how a message's key looks (types only)
+            row.keyShape = await s.run(`(() => { const C = window.require('WAWebCollections'); const c = C.Chat.get(${JSON.stringify(id)}); const m = c && c.msgs && c.msgs.getModelsArray().slice(-1)[0]; if (!m) return null; const k = m.id; return { idType: typeof k, serialized: typeof (k && k._serialized), short: typeof (k && k.id), ownToString: !!(k && k.toString !== Object.prototype.toString), typeType: typeof m.type, bodyType: typeof m.body } })()`)
             await sleep(3000)
             t0 = Date.now(); row.after3s = summary(await s.run(wa.HISTORY(id)), t0)
             await s.run(wa.OLDER(id)); await sleep(3000)

@@ -60,13 +60,19 @@ function whatsappData({ IMAGE_HELPER }) {
     var list = all.filter(function (m) { return m && m.type !== 'album'; });
     list = list.slice(Math.max(0, list.length - st.limit));
     var out = [];
+    // what was left out and why (counts only): a reader that shows nothing says where its messages went
+    var dropped = { noId: 0, event: 0, empty: 0 };
     for (var i = 0; i < list.length; i++) {
-        var m = list[i], type = m.type, id2 = m.id && m.id._serialized || '';
-        if (!id2) continue;
+        // a message is known by WhatsApp's whole key where the model gives it, else by its own short id (both are what
+        // __waMsg finds it by for answers, reactions and files)
+        var m = list[i], mk = m.id || {}, type = m.type;
+        var id2 = String(mk._serialized || mk.id || '');
+        if (!id2) { dropped.noId++; continue; }
         var at = m.t ? m.t * 1000 : 0;
         if (type === 'e2e_notification' || type === 'gp2' || type === 'call_log' || type === 'notification_template' && !m.body || type === 'protocol' || type === 'ciphertext' && !m.body) {
             if (type === 'call_log') out.push({ id: id2, kind: 'service', note: true, text: m.id.fromMe ? 'Исходящий звонок' : 'Входящий звонок', at: at });
             else if (type === 'gp2' && m.subtype) out.push({ id: id2, kind: 'service', note: true, text: __waEvent(m), at: at });
+            dropped.event++;
             continue;
         }
         var kind = KIND[type] || 'text';
@@ -75,7 +81,7 @@ function whatsappData({ IMAGE_HELPER }) {
         if (type === 'location' || type === 'liveLocation') { kind = 'text'; text = '📍 Геопозиция' + (m.loc ? ': ' + m.loc : ''); }
         if (type === 'poll_creation') { kind = 'text'; text = '📊 ' + String(m.pollName || 'Опрос'); }
         if (!KIND[type] && kind === 'text' && !text) text = __waLine(m);
-        if (kind === 'text' && !text) continue;
+        if (kind === 'text' && !text) { dropped.empty++; continue; }
         // pictures: the file WhatsApp already holds (its address), else the real one asked from its store in the
         // background (shown on a later read), else the little preview it keeps in the message
         var media = '';
@@ -141,6 +147,8 @@ function whatsappData({ IMAGE_HELPER }) {
         subtitle: subtitle,
         canWrite: canWrite,
         messages: out,
+        dropped: dropped,
+        held: all.length,
         atEnd: true,
         atStart: !!ls.noEarlierMsgs && list.length >= all.filter(function (m) { return m && m.type !== 'album'; }).length
     };
