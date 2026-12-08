@@ -30,7 +30,7 @@ function __wdFill(chat, st) {
     if (!need && st.primed) return;
     st.busy = true; st.busyAt = st.askedAt = Date.now();
     var step = Promise.resolve();
-    if (!st.primed) { st.primed = true; step = step.then(function () { try { return __wdStep(L.loadRecentMsgs({ chat: chat }), 5000); } catch (e) {} }); }
+    if (!st.primed) { st.primed = true; step = step.then(function () { try { return __wdStep(L.loadRecentMsgs({ chat: chat }), 2500); } catch (e) {} }); }
     if (need) step = step.then(function () { try { return __wdStep(L.loadEarlierMsgs({ chat: chat }), 8000); } catch (e) {} });
     step.then(function () { st.busy = false; st.askedAt = Date.now(); }, function () { st.busy = false; });
 }

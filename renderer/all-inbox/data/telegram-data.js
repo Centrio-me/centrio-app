@@ -13,7 +13,10 @@ const FIRST = 60
 const STEP = 60
 const MOST = 1500
 // pictures asked from Telegram's downloader at the same time (the rest come on the next reads)
-const PICTURES_AT_ONCE = 6
+const PICTURES_AT_ONCE = 8
+// a download that has not answered by then frees its place (a channel's photo stayed «Фото загружается…» for good when
+// the places were all taken by downloads that never ended, 2026-12-08)
+const PICTURE_GIVE_UP_MS = 20000
 // the size a photo is shown at in the feed (its largest side) — the full one is asked on a click
 const FEED_PICTURE_PX = 640
 const AVATAR_PX = 96
@@ -62,7 +65,8 @@ function __pic(key, ask, px) {
     if (!window.appDownloadManager || __st.loading >= ${PICTURES_AT_ONCE}) return have && have.data || '';
     have = __st.pics[key] = { data: '', busy: true, tries: (have ? have.tries : 0) + 1 };
     __st.loading++;
-    Promise.resolve().then(ask).then(function (blob) {
+    var gaveUp = new Promise(function (r) { setTimeout(function () { r(null); }, ${PICTURE_GIVE_UP_MS}); });
+    Promise.race([Promise.resolve().then(ask), gaveUp]).then(function (blob) {
         return blob instanceof Blob && blob.size ? __shrink(blob, px || ${FEED_PICTURE_PX}) : '';
     }).then(function (data) { have.data = data || ''; }, function () {}).then(function () { have.busy = false; __st.loading--; });
     return '';
@@ -257,6 +261,11 @@ function HISTORY(peerId) {
         var albums = {};
         msgs.forEach(function (m) { if (m.grouped_id) (albums[m.grouped_id] = albums[m.grouped_id] || []).push(m); });
         var lastGroupKey = '', groupN = 0;
+        // the newest photos are asked for first: they are what the person sees on opening
+        for (var pw = msgs.length - 1, warmed = 0; pw >= 0 && warmed < ${PICTURES_AT_ONCE}; pw--) {
+            var pm = msgs[pw].media;
+            if (pm && pm._ === 'messageMediaPhoto' && pm.photo) { __photoPic('tgd:' + peerId + ':' + msgs[pw].mid, pm.photo); warmed++; }
+        }
         for (var i = 0; i < msgs.length; i++) {
             var m = msgs[i];
             var at = (m.date || 0) * 1000;

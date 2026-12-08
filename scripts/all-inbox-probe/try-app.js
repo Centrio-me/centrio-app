@@ -75,9 +75,9 @@ const TAB_CHAT = {
             await sleep(3000)
             const later = await s.run(`document.querySelectorAll('.aic-list .aic-row[data-id]').length`)
             // scrolled to the top: earlier messages should come
-            await s.run(`(function () { var v = document.querySelector('.aic-scroll'); if (v) v.scrollTop = 0; return true; })()`)
+            await s.run(`(function () { var v = document.querySelector('.aic-scroll'); if (v) { v.dispatchEvent(new WheelEvent('wheel', { deltaY: -800 })); v.scrollTop = 0; } return true; })()`)
             await sleep(4000)
-            await s.run(`(function () { var v = document.querySelector('.aic-scroll'); if (v) v.scrollTop = 0; return true; })()`)
+            await s.run(`(function () { var v = document.querySelector('.aic-scroll'); if (v) { v.dispatchEvent(new WheelEvent('wheel', { deltaY: -800 })); v.scrollTop = 0; } return true; })()`)
             await sleep(4000)
             const afterOlder = await s.run(`document.querySelectorAll('.aic-list .aic-row[data-id]').length`)
             const shot = await s.send('Page.captureScreenshot', { format: 'png' })
