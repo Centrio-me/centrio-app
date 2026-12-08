@@ -88,7 +88,9 @@ const MAX = `(async () => { ${SHAPE}
   sock.addEventListener('message', onMsg);
   // MAX is sent to another chat of its list, as its own links do, and back to where it was
   const home = location.pathname;
-  const links = Array.from(document.querySelectorAll('a[href]')).map((a) => a.getAttribute('href')).filter((h) => /^\\/-?[0-9]+$/.test(h) && h !== home);
+  // only a chat with nothing unread: opening it must not read anything away
+  const unread = (a) => !!(a.closest('li, [role=listitem], [class*=item], [class*=Item]') || a).querySelector('[class*=unread], [class*=Unread], [class*=counter], [class*=Counter], [class*=badge], [class*=Badge]');
+  const links = Array.from(document.querySelectorAll('a[href]')).filter((a) => !unread(a)).map((a) => a.getAttribute('href')).filter((h) => /^\\/-?[0-9]+$/.test(h) && h !== home);
   r.chatLinks = links.length;
   const go = (path) => { const a = document.createElement('a'); a.href = path; a.style.display = 'none'; document.body.appendChild(a); a.click(); a.remove() };
   recording = true;
