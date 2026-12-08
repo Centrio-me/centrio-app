@@ -128,6 +128,12 @@ function buildTranscript(ticket, messages, customer) {
   if (customer) {
     const until = customer.planExpiresAt ? `, paid until ${customer.planExpiresAt.toISOString().slice(0, 10)}` : ''
     lines.push(`Customer's account: plan ${PLAN_NAMES[customer.plan] || customer.plan}${until}, registered ${customer.createdAt.toISOString().slice(0, 10)}.`)
+    if (customer.team) {
+      const t = customer.team
+      const role = t.orgRole === 'OWNER' ? 'the OWNER' : (t.orgRole === 'ADMIN' ? 'an ADMIN' : 'a MEMBER')
+      const paid = t.orgSeatsExpiresAt ? ` paid until ${String(t.orgSeatsExpiresAt).slice(0, 10)}` : ''
+      lines.push(`TEAM: the customer is ${role} of the TEAM organization «${t.orgName}» (${t.orgSeatLimit} seats, ${t.orgSeatsUsed} used,${paid}). The "Subscription" section of a personal account shows only the PERSONAL plan, so it may say Pro or Free for a team customer: that is NOT a sign that Team is missing. Team features live at centrio.me/team. Answer as for a TEAM customer, never as for a plain Pro user. Every employee on a team seat has all Pro features and 3 devices.`)
+    }
   }
   lines.push('')
   for (const m of messages) {
@@ -263,6 +269,7 @@ async function runBotTurn(ticket, messages) {
 
   try {
     const customer = await prisma.user.findUnique({ where: { id: ticket.userId }, select: { plan: true, planExpiresAt: true, createdAt: true } }).catch(() => null)
+    if (customer) customer.team = await require('./org').getOrgSummaryForUser(ticket.userId).catch(() => null)
     const lastCustomer = [...messages].reverse().find((m) => !m.isAdmin)
     const humanAsked = !!lastCustomer && wantsHuman(lastCustomer.body)
     const result = (await classifyAndMaybeAnswer(ticket, messages, { allowClarify, customer, humanAsked })) || FALLBACK_RESULT
@@ -392,4 +399,4 @@ Write in the language of the customer's latest message (if it has no words, of t
   return typeof text === 'string' ? text.trim() : null
 }
 
-module.exports = { maybeAutoAnswerNewTicket, maybeContinueBotConversation, draftReply, classifyAndMaybeAnswer, botMayContinue, buildTranscript, replyLanguageLine }
+module.exports = { PRODUCT_FACTS, maybeAutoAnswerNewTicket, maybeContinueBotConversation, draftReply, classifyAndMaybeAnswer, botMayContinue, buildTranscript, replyLanguageLine }

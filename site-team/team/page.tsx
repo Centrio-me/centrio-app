@@ -19,6 +19,7 @@ import { Brand } from '@/components/centrio/brand'
 
 import { useEffect, useState, useCallback, Suspense, type CSSProperties } from 'react'
 import { useRouter, useSearchParams, usePathname } from 'next/navigation'
+import { checkoutAuthPath, readCheckoutIntent, writeEmailCheckout } from '@/lib/checkout-intent'
 import { useAuthStore } from '@/store/authStore'
 import { api } from '@/lib/api'
 import { encryptForDevice, vaultSupported } from '@/lib/vaultCrypto'
@@ -882,6 +883,8 @@ export default function TeamPage() {
 function TeamPageInner() {
   const router = useRouter()
   const searchParams = useSearchParams()
+  const requestedCheckout = readCheckoutIntent(searchParams)
+  const checkoutPeriod = requestedCheckout?.plan === 'team' || requestedCheckout?.plan === 'team-ultra' ? requestedCheckout.period : null
   const pathname = usePathname() || '/team'
   const paymentStatus = searchParams.get('payment')
   const { user, _hasHydrated, setUser, logout } = useAuthStore()
@@ -895,7 +898,7 @@ function TeamPageInner() {
 
   const [tab, setTab] = useState<'now' | 'reports' | 'overview' | 'members' | 'billing' | 'audit' | 'manage' | 'replies' | 'alerts' | 'tasks' | 'folders'>(() => {
     const requested = searchParams.get('tab')
-    return requested === 'alerts' || requested === 'replies' || requested === 'tasks' || requested === 'folders' || requested === 'now' || requested === 'reports' ? requested : 'overview'
+    return requested === 'alerts' || requested === 'replies' || requested === 'tasks' || requested === 'folders' || requested === 'now' || requested === 'reports' || requested === 'billing' ? requested : 'overview'
   })
   const [org, setOrg] = useState<OrgSummary | null>((user?.orgSummary as OrgSummary) ?? null)
 
@@ -925,10 +928,10 @@ function TeamPageInner() {
   const [refreshingAll, setRefreshingAll] = useState(false)
 
   // Billing / seats
-  const [seatsPeriod, setSeatsPeriod] = useState<'month' | 'year'>('month')
+  const [seatsPeriod, setSeatsPeriod] = useState<'month' | 'year'>(checkoutPeriod === 'annual' ? 'year' : 'month')
   const [seatsCount, setSeatsCount] = useState(MIN_SEATS)
   const [buyMode, setBuyMode] = useState<'renew' | 'add'>('renew')
-  const [seatsPlan, setSeatsPlan] = useState<'team' | 'ultra'>('ultra')
+  const [seatsPlan, setSeatsPlan] = useState<'team' | 'ultra'>(requestedCheckout?.plan === 'team' ? 'team' : 'ultra')
   const [ultraQuote, setUltraQuote] = useState<{ seats: number; days: number; amount: string } | null>(null)
   const [upgradingUltra, setUpgradingUltra] = useState(false)
   const [buyingSeats, setBuyingSeats] = useState(false)
@@ -1015,8 +1018,9 @@ function TeamPageInner() {
   const [cancelingInviteId, setCancelingInviteId] = useState<string | null>(null)
 
   useEffect(() => {
-    if (_hasHydrated && !user) router.push(lang === 'en' ? '/en/auth/login' : '/auth/login')
-  }, [user, _hasHydrated, router])
+    if (_hasHydrated && !user) router.replace(checkoutAuthPath('login', lang, readCheckoutIntent(searchParams)))
+    if (user && checkoutPeriod) writeEmailCheckout(null)
+  }, [user, _hasHydrated, router, lang, searchParams, checkoutPeriod])
 
   // Keep local org state in sync if the store's copy changes elsewhere
   // (e.g. a fresh /api/auth/me on another tab writes a newer orgSummary).
@@ -1180,7 +1184,7 @@ function TeamPageInner() {
         }
         setOrg(created)
         setUser({ ...user, orgSummary: created })
-        setTab('members')
+        setTab(checkoutPeriod ? 'billing' : 'members')
       }
     } catch (err: any) {
       setCreateOrgMsg({ type: 'err', text: err.response?.data?.error || s.errCreateOrgFailed })

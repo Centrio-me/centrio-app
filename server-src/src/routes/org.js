@@ -7,6 +7,7 @@ const prisma   = require('../utils/prisma')
 const { Prisma } = require('@prisma/client')
 const { rateLimit } = require('../middleware/rateLimit')
 const multer = require('multer')
+const path = require('path')
 const { extForImageMime } = require('../lib/image-sniff')
 // NOTE on deploy path: this file is deployed to
 // /var/www/centrio-api/src/routes/org.js (see scripts/deploy-*.js and the
