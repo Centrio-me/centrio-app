@@ -142,7 +142,8 @@ function vkChat() {
             // the history and the conversation itself (title, what the other side has read, whether one may write)
             return Promise.all([
                 api.api('messages.getHistory', { peer_id: peer, count: h.count, extended: 1, fields: 'photo_100,online,last_seen,sex' }),
-                api.api('messages.getConversationsById', { peer_ids: peer, extended: 1, fields: 'photo_100,online,last_seen,sex' })
+                // the conversation's own card is a nicety (title, who read what): a chat still opens without it
+                Promise.resolve(api.api('messages.getConversationsById', { peer_ids: peer, extended: 1, fields: 'photo_100,online,last_seen,sex' })).catch(function (e) { window.__ciVkErr = { at: Date.now(), what: 'conv', e: String(e && (e.error_code || e.message) || e).slice(0, 80) }; return {}; })
             ]).then(function (both) {
                 var r = both[0] || {}, info = both[1] || {};
                 var people = __vkPeople(r), more = __vkPeople(info);
@@ -209,7 +210,7 @@ function vkChat() {
                 h.polls = pollRefs;
                 h.at = Date.now(); h.busy = false;
                 return h.data;
-            }, function () { h.busy = false; return h.data || { title: '', subtitle: '', messages: [], none: true }; });
+            }, function (e) { window.__ciVkErr = { at: Date.now(), what: 'history', e: String(e && (e.error_code || e.message) || e).slice(0, 80) }; h.busy = false; return h.data || { title: '', subtitle: '', messages: [], none: true }; });
         })()`,
         COMPOSER: `(function () {
             var el = document.querySelector('.ConvoComposer__input[contenteditable="true"], [class*=ConvoComposer] [contenteditable="true"]');
