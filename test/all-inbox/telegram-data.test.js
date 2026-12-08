@@ -3,28 +3,42 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const vm = require('node:vm')
-const { HISTORY, OLDER, SEND, READ } = require('../../renderer/all-inbox/data/telegram-data')
+const { HISTORY, OLDER, SEND, SEND_FILES, READ, TOPICS } = require('../../renderer/all-inbox/data/telegram-data')
 
 const ME = 100
 const USER = 200
 const GROUP = -300
 
-function fakeTelegram({ peers, history, dialog = {}, canSend = true }) {
-    const calls = { sendText: [], readHistory: [], getHistory: [] }
+function fakeTelegram({ peers, history, dialog = {}, canSend = true, topics = [], threads = {} }) {
+    const calls = { sendText: [], readHistory: [], getHistory: [], sendFile: [] }
     const managers = {
         appUsersManager: { getUser: async (id) => peers[id] || null },
         appChatsManager: { getChat: async (id) => peers[-id] || null },
-        dialogsStorage: { getDialogOnly: async () => dialog },
+        dialogsStorage: {
+            getDialogOnly: async () => dialog,
+            getDialogs: async (o) => { calls.getDialogs = o; return { dialogs: topics, count: topics.length } },
+            getForumTopic: (peerId, id) => topics.find((t) => t.id === id)
+        },
         appMessagesManager: {
-            getHistory: async (o) => { calls.getHistory.push(o); const all = history[o.peerId] || []; const mids = all.map((m) => m.mid).sort((a, b) => b - a).slice(0, o.limit); return { history: mids, count: all.length, isEnd: { top: mids.length >= all.length } } },
-            getMessageByPeer: async (peerId, mid) => (history[peerId] || []).find((m) => m.mid === mid) || null,
+            getHistory: async (o) => { calls.getHistory.push(o); const all = (o.threadId ? threads[o.threadId] : history[o.peerId]) || []; const mids = all.map((m) => m.mid).sort((a, b) => b - a).slice(0, o.limit); return { history: mids, count: all.length, isEnd: { top: mids.length >= all.length } } },
+            getMessageByPeer: async (peerId, mid) => [...Object.values(threads).flat(), ...(history[peerId] || [])].find((m) => m.mid === mid) || null,
             reloadMessages: async () => [],
             canSendToPeer: async () => canSend,
             sendText: async (o) => { calls.sendText.push(o) },
+            sendFile: async (o) => {
+                if (o.file.name === 'bad.bin') throw new Error('no')
+                const mid = 0.001 * (calls.sendFile.length + 1)
+                calls.sendFile.push({ ...o, file: o.file.name, type: o.file.type })
+                // Telegram says later whether it went; a photo it does not take as a photo fails
+                setTimeout(() => emit(o.file.name === 'odd.png' && o.isMedia ? 'message_error' : 'message_sent', { tempId: mid }), 5)
+                return { message: { mid } }
+            },
             readHistory: async (o) => { calls.readHistory.push(o) }
         }
     }
-    const window = { rootScope: { managers, myId: ME } }
+    const handlers = {}
+    const emit = (name, e) => (handlers[name] || []).forEach((h) => h(e))
+    const window = { rootScope: { managers, myId: ME, addEventListener: (n, h) => (handlers[n] = handlers[n] || []).push(h), removeEventListener: (n, h) => { handlers[n] = (handlers[n] || []).filter((x) => x !== h) } } }
     window.window = window
     const ctx = vm.createContext({ ...window, window, Promise, Date, Math, String, Number, Array, Object, JSON, setTimeout })
     // copied out of the page realm, as executeJavaScript does
@@ -143,4 +157,61 @@ test('reading marks the chat read up to its newest message only when there is so
     assert.deepEqual({ ...tg.calls.readHistory[0] }, { peerId: USER, maxId: 77 })
     const none = fakeTelegram({ peers: {}, history: {}, dialog: { unread_count: 0, top_message: 77 } })
     assert.equal(await none.run(READ(USER)), false)
+})
+
+test('telegram data: photos and files go through Telegram\'s own sending of files, the words with the first', async () => {
+    const tg = fakeTelegram({ peers: {}, history: {} })
+    class File { constructor(parts, name, o) { this.name = name; this.type = o.type } }
+    Object.assign(tg.ctx, { File, atob: (b) => Buffer.from(b, 'base64').toString('binary'), createImageBitmap: async () => ({ width: 800, height: 600 }), URL: { createObjectURL: () => 'blob:x' } })
+    const files = [{ name: 'a.jpg', mime: 'image/jpeg', data: 'AAAA' }, { name: 'b.pdf', mime: 'application/pdf', data: 'AAAA' }]
+    assert.equal(await tg.run(SEND_FILES(USER, files, 'смотри', false, '77')), true)
+    assert.deepEqual(tg.calls.sendFile.map((o) => [o.peerId, o.file, o.isMedia, o.caption || '', o.replyToMsgId || 0, o.width || 0]), [[USER, 'a.jpg', true, 'смотри', 77, 800], [USER, 'b.pdf', false, '', 0, 0]])
+    // «как файл»: the photo goes as a file
+    assert.equal(await tg.run(SEND_FILES(USER, [files[0]], '', true, '')), true)
+    assert.equal(tg.calls.sendFile[2].isMedia, false)
+    // nothing went: 'failed'; something went: 'unsure'
+    assert.equal(await tg.run(SEND_FILES(USER, [{ name: 'bad.bin', mime: 'x/y', data: 'AA==' }], '', false, '')), 'failed')
+    assert.equal(await tg.run(SEND_FILES(USER, [files[1], { name: 'bad.bin', mime: 'x/y', data: 'AA==' }], '', false, '')), 'unsure')
+    // a photo Telegram refuses as a photo goes again as a file
+    const before = tg.calls.sendFile.length
+    assert.equal(await tg.run(SEND_FILES(USER, [{ name: 'odd.png', mime: 'image/png', data: 'AAAA' }], '', false, '')), true)
+    assert.deepEqual(tg.calls.sendFile.slice(before).map((o) => o.isMedia), [true, false])
+})
+
+test('a group with topics: one topic is read on its own, the topic\'s first message is not an answer, and what is sent goes there', async () => {
+    const tg = fakeTelegram({
+        peers: { [GROUP]: { title: 'Форум', participants_count: 5, pFlags: { forum: true } }, [USER]: { first_name: 'Олег' } },
+        history: { [GROUP]: [msg(1, { fromId: USER, message: 'в общей' }), msg(6, { fromId: USER, message: 'в теме', reply_to: { _: 'messageReplyHeader', reply_to_msg_id: 5, pFlags: { forum_topic: true } } })] },
+        threads: { 5: [
+            msg(6, { fromId: USER, message: 'в теме', reply_to: { _: 'messageReplyHeader', reply_to_msg_id: 5, pFlags: { forum_topic: true } } }),
+            msg(7, { fromId: USER, message: 'ответ в теме', reply_to: { _: 'messageReplyHeader', reply_to_msg_id: 6, reply_to_top_id: 5, pFlags: { forum_topic: true } } })
+        ] },
+        topics: [
+            { _: 'forumTopic', id: 5, title: 'Продажи 💰', unread_count: 2, top_message: 7 },
+            { _: 'forumTopic', id: 1, title: 'General', unread_count: 0, top_message: 1, pFlags: { hidden: true } },
+            { _: 'forumTopic', id: 9, title: 'Склад', unread_count: 0, top_message: 9 }
+        ]
+    })
+    const all = await tg.run(HISTORY(GROUP))
+    assert.equal(all.forum, true)
+    assert.equal(tg.calls.getHistory[0].threadId, undefined)
+    // in the whole group a message of a topic is not shown as an answer to the topic's first message
+    assert.equal(all.messages[1].reply, '')
+    assert.deepEqual(await tg.run(TOPICS(GROUP)), [{ id: '5', title: 'Продажи 💰', unread: 2 }, { id: '9', title: 'Склад', unread: 0 }])
+    assert.equal(tg.calls.getDialogs.filterId, GROUP)
+    const one = await tg.run(HISTORY(GROUP, 5))
+    assert.equal(tg.calls.getHistory[1].threadId, 5)
+    assert.deepEqual(one.messages.map((m) => m.text), ['в теме', 'ответ в теме'])
+    assert.equal(one.messages[0].reply, '')
+    assert.equal(one.messages[1].reply, 'в теме')
+    // the topic has its own window of history
+    assert.equal(await tg.run(OLDER(GROUP, 5)), false)
+    await tg.run(SEND(GROUP, 'привет', { threadId: 5 }))
+    assert.equal(tg.calls.sendText[0].threadId, 5)
+    class File { constructor(parts, name, o) { this.name = name; this.type = o.type } }
+    Object.assign(tg.ctx, { File, atob: (b) => Buffer.from(b, 'base64').toString('binary') })
+    await tg.run(SEND_FILES(GROUP, [{ name: 'a.txt', mime: 'text/plain', data: Buffer.from('x').toString('base64') }], '', false, '', 5))
+    assert.equal(tg.calls.sendFile[0].threadId, 5)
+    assert.equal(await tg.run(READ(GROUP, 5)), true)
+    assert.deepEqual({ ...tg.calls.readHistory[0] }, { peerId: GROUP, maxId: 7, threadId: 5 })
 })

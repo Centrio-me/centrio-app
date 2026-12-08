@@ -15,6 +15,8 @@ const MOST_MESSAGES = 1000
 const FRESH_MS = 15000
 const LIST_FRESH_MS = 60000
 const LIST_PAGES = 12
+// a chat not found in the first pages: MAX's list is read further, up to this many pages
+const LIST_PAGES_DEEP = 60
 const MEDIA_MAX_BYTES = 100 * 1024 * 1024
 const FILE_MAX_BYTES = 40 * 1024 * 1024
 const REACTIONS = ['👍', '❤️', '😂', '🔥', '😮', '😢', '👏', '🙏']
@@ -26,9 +28,13 @@ var __mxd = window.__ciMxData || (window.__ciMxData = { chats: {}, people: {}, m
     var st = window.__ciMx || (window.__ciMx = { ws: null, seq: 60000, wait: {}, news: 0, hooked: false });
     st.onNews = function (f) {
         var p = f.payload || {}, id = p.chatId != null ? p.chatId : (p.message && p.message.chatId);
+        // the words of a voice or round message, when MAX sends them later (its answer said «processing»)
+        if (p.transcription != null && p.messageId != null) (__mxd.words || (__mxd.words = {}))[String(p.messageId)] = { text: String(p.transcription || ''), status: p.transcriptionStatus };
         if (id != null && __mxd.hist[id]) __mxd.hist[id].stale = true;
         else for (var k in __mxd.hist) __mxd.hist[k].stale = true;
         if (f.opcode === 128 || f.opcode === 135) __mxd.listAt = 0;
+        // a file uploaded by us is ready on MAX's side (its message can be sent)
+        if (f.opcode === 136 && p.fileId != null) (__mxd.ready || (__mxd.ready = {}))[String(p.fileId)] = 1;
     };
 })();
 // every way MAX may write a person's name: the name saved for them first (as MAX's list shows it), each as «name» and as
@@ -70,16 +76,17 @@ function __mxdPeople(ids) {
     }));
 }
 // MAX's chat list, page after page, and the title of every chat as MAX's list shows it
-function __mxdList(force) {
+function __mxdList(force, deep) {
     if (__mxd.listBusy) return __mxd.listBusy;
     if (!force && Date.now() - __mxd.listAt < ${LIST_FRESH_MS}) return Promise.resolve(true);
+    var most = deep ? ${LIST_PAGES_DEEP} : ${LIST_PAGES};
     var got = [], pages = 0;
     function page(marker) {
         return __mxAsk(53, { marker: marker }, 10000).then(function (r) {
             if (!r || r.error) return pages > 0;
             pages++;
             (r.chats || []).forEach(function (c) { got.push(c); });
-            if (r.marker && pages < ${LIST_PAGES} && (r.chats || []).length) return page(r.marker);
+            if (r.marker && pages < most && (r.chats || []).length) return page(r.marker);
             return true;
         });
     }
@@ -96,26 +103,76 @@ function __mxdList(force) {
             var ids = Object.keys(__mxd.chats).sort(function (a, b) { return (__mxd.chats[b].lastEventTime || 0) - (__mxd.chats[a].lastEventTime || 0); });
             ids.forEach(function (id) { __mxdTitlesOf(__mxd.chats[id]).forEach(function (t) { if (t && !(t in titles)) titles[t] = __mxd.chats[id].id; }); });
             __mxd.titles = titles;
+            // the same names compared by letters and digits only (an emoji, «ё», a double space or a capital letter in a
+            // name kept a chat from being found: «Чат пока не открылся», owner 2026-12-08)
+            var norm = {};
+            Object.keys(titles).forEach(function (t) { var n = __mxdNorm(t); if (n && !(n in norm)) norm[n] = titles[t]; });
+            __mxd.norm = norm;
             __mxd.listAt = Date.now();
             return true;
         });
     }).then(function (v) { __mxd.listBusy = null; return v; }, function () { __mxd.listBusy = null; return false; });
     return __mxd.listBusy;
 }
-// the chat id of a chat of Centrio's list (its title), or of a chat id itself
+function __mxdNorm(t) { return String(t || '').toLowerCase().replace(/ё/g, 'е').replace(/[^\\p{L}\\p{N}]/gu, ''); }
+function __mxdKnown(key) {
+    if (__mxd.titles[key] != null) return __mxd.titles[key];
+    var n = __mxdNorm(key);
+    return n && __mxd.norm && __mxd.norm[n] != null ? __mxd.norm[n] : null;
+}
+// the chat the tab has open, when it is the one asked for (its id is in the tab's address): asked from MAX by its id when
+// MAX's list has not given it yet
+function __mxdFromTab(key) {
+    var m0 = /^\\/(-?[0-9]+)$/.exec(location.pathname);
+    if (!m0) return Promise.resolve(null);
+    var id = m0[1], n = __mxdNorm(key);
+    function fits() { var c = __mxd.chats[id]; return c && __mxdTitlesOf(c).some(function (t) { return __mxdNorm(t) === n; }) ? c.id : null; }
+    if (__mxd.chats[id]) return Promise.resolve(fits());
+    return __mxAsk(48, { chatIds: [__mxdI64(id)] }, 8000).then(function (r) {
+        var c = r && r.chats && r.chats[0];
+        if (!c) return null;
+        __mxd.chats[String(c.id)] = c;
+        return (c.type === 'DIALOG' ? __mxdPeople([__mxdOther(c)]) : Promise.resolve()).then(fits);
+    }, function () { return null; });
+}
+// the chat id of a chat of Centrio's list (its title), or of a chat id itself: by MAX's list (the name as MAX writes it,
+// then by letters and digits only), by the chat open in the tab, and by MAX's whole list as the last way
 function __mxdChatId(key) {
     if (typeof key === 'number') return Promise.resolve(key);
     key = String(key || '');
     if (/^-?[0-9]+$/.test(key)) return Promise.resolve(Number(key));
-    key = key.replace(/\s+/g, ' ').trim();
-    if (__mxd.titles[key] != null) return Promise.resolve(__mxd.titles[key]);
-    return __mxdList(Date.now() - __mxd.listAt > 10000).then(function () { return __mxd.titles[key] != null ? __mxd.titles[key] : null; });
+    key = key.replace(/\\s+/g, ' ').trim();
+    var known = __mxdKnown(key);
+    if (known != null) return Promise.resolve(known);
+    function keep(id) { if (id != null) __mxd.titles[key] = id; return id; }
+    return __mxdList(Date.now() - __mxd.listAt > 10000).then(function () {
+        var id = __mxdKnown(key);
+        if (id != null) return id;
+        return __mxdFromTab(key).then(function (fromTab) {
+            if (fromTab != null) return keep(fromTab);
+            if (__mxd.deepAt && Date.now() - __mxd.deepAt < 60000) return null;
+            __mxd.deepAt = Date.now();
+            return __mxdList(true, true).then(function () { return keep(__mxdKnown(key)); });
+        });
+    });
 }
 function __mxdKey() { var o = window.__ciPeerOverride; return o != null && o !== 0 && o !== '' ? o : ''; }
 function __mxdFind(chatId, id) {
     var h = __mxd.hist[chatId], list = h && h.msgs || [];
     for (var i = 0; i < list.length; i++) if (String(list[i].id) === String(id)) return list[i];
     return null;
+}
+// a picture of a message, kept by the message (not by its address): MAX gives the same photo a new signed address each
+// time the history is asked again (after every news of the chat, typing too), and the picture already shown was
+// dropped and loaded anew — «пропал — подгрузился — пропал» (Oleg, 3.17.0). A picture that failed keeps its tries.
+function __mxdPic(key, url) {
+    var had = __ciImg[key];
+    if (had && had.data) return had.data;
+    if (had && had.busy) return '';
+    if (had && url && had.src !== url) had.src = url;
+    if (url) __ciFetchPicture(key, url);
+    var now = __ciImg[key];
+    return now && now.data || '';
 }
 function __mxdI64(id) { return /^-?[0-9]+$/.test(String(id)) ? (String(id).length > 15 ? { i64: String(id) } : Number(id)) : id; }
 function __mxdData(blob, name, cap) {
@@ -184,7 +241,8 @@ function __mxdBuild(chatId, h) {
     // what the other side has read, in a private chat: MAX keeps it as the time of the last read in participants
     var readTill = other && chat.participants ? Number(chat.participants[other]) || 0 : 0;
     var out = [], lastGroupKey = '', groupN = 0;
-    for (var i = 0; i < msgs.length; i++) {
+    // one message MAX writes in a way we do not know never keeps the whole chat from showing: it is left out
+    for (var i = 0; i < msgs.length; i++) { try {
         var m = msgs[i];
         if (m.status === 'REMOVED') continue;
         var isOut = __mxd.me ? String(m.sender) === __mxd.me : (type === 'DIALOG' && String(m.sender) !== other);
@@ -204,7 +262,7 @@ function __mxdBuild(chatId, h) {
         var kind = 'text', media = '', mediaW = 0, mediaH = 0, name = '', size = '', duration = '', wave = null, round = false, phone = '', webpage = null, picture = '', poll = null, grid = null;
         if (photos.length === 1) {
             kind = 'photo'; mediaW = photos[0].width || 0; mediaH = photos[0].height || 0;
-            __ciFetchPicture('mx:' + m.id, photos[0].baseUrl); media = __ciImg['mx:' + m.id] && __ciImg['mx:' + m.id].data || '';
+            media = __mxdPic('mx:' + m.id, photos[0].baseUrl);
             picture = 'mx:' + m.id;
         } else if (photos.length > 1) {
             kind = 'photo';
@@ -214,8 +272,8 @@ function __mxdBuild(chatId, h) {
             rows.forEach(function (row, ri) {
                 row.forEach(function (p, ci) {
                     var pk = 'mx:' + m.id + ':' + p.photoId;
-                    __ciFetchPicture(pk, p.baseUrl);
-                    grid.push({ key: 'm' + m.id + '_' + p.photoId, src: __ciImg[pk] && __ciImg[pk].data || '', picture: pk, x: ci / row.length, y: ri / rows.length, w: 1 / row.length, h: 1 / rows.length, ratio: 1, video: false, duration: '', mid: String(m.id) });
+                    var pd = __mxdPic(pk, p.baseUrl);
+                    grid.push({ key: 'm' + m.id + '_' + p.photoId, src: pd, picture: pk, x: ci / row.length, y: ri / rows.length, w: 1 / row.length, h: 1 / rows.length, ratio: 1, video: false, duration: '', mid: String(m.id) });
                 });
             });
         } else if (first) {
@@ -223,10 +281,10 @@ function __mxdBuild(chatId, h) {
             if (t === 'VIDEO') {
                 kind = 'video'; mediaW = first.width || 0; mediaH = first.height || 0; duration = __mxdDur(first.duration);
                 round = first.videoType === 1 || (first.width && first.width === first.height && first.videoType != null && first.videoType !== 0);
-                if (first.thumbnail) { __ciFetchPicture('mx:' + m.id, first.thumbnail); media = __ciImg['mx:' + m.id] && __ciImg['mx:' + m.id].data || ''; }
+                if (first.thumbnail) media = __mxdPic('mx:' + m.id, first.thumbnail);
             } else if (t === 'AUDIO') { kind = 'voice'; duration = __mxdDur(first.duration); wave = __mxdWave(first.wave); }
             else if (t === 'FILE') { kind = 'file'; name = first.name || 'Файл'; size = __mxdSize(first.size); }
-            else if (t === 'STICKER') { kind = 'sticker'; if (first.url) { __ciFetchPicture('mx:' + m.id, first.url); media = __ciImg['mx:' + m.id] && __ciImg['mx:' + m.id].data || ''; } }
+            else if (t === 'STICKER') { kind = 'sticker'; if (first.url) media = __mxdPic('mx:' + m.id, first.url); }
             else if (t === 'CONTACT') { kind = 'contact'; name = first.name || [first.firstName, first.lastName].filter(Boolean).join(' ') || 'Контакт'; phone = first.phone ? String(first.phone) : ''; }
             else if (t === 'SHARE') { webpage = { url: first.url || '', site: '', title: first.title || '', text: String(first.description || '').slice(0, 300), image: '' }; if (!text) text = first.url || ''; }
             else if (t === 'POLL') { kind = 'text'; text = text || ('📊 ' + String(first.title || first.question || 'Опрос')); }
@@ -241,7 +299,7 @@ function __mxdBuild(chatId, h) {
         if (gk !== lastGroupKey) { groupN++; lastGroupKey = gk; }
         var author = group && !isOut ? who(m.sender) : null;
         var avatar = '';
-        if (author && author.baseUrl) { __ciFetchPicture('mxa:' + m.sender, author.baseUrl); avatar = __ciImg['mxa:' + m.sender] && __ciImg['mxa:' + m.sender].data || ''; }
+        if (author && author.baseUrl) avatar = __mxdPic('mxa:' + m.sender, author.baseUrl);
         out.push({
             id: String(m.id),
             at: m.time || 0,
@@ -271,7 +329,7 @@ function __mxdBuild(chatId, h) {
             webpage: webpage,
             time: __mxdClock(m.time || 0)
         });
-    }
+    } catch (e) { __mxd.skipped = (__mxd.skipped || 0) + 1; } }
     if (unknown.length) __mxdPeople(unknown);
     var subtitle = '';
     if (group && chat.participantsCount) subtitle = chat.participantsCount + ' участников';
@@ -354,6 +412,87 @@ function maxData({ IMAGE_HELPER }) {
                 var h = __mxd.hist[chatId]; if (h) h.stale = true;
                 return !!(r && !r.error);
             });`),
+        // photos and files sent by MAX's own uploads (80 photo, 87 file, as its clients do): nothing is typed or dropped into
+        // the tab. Photos side by side go as one message; a file always goes as a message of its own — MAX refuses a message
+        // with two files, or a file and a photo («proto.payload», checked live 2026-12-08). The words and the answer go with
+        // the first. Everything is uploaded before anything is sent, so a failed upload sends nothing ('failed': Centrio may
+        // try the tab's way); once one message went, a later failure says 'unsure' and nothing is sent again
+        SEND_FILES: (key, files, caption, asFile, replyTo) => forChat(key, `
+            var files = ${JSON.stringify(files || [])}, caption = ${JSON.stringify(String(caption || ''))}, asDoc = ${asFile ? 'true' : 'false'};
+            var reply = ${JSON.stringify(String(replyTo || ''))};
+            if (!window.__ciMx || !window.__ciMx.ws) { __mxSock(); return 'missing'; }
+            if (!files.length) return 'failed';
+            var ready = __mxd.ready || (__mxd.ready = {});
+            function blobOf(f) { var bin = atob(f.data), bytes = new Uint8Array(bin.length); for (var k = 0; k < bin.length; k++) bytes[k] = bin.charCodeAt(k); return new Blob([bytes], { type: f.mime || 'application/octet-stream' }); }
+            function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+            function photo(f) {
+                return __mxAsk(80, { count: 1, profile: false }, 10000).then(function (r) {
+                    if (!r || r.error || !r.url) throw new Error('photo url');
+                    var fd = new FormData(); fd.append('file', blobOf(f), f.name || 'photo.jpg');
+                    return fetch(r.url, { method: 'POST', body: fd }).then(function (res) { if (!res.ok) throw new Error('photo upload ' + res.status); return res.json(); }).then(function (j) {
+                        var ph = j && j.photos || {}, ids = Object.keys(ph), q = /[?&](?:photos|photoIds)=([^&]+)/.exec(r.url);
+                        var id = q ? decodeURIComponent(q[1]) : ids[0], got = ph[id] || (ids.length === 1 ? ph[ids[0]] : null);
+                        if (!got || !got.token) throw new Error('photo token');
+                        return { _type: 'PHOTO', photoToken: got.token };
+                    });
+                });
+            }
+            // two asks for a file's address one right after the other: MAX answered the second with nothing (live 2026-12-08)
+            function fileUrl(n) {
+                return __mxAsk(87, { count: 1 }, 10000).then(function (r) {
+                    var info = r && r.info && r.info[0];
+                    if (info && info.url && info.fileId != null) return info;
+                    if (n < 4) return sleep(1500 * (n + 1)).then(function () { return fileUrl(n + 1); });
+                    throw new Error('file url');
+                });
+            }
+            function file(f) {
+                return fileUrl(0).then(function (info) {
+                    var b = blobOf(f);
+                    return fetch(info.url, { method: 'POST', headers: { 'Content-Disposition': 'attachment; filename=' + encodeURIComponent(f.name || 'file'), 'Content-Range': '0-' + (b.size - 1) + '/' + b.size }, body: b }).then(function (res) {
+                        if (!res.ok) throw new Error('file upload ' + res.status);
+                        // MAX says when the file is ready (136); the message is sent anyway after a while, and asked again while
+                        // MAX answers that it is not ready
+                        var until = Date.now() + 20000;
+                        return (function wait() { return ready[String(info.fileId)] || Date.now() > until ? null : sleep(500).then(wait); })();
+                    }).then(function () { return { _type: 'FILE', fileId: __mxdI64(info.fileId) }; });
+                });
+            }
+            var attaches = [], chain = Promise.resolve();
+            files.forEach(function (f) { chain = chain.then(function () { return (!asDoc && /^image\\/(jpeg|png|gif|webp|bmp)$/.test(f.mime) ? photo(f) : file(f)).then(function (a) { attaches.push(a); }); }); });
+            return chain.then(function () {
+                // photos in a row share a message (up to 10, as an album); each file is a message of its own
+                var groups = [];
+                attaches.forEach(function (a) {
+                    var last = groups[groups.length - 1];
+                    if (a._type === 'PHOTO' && last && last[0]._type === 'PHOTO' && last.length < 10) last.push(a);
+                    else groups.push([a]);
+                });
+                function sendOne(list, first) {
+                    var cid = Math.max(Date.now(), (window.__ciMxCid || 0) + 1); window.__ciMxCid = cid;
+                    var message = { text: first ? caption : '', cid: cid, elements: [], attaches: list };
+                    if (first && reply) message.link = { type: 'REPLY', messageId: __mxdI64(reply) };
+                    function send(n) {
+                        return __mxAsk(64, { chatId: __mxdI64(chatId), message: message, notify: true }, 20000).then(function (r) {
+                            if (r && r.error && /not.ready/i.test(r.error) && n < 15) return sleep(2000).then(function () { return send(n + 1); });
+                            if (r === null) return 'unsure';
+                            if (r && r.error) { window.__ciMxErr = { at: Date.now(), e: 'send: ' + String(r.error).slice(0, 100) }; return 'failed'; }
+                            return true;
+                        });
+                    }
+                    return send(0);
+                }
+                var sent = 0;
+                function next(i) {
+                    if (i >= groups.length) return true;
+                    return sendOne(groups[i], i === 0).then(function (r) {
+                        if (r !== true) return sent ? 'unsure' : r;
+                        sent++;
+                        return next(i + 1);
+                    });
+                }
+                return next(0).then(function (r) { var h = __mxd.hist[chatId]; if (h) h.stale = true; return r; });
+            }, function (e) { window.__ciMxErr = { at: Date.now(), e: String(e && e.message || e).slice(0, 120) }; return 'failed'; });`),
         TAB_CHAT: `(function () {${MAX_SOCKET}${MAX_DATA_HELPER}
             var m0 = /^\\/(-?[0-9]+)$/.exec(location.pathname);
             if (!m0) return '';
@@ -393,6 +532,27 @@ function maxData({ IMAGE_HELPER }) {
                     return !!(r && !r.error);
                 });`),
             REACTIONS: REACTIONS,
+            // the words of a voice or round message, as MAX's own «Aa» asks for them (its client asks again every 2 s, up
+            // to 5 times, while MAX says it is still working; 3 = the media is not ready yet). Opcode 202, as MAX's clients use it.
+            TRANSCRIBE: (id) => forMessage(`
+                var m = __mxdFind(chatId, ${JSON.stringify(String(id))});
+                if (!m) return null;
+                var src = m.link && m.link.type === 'FORWARD' && m.link.message ? m.link.message : m;
+                var a = (src.attaches || []).filter(function (x) { return x._type === 'AUDIO' || x._type === 'VIDEO'; })[0];
+                var mediaId = a && (a.audioId || a.videoId || a.id);
+                if (!mediaId) return null;
+                var mid = String(src.id || m.id), words = __mxd.words || (__mxd.words = {});
+                function ask(n) {
+                    var heard = words[mid];
+                    if (heard && heard.status === 1) return Promise.resolve(heard.text || null);
+                    if (heard && heard.status === 2) return Promise.resolve(null);
+                    return __mxAsk(202, { chatId: __mxdI64(chatId), messageId: __mxdI64(mid), mediaId: __mxdI64(mediaId) }, 10000).then(function (r) {
+                        if (r && r.transcription) return String(r.transcription).slice(0, 4000);
+                        if (!r || r.error || r.transcriptionStatus === 2 || n >= 7) return (words[mid] && words[mid].text) || null;
+                        return new Promise(function (res) { setTimeout(res, 2000); }).then(function () { return ask(n + 1); });
+                    });
+                }
+                return ask(0);`),
             // a voice message or a video: its file, from MAX's own address of it
             MEDIA: (id) => forMessage(`
                 var m = __mxdFind(chatId, ${JSON.stringify(String(id))});

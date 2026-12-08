@@ -20,12 +20,16 @@ const PICTURE_GIVE_UP_MS = 20000
 // the size a photo is shown at in the feed (its largest side) — the full one is asked on a click
 const FEED_PICTURE_PX = 640
 const AVATAR_PX = 96
+// how long one file is waited for before the next is sent (a big one goes on uploading in Telegram by itself)
+const FILE_WAIT_MS = 45000
+const FILES_WAIT_MS = 100000
 
 // what every script here shares: the store, the cache of one chat, names, pictures and the reading of one message
 const DATA_HELPER = `
 var __M = window.rootScope && rootScope.managers;
 var __st = window.__ciTgData || (window.__ciTgData = { chats: {}, names: {}, pics: {}, loading: 0, av: {} });
-function __chat(peerId) { return __st.chats[peerId] || (__st.chats[peerId] = { limit: ${FIRST}, done: false, replies: {}, topics: {} }); }
+// one chat's cache; a topic of a group with topics has its own (its own window of history)
+function __chat(peerId, threadId) { var k = threadId ? peerId + '_' + threadId : peerId; return __st.chats[k] || (__st.chats[k] = { limit: ${FIRST}, done: false, replies: {}, topics: {} }); }
 function __two(n) { return ('0' + n).slice(-2); }
 function __clock(sec) { var d = new Date(sec * 1000); return __two(d.getHours()) + ':' + __two(d.getMinutes()); }
 function __size(n) { n = Number(n) || 0; if (!(n > 0)) return ''; if (n < 1024) return n + ' Б'; if (n < 1048576) return Math.round(n / 1024) + ' КБ'; return (n / 1048576).toFixed(1).replace('.', ',') + ' МБ'; }
@@ -47,6 +51,14 @@ function __name(peerId) {
         ? __M.appChatsManager.getChat(-peerId).then(function (c) { return c && c.title || ''; })
         : __M.appUsersManager.getUser(peerId).then(function (u) { return u ? [u.first_name, u.last_name].filter(Boolean).join(' ') : ''; });
     return Promise.resolve(p).then(function (t) { __st.names[peerId] = t || ''; return t || ''; }, function () { return ''; });
+}
+// the message this one answers (0: none). In a group with topics every message of a topic points at the topic's first
+// message: that is where it lies, not an answer (reply_to_top_id is there only when it also answers another message)
+function __answered(m) {
+    var r = m && m.reply_to;
+    if (!r || !r.reply_to_msg_id) return 0;
+    if (r.pFlags && r.pFlags.forum_topic && !r.reply_to_top_id) return 0;
+    return Number(r.reply_to_msg_id) || 0;
 }
 // a picture made small for the feed, kept by its key; asked a few at a time, ready on a later read
 function __shrink(blob, px) {
@@ -200,17 +212,21 @@ function __poll(md) {
 }
 `
 
-/** The conversation of one chat by its id: page script → { title, subtitle, forum, canWrite, messages, atEnd, atStart } */
-function HISTORY(peerId) {
+/**
+ * The conversation of one chat by its id: page script → { title, subtitle, forum, canWrite, messages, atEnd, atStart }.
+ * threadId: one topic of a group with topics (only its messages, as Telegram shows a topic); none: the whole chat.
+ */
+function HISTORY(peerId, threadId = 0) {
     const pid = Number(peerId) || 0
+    const tid = Number(threadId) || 0
     return `(function () {${DATA_HELPER}
-    var peerId = ${pid};
+    var peerId = ${pid}, threadId = ${tid};
     if (!__M || !peerId) return null;
     var me = Number(rootScope.myId) || 0;
-    var c = __chat(peerId);
+    var c = __chat(peerId, threadId);
     var isUser = peerId > 0;
     var peerP = isUser ? __M.appUsersManager.getUser(peerId) : __M.appChatsManager.getChat(-peerId);
-    var histP = Promise.resolve(__M.appMessagesManager.getHistory({ peerId: peerId, limit: c.limit }));
+    var histP = Promise.resolve(__M.appMessagesManager.getHistory(threadId ? { peerId: peerId, threadId: threadId, limit: c.limit } : { peerId: peerId, limit: c.limit }));
     var dialogP = Promise.resolve(__M.dialogsStorage.getDialogOnly(peerId)).catch(function () { return null; });
     var writeP = Promise.resolve(__M.appMessagesManager.canSendToPeer(peerId)).catch(function () { return true; });
     return Promise.all([peerP, histP, dialogP, writeP]).then(function (got) {
@@ -231,7 +247,7 @@ function HISTORY(peerId) {
                 });
                 // the messages answered: those not loaded are asked once, shown on a later read
                 msgs.forEach(function (m) {
-                    var rid = m.reply_to && m.reply_to.reply_to_msg_id;
+                    var rid = __answered(m);
                     if (rid && !m.reply_to.reply_to_peer_id && c.replies[rid] === undefined) {
                         c.replies[rid] = null;
                         Promise.resolve(__M.appMessagesManager.getMessageByPeer(peerId, rid)).then(function (x) {
@@ -266,7 +282,8 @@ function HISTORY(peerId) {
             var pm = msgs[pw].media;
             if (pm && pm._ === 'messageMediaPhoto' && pm.photo) { __photoPic('tgd:' + peerId + ':' + msgs[pw].mid, pm.photo); warmed++; }
         }
-        for (var i = 0; i < msgs.length; i++) {
+        // one message Telegram writes in a way we do not know never keeps the whole chat from showing: it is left out
+        for (var i = 0; i < msgs.length; i++) { try {
             var m = msgs[i];
             var at = (m.date || 0) * 1000;
             var fromId = m.fromId || __peerOf(m.from_id) || (m.pFlags && m.pFlags.out ? me : peerId);
@@ -340,7 +357,7 @@ function HISTORY(peerId) {
                 for (var w = 0; w < album.length && !text; w++) if (album[w].message) { text = album[w].message; m = { mid: m.mid, entities: album[w].entities, reactions: m.reactions, pFlags: m.pFlags, reply_to: m.reply_to, fwd_from: m.fwd_from, date: m.date }; }
                 kind = 'photo';
             }
-            var rid = m.reply_to && m.reply_to.reply_to_msg_id;
+            var rid = __answered(m);
             var replied = rid ? (byMid[rid] ? { title: __st.names[byMid[rid].fromId || __peerOf(byMid[rid].from_id) || peerId] || '', line: __line(byMid[rid]) } : c.replies[rid]) : null;
             var fwd = m.fwd_from ? (m.fwd_from.from_name || __st.names[__peerOf(m.fwd_from.from_id)] || 'Скрытый пользователь') : '';
             // a group of messages from one person, as Telegram groups them
@@ -374,7 +391,7 @@ function HISTORY(peerId) {
                 webpage: webpage,
                 time: __clock(m.date || 0)
             });
-        }
+        } catch (e) { __st.skipped = (__st.skipped || 0) + 1; } }
         return {
             title: peerId === me ? 'Избранное' : (__st.names[peerId] || (isUser ? [peer.first_name, peer.last_name].filter(Boolean).join(' ') : peer.title) || ''),
             subtitle: subtitleOf(peer, broadcast),
@@ -413,10 +430,11 @@ function HISTORY(peerId) {
 }
 
 /** Earlier messages: the chat's window grows; the next read asks Telegram for them (from its store or its server). */
-function OLDER(peerId) {
+function OLDER(peerId, threadId = 0) {
     const pid = Number(peerId) || 0
+    const tid = Number(threadId) || 0
     return `(function () {
-    var st = window.__ciTgData; var c = st && st.chats[${pid}];
+    var st = window.__ciTgData; var c = st && st.chats[${tid ? `'${pid}_${tid}'` : pid}];
     if (!c || c.done) return false;
     c.limit = Math.min(${MOST}, c.limit + ${STEP});
     return true;
@@ -442,15 +460,94 @@ function SEND(peerId, text, { replyTo = 0, threadId = 0, entities = [] } = {}) {
 })()`
 }
 
-/** The chat is read up to its newest message (what the page does when its chat is looked at). */
-function READ(peerId) {
+/**
+ * Photos and files sent through Telegram's own sending of files (sendFile, the same the page's attach button uses), to the
+ * chat by its id: nothing goes through the tab. A photo goes as a photo, anything else (or everything, «как файл») as a
+ * file; the words go with the first one, as an answer when one is given. Nothing went: 'failed' (Centrio may try the tab's
+ * way); some went: 'unsure' (not sent again — they would come twice).
+ */
+function SEND_FILES(peerId, files, caption, asFile, replyTo, threadId = 0) {
+    const pid = Number(peerId) || 0
+    const tid = Number(threadId) || 0
+    return `(function () {
+    var M = window.rootScope && rootScope.managers;
+    if (!M || !M.appMessagesManager || typeof M.appMessagesManager.sendFile !== 'function') return 'missing';
+    var files = ${JSON.stringify(files || [])}, caption = ${JSON.stringify(String(caption || ''))}, asDoc = ${asFile ? 'true' : 'false'};
+    var reply = Number(${JSON.stringify(String(replyTo || '').replace(/[^0-9]/g, ''))});
+    if (!${pid} || !files.length) return 'failed';
+    function fileOf(f) { var bin = atob(f.data), bytes = new Uint8Array(bin.length); for (var k = 0; k < bin.length; k++) bytes[k] = bin.charCodeAt(k); return new File([bytes], f.name || 'file', { type: f.mime || 'application/octet-stream' }); }
+    function size(file) { return createImageBitmap(file).then(function (b) { var d = { w: b.width, h: b.height }; if (b.close) b.close(); return d; }, function () { return null; }); }
+    function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+    // sendFile answers at once, before the upload: each file is waited for until Telegram says it went (message_sent) or
+    // failed (message_error), so the files come in their order and a failure is known (live 2026-12-08: the caption's photo
+    // came last, the second send overtook the first, and «sent» was said before anything went)
+    // all of it stays within Centrio's wait for the answer (2 min): past the last moment the rest is sent without waiting
+    var R = window.rootScope, went = {}, broke = {}, last = Date.now() + ${FILES_WAIT_MS};
+    function onSent(e) { if (e && e.tempId != null) went[e.tempId] = 1; }
+    function onError(e) { if (e && e.tempId != null) broke[e.tempId] = 1; }
+    var listening = typeof R.addEventListener === 'function';
+    if (listening) { R.addEventListener('message_sent', onSent); R.addEventListener('message_error', onError); }
+    function stop() { if (listening && typeof R.removeEventListener === 'function') { R.removeEventListener('message_sent', onSent); R.removeEventListener('message_error', onError); } }
+    // true: went; false: Telegram said no; null: still uploading after a long while (Telegram goes on by itself)
+    function settled(mid) {
+        if (!listening || mid == null) return sleep(1500).then(function () { return true; });
+        var until = Math.min(Date.now() + ${FILE_WAIT_MS}, last);
+        return (function loop() { return went[mid] ? true : broke[mid] ? false : Date.now() > until ? null : sleep(250).then(loop); })();
+    }
+    function one(f, i, asPhoto) {
+        var file = fileOf(f), photo = asPhoto && /^image\\/(jpeg|png|webp)$/.test(file.type);
+        return (photo ? size(file) : Promise.resolve(null)).then(function (d) {
+            var o = { peerId: ${pid}, file: file, isMedia: !!(photo && d) };
+            if (photo && d) { o.width = d.w; o.height = d.h; o.objectURL = URL.createObjectURL(file); }
+            if (i === 0 && caption) o.caption = caption;
+            if (i === 0 && reply) o.replyToMsgId = reply;
+            if (${tid}) o.threadId = ${tid};
+            return Promise.resolve(M.appMessagesManager.sendFile(o)).then(function (r) { return settled(r && r.message ? r.message.mid : null); }).then(function (ok) {
+                // a photo Telegram does not take as a photo (its sizes) goes again as a file, as Telegram's own page does
+                if (ok === false && o.isMedia) return one(f, i, false);
+                if (ok === false) throw new Error('send');
+                return ok;
+            });
+        });
+    }
+    var chain = Promise.resolve(), sent = 0;
+    files.forEach(function (f, i) { chain = chain.then(function () { return one(f, i, !asDoc).then(function () { sent++; }); }); });
+    return chain.then(function () { stop(); return true; }, function () { stop(); return sent ? 'unsure' : 'failed'; });
+})()`
+}
+
+/**
+ * The topics of a group with topics, from Telegram's own list of them (the one its topics panel draws), by the group's id:
+ * [{ id, title, unread }], newest first as Telegram orders them; null when it cannot be read. The tab is not touched.
+ */
+function TOPICS(peerId) {
     const pid = Number(peerId) || 0
     return `(function () {
     var M = window.rootScope && rootScope.managers;
+    if (!M || !M.dialogsStorage || !${pid}) return null;
+    return Promise.resolve(M.dialogsStorage.getDialogs({ filterId: ${pid}, limit: 100 })).then(function (r) {
+        var list = r && Array.isArray(r.dialogs) ? r.dialogs : null;
+        if (!list) return null;
+        return list.filter(function (t) { return t && t._ === 'forumTopic' && t.id && !(t.pFlags && t.pFlags.hidden); }).map(function (t) {
+            return { id: String(t.id), title: String(t.title || '').slice(0, 60), unread: Number(t.unread_count) || 0 };
+        });
+    }).catch(function () { return null; });
+})()`
+}
+
+/** The chat is read up to its newest message (what the page does when its chat is looked at). */
+function READ(peerId, threadId = 0) {
+    const pid = Number(peerId) || 0
+    const tid = Number(threadId) || 0
+    return `(function () {
+    var M = window.rootScope && rootScope.managers;
     if (!M || !${pid}) return false;
-    return Promise.resolve(M.dialogsStorage.getDialogOnly(${pid})).then(function (d) {
+    // a topic is read on its own (its unread count is its own), as Telegram does when the topic is looked at
+    var dp = ${tid} ? M.dialogsStorage.getForumTopic(${pid}, ${tid}) : M.dialogsStorage.getDialogOnly(${pid});
+    return Promise.resolve(dp).then(function (d) {
         if (!d || !(d.unread_count > 0) || !d.top_message) return false;
-        return Promise.resolve(M.appMessagesManager.readHistory({ peerId: ${pid}, maxId: d.top_message })).then(function () { return true; });
+        var o = { peerId: ${pid}, maxId: d.top_message }; if (${tid}) o.threadId = ${tid};
+        return Promise.resolve(M.appMessagesManager.readHistory(o)).then(function () { return true; });
     }).catch(function () { return false; });
 })()`
 }
@@ -476,4 +573,4 @@ function FULL_PICTURE(key) {
 // which chat the tab has open (to bring it there for what still goes through its field)
 const TAB_CHAT = 'window.appImManager && appImManager.chat ? String(appImManager.chat.peerId) : ""'
 
-module.exports = { HISTORY, OLDER, SEND, READ, FULL_PICTURE, TAB_CHAT, DATA_HELPER, FIRST, STEP, MOST }
+module.exports = { HISTORY, OLDER, SEND, SEND_FILES, TOPICS, READ, FULL_PICTURE, TAB_CHAT, DATA_HELPER, FIRST, STEP, MOST }

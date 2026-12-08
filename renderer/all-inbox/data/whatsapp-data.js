@@ -62,7 +62,9 @@ function whatsappData({ IMAGE_HELPER }) {
     var out = [];
     // what was left out and why (counts only): a reader that shows nothing says where its messages went
     var dropped = { noId: 0, event: 0, empty: 0 };
-    for (var i = 0; i < list.length; i++) {
+    // one message WhatsApp writes in a way we do not know never keeps the whole chat from showing: it is left out
+    // (one voice message did that in 3.17.0: «Чат пока не открылся», Oleg)
+    for (var i = 0; i < list.length; i++) { try {
         // a message is known by WhatsApp's whole key where the model gives it, else by its own short id (both are what
         // __waMsg finds it by for answers, reactions and files)
         var m = list[i], mk = m.id || {}, type = m.type;
@@ -129,7 +131,7 @@ function whatsappData({ IMAGE_HELPER }) {
             at: at,
             time: m.t ? clock(m.t) : ''
         });
-    }
+    } catch (e) { dropped.failed = (dropped.failed || 0) + 1; } }
     var canWrite = true;
     try {
         if (chat.isReadOnly) canWrite = false;
@@ -224,9 +226,9 @@ function whatsappData({ IMAGE_HELPER }) {
         return `(function () {${WA_STORE}
     var C = __waStore(), chat = C && C.Chat && C.Chat.get(${JSON.stringify(String(chatId || ''))});
     var files = ${JSON.stringify(files)}, caption = ${JSON.stringify(String(caption || ''))}, asDoc = ${asFile ? 'true' : 'false'};
-    if (!chat || !files.length) return false;
+    if (!chat || !files.length) return 'failed';
     var OD, prepRaw;
-    try { OD = window.require('WAWebMediaOpaqueData'); prepRaw = window.require('WAWebPrepRawMedia').prepRawMedia; } catch (e) { return false; }
+    try { OD = window.require('WAWebMediaOpaqueData'); prepRaw = window.require('WAWebPrepRawMedia').prepRawMedia; } catch (e) { return 'missing'; }
     function one(f, i) {
         var bin = atob(f.data), bytes = new Uint8Array(bin.length);
         for (var k = 0; k < bin.length; k++) bytes[k] = bin.charCodeAt(k);
@@ -239,9 +241,10 @@ function whatsappData({ IMAGE_HELPER }) {
             });
         });
     }
-    var chain = Promise.resolve();
-    files.forEach(function (f, i) { chain = chain.then(function () { return one(f, i); }); });
-    return chain.then(function () { return true; }, function () { return false; });
+    var chain = Promise.resolve(), sent = 0;
+    files.forEach(function (f, i) { chain = chain.then(function () { return one(f, i); }).then(function () { sent++; }); });
+    // nothing went: Centrio may try the tab's way; some went: not sent again (they would come twice)
+    return chain.then(function () { return true; }, function () { return sent ? 'unsure' : 'failed'; });
 })()`
     }
 

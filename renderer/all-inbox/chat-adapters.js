@@ -15,11 +15,10 @@ const { instagramChat } = require('./instagram')
 const { visiblePoint } = require('../../shared/visible-point')
 const { textWithEmoji, topicTitleOf } = require('./tg-topic-row')
 const { TOPIC_EDIT_HELPER } = require('./tg-topic-edit')
+const { pageFunctions } = require('./page-functions')
 // the name of a topic with its emoji and without the time of its last message (tg-topic-row.js)
-const TOPIC_HELPER = `
-${textWithEmoji.toString()}
-${topicTitleOf.toString()}
-`
+// as page text that survives the minified build (page-functions.js)
+const TOPIC_HELPER = pageFunctions({ textWithEmoji, topicTitleOf })
 
 const MAX_MESSAGES = 120
 // scrolling up in our window reads this many more of what the page has loaded, up to the most (3.8.3, owner: in
@@ -1503,7 +1502,7 @@ const maxD = maxData({ IMAGE_HELPER })
 const maxByData = {
     ...max, ...maxD.actions, data: maxD, legacy: max,
     contextEdit: false, REPLY: undefined, REPLY_POINT: undefined, MENU_ITEM: undefined, DELETE_CONFIRM: undefined, REACT_PICK: undefined,
-    REACTIONS_LIST: undefined, TRANSCRIBE: undefined, INFO: undefined, BOTTOM: undefined, EDITING: undefined, CANCEL_EDIT: undefined, OLDER: undefined
+    REACTIONS_LIST: undefined, INFO: undefined, BOTTOM: undefined, EDITING: undefined, CANCEL_EDIT: undefined, OLDER: undefined
 }
 const CHAT_ADAPTERS = { telegram, max: maxByData, whatsapp: { ...whatsappChat({ AVATAR_HELPER, IMAGE_HELPER }), data: whatsappData({ IMAGE_HELPER }) }, vk: { ...vkChat(), data: vkData() }, instagram: instagramChat() }
 
@@ -1601,4 +1600,4 @@ function missingImages(messages, cache) {
         || (Array.isArray(m.album) && m.album.some((a) => a && lost(a.src))) || (m.webpage && lost(m.webpage.image))))
 }
 
-module.exports = { chatAdapterFor, fullPicture, withImageMemo, resolveImages, missingImages, MAX_MESSAGES }
+module.exports = { chatAdapterFor, fullPicture, withImageMemo, resolveImages, missingImages, MAX_MESSAGES, TOPIC_HELPER }
