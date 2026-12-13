@@ -11,6 +11,8 @@
 
 const { showCabinetTab } = require('./cloud-tabs')
 const { prepareImage } = require('./ticket-image')
+const { isAway, isHidden } = require('./window-attention')
+const { listDelay, shouldPollThread, createPoller } = require('./ticket-poll')
 
 const IMAGE_MIMES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif']
 const MAX_IMAGES = 4
@@ -255,7 +257,10 @@ function bindSupportTicketsUi({
 
         const allTickets = result?.success ? (result.data?.tickets || []) : []
         await checkForNewReplies(allTickets, { seedOnly })
+        renderList(allTickets)
+    }
 
+    function renderList(allTickets) {
         const tickets = filterDismissed(allTickets)
         listEl.textContent = ''
         countEl.textContent = tickets.length ? tt('cloud.supportCount').replace('{n}', String(tickets.length)) : ''
@@ -263,14 +268,15 @@ function bindSupportTicketsUi({
         tickets.forEach((t) => listEl.appendChild(renderCard(t)))
     }
 
-    const LIST_POLL_MS = 20 * 1000
     async function pollListQuietly() {
         if (typeof hasEffectivePro !== 'function' || !hasEffectivePro()) return
         if (typeof authorizedInvoke !== 'function') return
         const result = await authorizedInvoke('api-tickets-list').catch(() => null)
         if (!result?.success) return
-        await checkForNewReplies(result.data?.tickets || [])
-        if (isOpen()) loadTickets()
+        const allTickets = result.data?.tickets || []
+        await checkForNewReplies(allTickets)
+        // one request is enough: redraw the open list from the answer we already have
+        if (isOpen()) renderList(allTickets)
     }
 
     // ---- views ----
@@ -532,7 +538,15 @@ function bindSupportTicketsUi({
         return appended
     }
 
+    let threadPollBusy = false
     async function pollThreadOnce() {
+        // closed cabinet, minimised or covered window: nobody sees the thread, so no request
+        if (!shouldPollThread({ panelOpen: isOpen(), away: isAway(), hasThread: Boolean(currentTicketId) })) return
+        if (threadPollBusy) return
+        threadPollBusy = true
+        try { await pollThreadInner() } finally { threadPollBusy = false }
+    }
+    async function pollThreadInner() {
         if (!currentTicketId) return
         const id = currentTicketId
         const result = await authorizedInvoke('api-tickets-get', id).catch(() => null)
@@ -741,7 +755,10 @@ function bindSupportTicketsUi({
     // existing history does not notify all at once.
     renderBadge()
     loadTickets({ seedOnly: true })
-    setInterval(pollListQuietly, LIST_POLL_MS)
+    createPoller({
+        task: pollListQuietly,
+        delay: () => listDelay({ panelOpen: isOpen(), away: isAway(), hidden: isHidden() })
+    }).start()
 
     return { loadTickets }
 }

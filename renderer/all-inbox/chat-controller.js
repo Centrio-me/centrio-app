@@ -124,7 +124,7 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
     let current = null // { chat, adapter }
     let timer = null
     let lastOlder = 0
-    let reading = false
+    let reading = null // the chat a read is running for: a read of the chat left behind must not hold up the new one
     // what was just sent shows at once with a clock (pending.js); the rows of the last read are kept to redraw with it
     const pending = createPending()
     let lastRows = []
@@ -285,7 +285,7 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
     // the messenger being typed into: Telegram and MAX take formatting from their own keys
     let typingFor = ''
     async function poll(hurry) {
-        if (!current || reading) return
+        if (!current || reading === current) return
         if (current.confirmed && (isHidden() || (hurry !== true && isAway() && Date.now() - lastPollAt < AWAY_POLL_MS))) return
         lastPollAt = Date.now()
         // the person switched to a messenger themselves: our window steps aside. In a split the messenger is kept under
@@ -293,9 +293,9 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         if (!state.splitMode && state.activeTabId !== current.chat.messengerId) { close(); return }
         const w = tab()
         if (!w) return
-        reading = true
         const cur = current
-        if (isData(cur)) { try { await pollData(w, cur) } finally { reading = false } return }
+        reading = cur
+        if (isData(cur)) { try { await pollData(w, cur) } finally { if (reading === cur) reading = null } return }
         try {
             const data = await withTimeout(w.executeJavaScript(cur.script).catch(() => null), READ_TIMEOUT_MS)
             // the person opened another chat while this was read: its answer belongs to the old one
@@ -355,7 +355,7 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
             view.setSubtitle(sub)
             onSubtitle(current.chat, data.subtitle)
         } finally {
-            reading = false
+            if (reading === cur) reading = null
         }
     }
 

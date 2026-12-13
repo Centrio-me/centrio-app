@@ -24,6 +24,8 @@ function isTransientFailure(response) {
 function bindSignupVpnTrialStatus({
     card, status, getAccountId, fetchTrial, tGet, getLanguage, onLayout = () => {},
     onEntitlement = () => {}, onStatus = () => {}, watchInBackground = false,
+    // Платный PRO Ultra важнее пробного: карточка «Пробный доступ истёк» его только путает.
+    isPaidActive = () => false,
     schedule = setTimeout, cancel = clearTimeout, now = Date.now
 }) {
     let panelOpen = false
@@ -32,6 +34,14 @@ function bindSignupVpnTrialStatus({
     let statusTimer = null
     let checking = false
     let startupRetries = 0
+    let cardWanted = false
+
+    function applyCardVisibility() {
+        const hidden = !cardWanted || Boolean(isPaidActive())
+        if (card.hidden === hidden) return false
+        card.hidden = hidden
+        return true
+    }
 
     function clearStatus() {
         generation += 1
@@ -41,10 +51,8 @@ function bindSignupVpnTrialStatus({
         statusTimer = null
         status.textContent = ''
         onEntitlement(false)
-        if (!card.hidden) {
-            card.hidden = true
-            onLayout()
-        }
+        cardWanted = false
+        if (applyCardVisibility()) onLayout()
     }
 
     function scheduleUpdate(callback, delay) {
@@ -93,7 +101,8 @@ function bindSignupVpnTrialStatus({
         status.textContent = activeUntil
             ? tGet('network.vpnTrialActiveUntil', { date: formatExpiry(expiry, getLanguage()) })
             : tGet(Number.isFinite(expiry) ? STATUS_KEYS.get('expired') : key)
-        card.hidden = false
+        cardWanted = true
+        applyCardVisibility()
         onEntitlement(activeUntil)
         onLayout()
 
@@ -116,6 +125,10 @@ function bindSignupVpnTrialStatus({
         close() {
             panelOpen = false
             if (!watchInBackground) clearStatus()
+        },
+        // Вызывается при обновлении профиля: платный доступ мог появиться или закончиться.
+        paidChanged() {
+            if (applyCardVisibility()) onLayout()
         },
         accountChanged() {
             const nextAccountId = getAccountId()

@@ -266,7 +266,7 @@ function createAllInbox({ state, switchTab, tGet, ipcRenderer, canOpen, store = 
             // TEAM strict mode: the personal messengers hidden from the sidebar are not read either (their chats and
             // counts showed here, 3.8.3 check)
             const shownMessengers = visibleMessengers(state.activeMessengers || [], { strict: !!state.orgStrict, teamWorkspaceActive: true })
-            const jobs = shownMessengers.map(async (m) => {
+            const readOne = async (m) => {
                 // a sleeping tab has no page at all: it keeps the chats it gave last time (it vanished from the list)
                 if (state.sleepingTabs?.has(m.id)) return kept(m)
                 const view = webviewOf(m.id)
@@ -310,7 +310,10 @@ function createAllInbox({ state, switchTab, tGet, ipcRenderer, canOpen, store = 
                 lastChats.set(m.id, taken.chats)
                 services.set(m.id, adapter.id)
                 return { messenger: { ...m, service: adapter.id }, chats: taken.chats }
-            })
+            }
+            // one messenger failing (a webview that is not ready throws at once, not as a rejection) must not stop the others:
+            // it keeps the chats it gave last time, and the first draw still happens
+            const jobs = shownMessengers.map((m) => readOne(m).catch(() => kept(m)))
             // each answer is drawn as soon as it comes (one frame for answers that come together)
             const order = shownMessengers.map((m) => m.id)
             const got = new Map()

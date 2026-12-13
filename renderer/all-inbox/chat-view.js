@@ -135,7 +135,15 @@ function createChatView({ onReloadTab = null, onNewest = () => {}, onDismissPend
     const q = (s) => root.querySelector(s)
     const scroll = q('.aic-scroll')
     const list = q('.aic-list')
-    const transcripts = new Map() // the words of voice messages already asked for, by message id
+    // the words of voice messages already asked for. Message ids repeat between chats, so the chat is part of the key
+    const transcriptsByKey = new Map()
+    const transcripts = {
+        get: (id) => transcriptsByKey.get(`${chatId}|${id}`),
+        set: (id, text) => {
+            transcriptsByKey.set(`${chatId}|${id}`, text)
+            if (transcriptsByKey.size > 300) transcriptsByKey.delete(transcriptsByKey.keys().next().value)
+        }
+    }
     let lastSig = null // null: nothing drawn yet — an empty chat ('' signature) is still drawn once
 
     const drafts = sharedDrafts

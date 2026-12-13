@@ -8,6 +8,14 @@ const KNOWN_ICONS = new Set(['saved'])
 const KINDS = new Set(['user', 'bot', 'saved', 'group', 'channel'])
 const OUT_STATES = new Set(['sent', 'read'])
 const ACCOUNT_TONES = 4
+
+// MAX draws big counters as «1K» and «12+»: parseInt read them as 1 and 12
+function parseUnread(value) {
+    const text = String(value == null ? '' : value).replace(/\s+/g, '')
+    const m = /^(\d+)([KkКк]?)\+?$/.exec(text)
+    if (!m) return Math.max(0, parseInt(text, 10) || 0)
+    return Number(m[1]) * (m[2] ? 1000 : 1)
+}
 // a time label with its clock («23:15»), as opposed to a day («Вчера», «Пн», «5 дек.»)
 const CLOCK = /^\d{1,2}:\d{2}$/
 // list filters by the kind of chat
@@ -44,7 +52,7 @@ function mergeInbox(sources, now, filter = {}, times = null) {
             const id = `${m.id}::${key}`
             if (seen.has(id)) continue
             seen.add(id)
-            const unread = Math.max(0, parseInt(chat.unread, 10) || 0)
+            const unread = parseUnread(chat.unread)
             const exactAt = Number(chat.at) > 0
             let at = exactAt ? Number(chat.at) : parseListTime(chat.time, now)
             if (times) at = times.refine(id, at, exactAt || CLOCK.test(String(chat.time || '').trim()))
@@ -111,4 +119,4 @@ function filterInbox(all, filter = {}) {
     return out
 }
 
-module.exports = { mergeInbox, filterInbox, ACCOUNT_TONES }
+module.exports = { mergeInbox, filterInbox, parseUnread, ACCOUNT_TONES }

@@ -291,7 +291,9 @@ function vkChat() {
 function vkData() {
     const chat = vkChat()
     const withPeer = (key, code) => {
-        const peer = /^-?\d+$/.test(String(key)) ? String(key) : '0'
+        // a key that is not a conversation id is no answer: with '0' the script would fall back to whatever conversation the tab has open
+        if (!/^-?\d+$/.test(String(key)) || Number(key) === 0) return 'null'
+        const peer = String(Number(key))
         return `(function () { window.__ciPeerOverride = ${peer}; try { return ${code}; } finally { window.__ciPeerOverride = 0; } })()`
     }
     // VK not ready yet (no API caller on the page) is no answer, not an empty conversation

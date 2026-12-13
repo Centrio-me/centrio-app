@@ -32,7 +32,12 @@ function createChannelMemory(storage) {
     let known = {}
     try { known = normalise(storage.get(STORAGE_KEY)) } catch { known = {} }
 
-    const kindOf = (messengerId, title) => (known[messengerId] && known[messengerId][String(title)]) || ''
+    // own keys only: a chat called «constructor» or «toString» must not read a function off the prototype
+    const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k)
+    const kindOf = (messengerId, title) => {
+        const mine = hasOwn(known, messengerId) ? known[messengerId] : null
+        return (mine && hasOwn(mine, String(title)) && mine[String(title)]) || ''
+    }
     return {
         kindOf,
         has: (messengerId, title) => kindOf(messengerId, title) === 'channel',

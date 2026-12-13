@@ -347,8 +347,11 @@ function HISTORY(peerId, threadId = 0) {
                 rows.forEach(function (row, ri) {
                     row.forEach(function (x, ci) {
                         var xk = 'tgd:' + peerId + ':' + x.mid;
-                        var isVideo = !!(x.media && x.media.document);
-                        grid.push({ key: 'm' + x.mid, src: isVideo ? __docPic(xk, x.media.document) : (x.media && x.media.photo ? __photoPic(xk, x.media.photo) : ''),
+                        // a document is a video only when it says so: a photo sent as a file (full size, no compression) is a document
+                        // too, and showed a play button that threw the person out to the web version
+                        var xdoc = x.media && x.media.document;
+                        var isVideo = !!(xdoc && (__attr(xdoc, 'documentAttributeVideo') || /^video\\//i.test(xdoc.mime_type || '')));
+                        grid.push({ key: 'm' + x.mid, src: xdoc ? __docPic(xk, xdoc) : (x.media && x.media.photo ? __photoPic(xk, x.media.photo) : ''),
                             picture: isVideo ? '' : xk, x: ci / row.length, y: ri / rows.length, w: 1 / row.length, h: 1 / rows.length, ratio: 1,
                             video: isVideo, duration: isVideo ? __dur((__attr(x.media.document, 'documentAttributeVideo') || {}).duration) : '', mid: String(x.mid) });
                     });
@@ -560,6 +563,8 @@ function FULL_PICTURE(key) {
     var peerId = Number(${JSON.stringify(String(peer || ''))}), mid = Number(${JSON.stringify(String(mid || ''))});
     if (!M || !peerId || !mid || !window.appDownloadManager) return '';
     return Promise.resolve(M.appMessagesManager.getMessageByPeer(peerId, mid)).then(function (m) {
+        var imageDoc = m && m.media && m.media.document && /^image\\//i.test(m.media.document.mime_type || '') ? m.media.document : null;
+        if (imageDoc) return appDownloadManager.downloadMedia({ media: imageDoc });
         var photo = m && m.media && (m.media.photo || (m.media.webpage && m.media.webpage.photo));
         var best = photo && (photo.sizes || []).filter(function (s) { return s.w; }).sort(function (a, b) { return b.w - a.w; })[0];
         return best ? appDownloadManager.downloadMedia({ media: photo, thumb: best }) : null;

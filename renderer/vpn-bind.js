@@ -56,6 +56,7 @@ function bindVpnUi ({
     getAccountId,
     getLanguage,
     watchInBackground: true,
+    isPaidActive: () => managed?.hasPaid?.() === true,
     onEntitlement: (entitled) => managed?.setEntitlement(entitled),
     onStatus: onSignupVpnTrialStatus,
     tGet,
@@ -716,6 +717,7 @@ function bindVpnUi ({
   })
   return (profile) => {
     const managedRefresh = managed?.setProfile(profile)
+    trial?.paidChanged()
     void trial?.accountChanged()
     return managedRefresh
   }

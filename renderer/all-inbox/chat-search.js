@@ -69,6 +69,8 @@ function createChatSearch({ root, list, anchor }) {
             const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT)
             for (let t = walker.nextNode(); t; t = walker.nextNode()) {
                 for (const start of findAll(t.data, query)) {
+                    // lower-casing can change a text's length («İ» becomes two units): an offset past the node is no match
+                    if (start + query.trim().length > t.data.length) continue
                     const r = new Range()
                     r.setStart(t, start)
                     r.setEnd(t, start + query.trim().length)

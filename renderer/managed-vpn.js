@@ -464,6 +464,9 @@ function bindManagedVpn({ document, authorizedInvoke, invokeIpc, tGet, onLayout,
                 render(null)
             }
         },
+        hasPaid() {
+            return paidUntil > now()
+        },
         setEntitlement(nextEntitlement) {
             const ownerChanged = syncOwner()
             trialEntitled = Boolean(nextEntitlement)

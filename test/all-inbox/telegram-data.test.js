@@ -215,3 +215,21 @@ test('a group with topics: one topic is read on its own, the topic\'s first mess
     assert.equal(await tg.run(READ(GROUP, 5)), true)
     assert.deepEqual({ ...tg.calls.readHistory[0] }, { peerId: GROUP, maxId: 7, threadId: 5 })
 })
+
+test('an album of photos sent as files is not drawn as videos; a real video in it still is', async () => {
+    const doc = (attributes, mime) => ({ _: 'messageMediaDocument', document: { _: 'document', attributes, mime_type: mime, size: 4096, thumbs: [] } })
+    const tg = fakeTelegram({
+        peers: { [USER]: { first_name: 'Олег' } },
+        history: { [USER]: [
+            msg(1, { grouped_id: 'f1', media: doc([{ _: 'documentAttributeFilename', file_name: 'IMG_1.jpg' }], 'image/jpeg') }),
+            msg(2, { grouped_id: 'f1', media: doc([{ _: 'documentAttributeFilename', file_name: 'IMG_2.png' }], 'image/png') }),
+            msg(3, { grouped_id: 'f1', media: doc([{ _: 'documentAttributeVideo', duration: 5, w: 10, h: 10, pFlags: {} }], 'video/mp4') })
+        ] }
+    })
+    const r = await tg.run(HISTORY(USER))
+    const album = r.messages[0].album
+    assert.equal(album.length, 3)
+    assert.deepEqual(album.map((a) => a.video), [false, false, true])
+    assert.ok(album[0].picture && album[1].picture, 'a photo-file keeps its key for the full-size click')
+    assert.equal(album[2].picture, '')
+})
