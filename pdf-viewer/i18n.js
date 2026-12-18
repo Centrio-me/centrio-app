@@ -31,6 +31,7 @@ const EN = {
 }
 const dict = String(navigator.language || '').toLowerCase().startsWith('ru') ? RU : EN
 document.documentElement.lang = dict === RU ? 'ru' : 'en'
+document.documentElement.dataset.theme = new URLSearchParams(location.search).get('theme') === 'light' ? 'light' : 'dark'
 
 export const t = (key, vars) => String(dict[key] ?? EN[key] ?? key).replace(/\{(\w+)\}/g, (_, k) => (vars && vars[k] != null ? vars[k] : ''))
 

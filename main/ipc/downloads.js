@@ -13,22 +13,34 @@ let askDownload = store.get('settings.askDownload', true)
 // подавляющее большинство реальных загрузок (файлы из WhatsApp/Telegram и
 // т.д.), а раньше 'will-download' был подключён только к сессии главного
 // окна и вообще не видел эти загрузки.
-const MAX_DOWNLOADS_HISTORY = 200
-let downloadsHistory = store.get('downloadsHistory', []) || []
+const { restoreHistory, trimHistory, isLive } = require('../../shared/download-progress')
+let downloadsHistory = restoreHistory(store.get('downloadsHistory', []))
 let mainWindowGetter = null
 const wiredDownloadSessions = new WeakSet()
 
 function persistDownloadsHistory() {
-    if (downloadsHistory.length > MAX_DOWNLOADS_HISTORY) {
-        downloadsHistory = downloadsHistory.slice(0, MAX_DOWNLOADS_HISTORY)
+    downloadsHistory = trimHistory(downloadsHistory)
+    // Electron owns the running transfers. They cannot survive a restart and
+    // must never be treated as live when an old profile is restored.
+    try {
+        store.set('downloadsHistory', downloadsHistory.filter(record => !isLive(record)))
+    } catch (error) {
+        console.warn('[downloads] Cannot save download history:', error.message)
     }
-    store.set('downloadsHistory', downloadsHistory)
 }
 
-function broadcastDownloadUpdate(record) {
+function broadcastDownloadUpdate(record, toastState) {
     const win = mainWindowGetter && mainWindowGetter()
-    if (win && !win.isDestroyed()) {
-        win.webContents.send('downloads:item-update', record)
+    if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return
+    win.webContents.send('downloads:item-update', record)
+    if (toastState) {
+        win.webContents.send('download-toast', {
+            id: record.id,
+            name: path.basename(record.savePath || record.filename || ''),
+            state: toastState,
+            received: record.receivedBytes,
+            total: record.totalBytes
+        })
     }
 }
 
@@ -64,47 +76,38 @@ function wireSessionDownloads(ses, getMainWindow) {
         }
 
         downloadsHistory.unshift(record)
-        persistDownloadsHistory()
-        broadcastDownloadUpdate(record)
+        broadcastDownloadUpdate(record, 'started')
 
-        // The window says at once that a file is coming down (and how far), so nobody presses the file again and again.
-        // A file the reader took has its own window instead of «Файл сохранён», so its line is only cleared at the end.
-        const nameOf = () => path.basename(record.savePath || record.filename || '')
-        const toastState = (payload) => {
-            const win = mainWindowGetter && mainWindowGetter()
-            if (win && !win.isDestroyed()) win.webContents.send('download-toast', { id: record.id, name: nameOf(), ...payload })
-        }
-        toastState({ state: 'started', received: 0, total: record.totalBytes })
-        let lastToast = 0
-
-        let lastBroadcast = 0
-        item.on('updated', (_e, state) => {
+        function readProgress() {
             record.receivedBytes = item.getReceivedBytes()
             record.totalBytes = item.getTotalBytes()
             record.savePath = item.getSavePath() || record.savePath
-            record.state = state === 'interrupted' ? 'interrupted' : 'progressing'
+        }
 
+        let lastBroadcast = 0
+        item.on('updated', (_e, state) => {
+            if (record.endTime !== null) return
+            readProgress()
+            const resumed = record.state === 'interrupted' && state === 'progressing'
+            record.state = state
             const now = Date.now()
-            if (state === 'interrupted' || now - lastBroadcast > 250) {
-                lastBroadcast = now
-                broadcastDownloadUpdate(record)
-            }
-            if (state !== 'interrupted' && now - lastToast > 400) {
-                lastToast = now
-                toastState({ state: 'progress', received: record.receivedBytes, total: record.totalBytes })
-            }
+            if (!resumed && state === 'progressing' && now - lastBroadcast < 250) return
+            lastBroadcast = now
+            // An interrupted update can be resumed. Only "done" is terminal.
+            broadcastDownloadUpdate(record, state === 'interrupted' ? 'paused' : resumed ? 'started' : 'progress')
         })
 
         item.once('done', (_e, state) => {
             record.state = state // 'completed' | 'cancelled' | 'interrupted'
-            record.receivedBytes = item.getReceivedBytes()
-            record.savePath = item.getSavePath() || record.savePath
             record.endTime = Date.now()
+            try {
+                readProgress()
+            } catch (error) {
+                // A destroyed source must not prevent delivery of the terminal state.
+                console.warn('[downloads] Final byte count unavailable:', error.message)
+            }
+            broadcastDownloadUpdate(record, inReader && state === 'completed' ? 'handled' : state)
             persistDownloadsHistory()
-            broadcastDownloadUpdate(record)
-            // «Сохранено» or why not, in the window itself (the line above: not for a file the reader took, nor a download the person cancelled)
-            // (a cancelled one and one the reader took are sent too, only to take them off the «Скачивается» line)
-            toastState({ state: inReader && state === 'completed' ? 'handled' : state })
         })
     })
 }
@@ -242,12 +245,12 @@ function registerDownloadsIpc({ getMainWindow }) {
     })
 
     safeOn('downloads:remove', (_event, id) => {
-        downloadsHistory = downloadsHistory.filter(d => d.id !== id)
+        downloadsHistory = downloadsHistory.filter(d => d.id !== id || isLive(d))
         persistDownloadsHistory()
     })
 
     safeOn('downloads:clear', () => {
-        downloadsHistory = []
+        downloadsHistory = downloadsHistory.filter(isLive)
         persistDownloadsHistory()
     })
 

@@ -129,6 +129,11 @@ function requestOnce(method, path, body, token) {
                     status: res.statusCode,
                     data
                 }
+                // Catalog timestamps come from this same service. A skewed desktop clock must not hide every route.
+                if (path === '/api/payments/ultra/access' || path === '/api/auth/signup-vpn-trial/access') {
+                    const serverTime = Date.parse(res.headers.date)
+                    if (Number.isFinite(serverTime)) response.serverTime = serverTime
+                }
 
                 if (res.statusCode >= 400) {
                     reject(createHttpError(res.statusCode, data))

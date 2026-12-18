@@ -155,7 +155,13 @@ function createDndApi({ state, store, tGet, setMuteAll, isMessengerMuted, update
         document.addEventListener('mousedown', (e) => { if (menu && !menu.contains(e.target) && !e.target.closest('#tqmMute')) hideMenu() })
         document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideMenu() })
         window.addEventListener('blur', hideMenu)
-        document.addEventListener('centrio-shortcut', (e) => { if (e.detail && e.detail.action === 'dnd') toggle() })
+        document.addEventListener('centrio-shortcut', ({ detail }) => {
+            if (detail?.action === 'dnd') toggle()
+            if (detail?.action === 'dndOff') stop()
+            if (detail?.action === 'dndFor' && (detail.hours === 0 || HOURS.includes(detail.hours))) {
+                start(detail.hours)
+            }
+        })
         tick()
         timer = setInterval(tick, TICK_MS)
     }

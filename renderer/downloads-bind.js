@@ -1,3 +1,6 @@
+const { isLive, trimHistory } = require('../shared/download-progress')
+const { positionDownloadPopover } = require('./download-notice')
+
 // Менеджер загрузок: список последних загрузок (из главного окна и из
 // сессий мессенджеров), с контекстным меню «Показать в папке» / «Открыть файл».
 function bindDownloadsUi({
@@ -15,6 +18,8 @@ function bindDownloadsUi({
     if (!btn || !panel) return {}
 
     let downloads = []
+    let loadingHistory = true
+    const updatedWhileLoading = new Set()
     let panelOpen = false
     let contextTargetId = null
 
@@ -89,17 +94,20 @@ function bindDownloadsUi({
     // ── State ──────────────────────────────────────────────────────────────────
     function upsert(record) {
         if (!record || !record.id) return
+        if (loadingHistory) updatedWhileLoading.add(record.id)
         trackSpeed(record)
         const idx = downloads.findIndex(d => d.id === record.id)
         if (idx === -1) downloads.unshift(record)
         else downloads[idx] = record
+        if (!isLive(record)) downloads = trimHistory(downloads)
         updateBadge()
         if (panelOpen) renderPanel()
     }
 
     function updateBadge() {
+        if (clearAllBtn) clearAllBtn.disabled = !downloads.some(d => !isLive(d))
         if (!badge) return
-        const active = downloads.filter(d => d.state === 'progressing').length
+        const active = downloads.filter(isLive).length
         if (active > 0) {
             badge.textContent = active > 99 ? '99+' : String(active)
             badge.style.display = 'flex'
@@ -183,9 +191,9 @@ function bindDownloadsUi({
     let query = ''
 
     function matches(d) {
-        if (filter === 'active' && d.state !== 'progressing') return false
+        if (filter === 'active' && !isLive(d)) return false
         if (filter === 'done' && d.state !== 'completed') return false
-        if (filter === 'failed' && !(d.state === 'interrupted' || d.state === 'cancelled')) return false
+        if (filter === 'failed' && (isLive(d) || !['interrupted', 'cancelled'].includes(d.state))) return false
         return !query || String(d.filename || '').toLowerCase().includes(query)
     }
 
@@ -220,6 +228,7 @@ function bindDownloadsUi({
 
     function itemHtml(d) {
         const progressing = d.state === 'progressing'
+        const paused = !progressing && isLive(d)
         const pct = d.totalBytes > 0 ? Math.min(100, Math.round((d.receivedBytes / d.totalBytes) * 100)) : 0
         let meta
         if (progressing) {
@@ -228,24 +237,29 @@ function bindDownloadsUi({
             if (d.totalBytes > 0) parts.push(`${pct}%`)
             if (speed && speed.bps > 0) parts.push(`${sizeText(speed.bps)}${tGet('vdl.perSecond')}`)
             meta = parts.join(' · ')
+        } else if (paused) {
+            meta = tGet('vdl.paused') + ' · ' + sizeText(d.receivedBytes)
         } else if (d.state === 'completed') {
             meta = [sizeText(d.totalBytes || d.receivedBytes), formatDate(d.startTime)].filter(Boolean).join(' · ')
         } else {
             meta = `${d.state === 'cancelled' ? tGet('vdl.cancelled') : tGet('vdl.failed')} · ${formatDate(d.startTime)}`
         }
-        const bar = progressing ? `<div class="downloads-progress-track"><div class="downloads-progress-fill" style="width:${pct}%"></div></div>` : ''
-        const actions = d.state === 'completed'
-            ? iconButton('open', ICON_OPEN, tGet('downloads.openFile')) + iconButton('folder', ICON_FOLDER, tGet('downloads.showInFolder')) + iconButton('remove', ICON_REMOVE, tGet('vdl.remove'))
-            : iconButton('remove', ICON_REMOVE, tGet('vdl.remove'))
+        const unknown = d.totalBytes > 0 ? '' : ' is-indeterminate'
+        const bar = progressing ? `<div class="downloads-progress-track${unknown}"><div class="downloads-progress-fill" style="width:${pct}%"></div></div>` : ''
+        let actions = ''
+        if (d.state === 'completed') {
+            actions = iconButton('open', ICON_OPEN, tGet('downloads.openFile')) + iconButton('folder', ICON_FOLDER, tGet('downloads.showInFolder'))
+        }
+        if (!isLive(d)) actions += iconButton('remove', ICON_REMOVE, tGet('vdl.remove'))
         return `
-            <div class="app-notif-item downloads-item dl-item" data-id="${escapeHtml(d.id)}" data-state="${escapeHtml(d.state)}" title="${escapeHtml(d.filename)}">
+            <div class="app-notif-item downloads-item dl-item" data-id="${escapeHtml(d.id)}" data-state="${paused ? 'paused' : escapeHtml(d.state)}" title="${escapeHtml(d.filename)}">
                 ${thumbnailHtml(d)}
                 <div class="dl-body">
                     <div class="dl-name">${escapeHtml(d.filename)}</div>
                     ${bar}
                     <div class="dl-meta">${escapeHtml(meta)}</div>
                 </div>
-                <div class="dl-actions">${actions}</div>
+                ${actions ? `<div class="dl-actions">${actions}</div>` : ''}
             </div>`
     }
 
@@ -312,7 +326,8 @@ function bindDownloadsUi({
             el.addEventListener('contextmenu', (e) => {
                 e.preventDefault()
                 e.stopPropagation()
-                showDownloadContextMenu(e, el.dataset.id)
+                const record = downloads.find(d => d.id === el.dataset.id)
+                if (record && !isLive(record)) showDownloadContextMenu(e, el.dataset.id)
             })
         })
     }
@@ -529,20 +544,8 @@ function bindDownloadsUi({
         panelOpen = true
         renderPanel()
 
-        const rect = btn.getBoundingClientRect()
-        panel.style.left = `${rect.right + 14}px`
-        panel.style.top  = '0px'
         panel.style.display = 'flex'
-
-        requestAnimationFrame(() => {
-            const pRect = panel.getBoundingClientRect()
-            let top = rect.bottom - pRect.height
-            if (top < 12) top = 12
-            if (top + pRect.height > window.innerHeight - 12) {
-                top = window.innerHeight - pRect.height - 12
-            }
-            panel.style.top = `${Math.max(12, top)}px`
-        })
+        positionDownloadPopover(panel, btn)
 
         document.dispatchEvent(new CustomEvent('popup-opened'))
     }
@@ -554,6 +557,9 @@ function bindDownloadsUi({
     }
 
     document.addEventListener('close-all-popups', closePanel)
+    const reposition = () => { if (panelOpen) positionDownloadPopover(panel, btn) }
+    new ResizeObserver(reposition).observe(panel)
+    window.addEventListener('resize', reposition)
 
     btn.addEventListener('click', (e) => {
         e.stopPropagation()
@@ -567,7 +573,8 @@ function bindDownloadsUi({
     clearAllBtn?.addEventListener('click', (e) => {
         e.stopPropagation()
         ipcRenderer.send('downloads:clear')
-        downloads = []
+        loadingHistory = false
+        downloads = downloads.filter(isLive)
         updateBadge()
         renderPanel()
     })
@@ -585,8 +592,16 @@ function bindDownloadsUi({
 
     ;(async () => {
         const history = await invokeIpc('downloads:get-history').catch(() => [])
-        downloads = Array.isArray(history) ? history : []
+        // A live update can beat the snapshot back across IPC. Retain the
+        // latest state, especially a "done" that replaces "progressing".
+        if (loadingHistory && Array.isArray(history)) {
+            downloads = trimHistory(downloads.concat(history.filter(d => !updatedWhileLoading.has(d.id)))
+                .sort((a, b) => b.startTime - a.startTime))
+        }
+        updatedWhileLoading.clear()
+        loadingHistory = false
         updateBadge()
+        if (panelOpen) renderPanel()
     })()
 
     return { upsert }

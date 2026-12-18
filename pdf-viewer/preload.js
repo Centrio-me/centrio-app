@@ -10,5 +10,5 @@ contextBridge.exposeInMainWorld('centrioPdf', {
     openDialog: () => ipcRenderer.invoke('pdfv:open-dialog'),
     openOriginal: () => ipcRenderer.invoke('pdfv:open-original'),
     close: () => ipcRenderer.send('pdfv:close'),
-    setTitle: (title) => ipcRenderer.send('pdfv:title', String(title || ''))
+    setTitle: (title, dropped, dialogId) => ipcRenderer.send('pdfv:title', String(title || ''), dropped === true, dialogId)
 })

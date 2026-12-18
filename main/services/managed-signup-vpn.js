@@ -145,11 +145,15 @@ function createManagedSignupVpn({ accountId, readAccess, readPaidAccess, current
         paidRecheck = null
     }
 
-    async function stopActive({ alreadyStopped = false } = {}) {
+    async function stopActive({ alreadyStopped = false, lost = false } = {}) {
         if (!active) return
+        const recover = lost && catalog?.source === active.source && catalog.owner === accountId()
+            && deadline(catalog) > now() && !isAutostartBlocked(catalog.owner)
+            ? { owner: catalog.owner, source: active.source } : null
+        if (recover) autostartAttempted = false
         active = null
         try { await useProxy(null) } finally {
-            try { if (!alreadyStopped) await stopEngine() } finally { ownsEngine = false; changed() }
+            try { if (!alreadyStopped) await stopEngine() } finally { ownsEngine = false; changed(recover) }
         }
     }
 
@@ -220,7 +224,7 @@ function createManagedSignupVpn({ accountId, readAccess, readPaidAccess, current
         }
         return {
             source, subscriptionUrl, expiresAt: expiry, verifiedUntil: source === 'paid' ? now() + PAID_LEASE_MS : null,
-            healthyKeys: readHealthyKeys(grant, now())
+            healthyKeys: readHealthyKeys(grant, Number.isFinite(response.serverTime) ? response.serverTime : now())
         }
     }
 
@@ -270,26 +274,38 @@ function createManagedSignupVpn({ accountId, readAccess, readPaidAccess, current
         armExpiry()
     }
 
-    async function list(token, preferredSource, replaceTrial = false) {
+    async function list(token, preferredSource, { replaceTrial = false, forceRefresh = false } = {}) {
         const owner = accountId()
         const revision = generation
         const hasCurrentConnection = () => active && catalog?.owner === owner && owner === accountId() && deadline(catalog) > now()
         const access = await authorize(token, owner, revision, preferredSource)
-        if (access.transient && hasCurrentConnection()) return snapshot()
+        if (access.transient) {
+            if (!forceRefresh && hasCurrentConnection()) return snapshot()
+            return withCurrentCatalog(access.error, owner, revision)
+        }
         if (access.error || access.unavailable) return access.error ?? snapshot()
 
         let items
         const fetchedAt = now()
+        const sameSubscription = () => catalog?.owner === owner && catalog.source === access.source &&
+            catalog.subscriptionUrl === access.subscriptionUrl
+        const downloadFailure = code => {
+            if (!forceRefresh && sameSubscription() && hasCurrentConnection()) return snapshot()
+            return sameSubscription() ? withCurrentCatalog(failure(code), owner, revision) : failure(code)
+        }
         try {
-            items = await fetchServers(access.subscriptionUrl)
+            const retryEmpty = sameSubscription() && !catalog.servers.size && Boolean(access.healthyKeys?.size)
+            items = await fetchServers(access.subscriptionUrl, forceRefresh, retryEmpty)
             trace('catalog', items?.length, now() - fetchedAt)
-        } catch {
+        } catch (error) {
             trace('catalog', 'failed', now() - fetchedAt)
-            return hasCurrentConnection() ? snapshot() : failure('VPN_MANAGED_UNAVAILABLE')
+            return downloadFailure(error?.code === 'VPN_SUBSCRIPTION_UNSUPPORTED'
+                ? 'VPN_MANAGED_DEVICE_REJECTED' : 'VPN_MANAGED_DOWNLOAD_FAILED')
         }
         if (revision !== generation || owner !== accountId() || deadline(access) <= now()) return failure('VPN_MANAGED_UNAVAILABLE')
+        if (!Array.isArray(items) || !items.length) return downloadFailure('VPN_MANAGED_DOWNLOAD_FAILED')
         const previous = catalog
-        const sameCatalog = previous?.owner === owner && previous.source === access.source && previous.subscriptionUrl === access.subscriptionUrl
+        const sameCatalog = sameSubscription()
         const healthyKeys = currentHealthyKeys(access, sameCatalog ? previous : null)
         const existing = new Map(sameCatalog
             ? [...previous.servers.values()].map(server => [server.link, server]) : [])
@@ -305,14 +321,18 @@ function createManagedSignupVpn({ accountId, readAccess, readPaidAccess, current
                 pingMs: old?.pingMs, pingMeasuredAt: old?.pingMeasuredAt, pingStale: old?.pingStale,
                 pingAttemptBatch: old?.pingAttemptBatch })
         }
-        if (active?.source === 'trial' && access.source === 'paid' && (!replaceTrial || !servers.size)) return snapshot()
+        if (active?.source === 'trial' && access.source === 'paid' && (!replaceTrial || !servers.size)) {
+            return forceRefresh ? withCurrentCatalog(failure('VPN_MANAGED_UNAVAILABLE'), owner, revision) : snapshot()
+        }
         if (previous && previous.source !== access.source) autostartAttempted = false
         catalog = { ...access, owner, healthyKeys, servers }
+        trace('verified profiles', servers.size, 'of', items.length, 'health', healthyKeys?.size ?? 'unknown')
         if (active && !servers.has(active.id)) {
-            try { await stopActive() }
+            try { await stopActive({ lost: !replaceTrial }) }
             catch { return withCurrentCatalog(failure('VPN_MANAGED_ROUTE_FAILED'), owner, revision) }
         }
         armExpiry()
+        if (!servers.size && healthyKeys?.size) return withCurrentCatalog(failure('VPN_MANAGED_NO_MATCH'), owner, revision)
         return snapshot()
     }
 
@@ -367,7 +387,7 @@ function createManagedSignupVpn({ accountId, readAccess, readPaidAccess, current
             catalog = { ...catalog, healthyKeys, servers, expiresAt: Math.min(catalog.expiresAt, access.expiresAt), verifiedUntil: access.verifiedUntil }
             armExpiry()
             if (active && !servers.has(active.id)) {
-                try { await stopActive() }
+                try { await stopActive({ lost: true }) }
                 catch { return { error: withCurrentCatalog(failure('VPN_MANAGED_ROUTE_FAILED'), owner, revision) } }
             }
             return { current: catalog }
@@ -390,7 +410,7 @@ function createManagedSignupVpn({ accountId, readAccess, readPaidAccess, current
         if ((autostartAttempted || active) && !switchingGrant) return snapshot()
         if (wantsPaid && now() < paidRetryAt) return snapshot()
         const trial = switchingGrant && active ? { catalog, serverId: active.id, automatic: active.automatic } : null
-        const result = await list(token, preferredSource, wantsPaid && !isAutostartBlocked(owner))
+        const result = await list(token, preferredSource, { replaceTrial: wantsPaid && !isAutostartBlocked(owner) })
         if (!result.success || !result.data.servers.length) return result
         if (owner !== accountId() || revision !== generation) return failure('VPN_MANAGED_UNAVAILABLE')
         if (engineActive() || isAutostartBlocked(owner)) return result
@@ -521,12 +541,13 @@ function createManagedSignupVpn({ accountId, readAccess, readPaidAccess, current
     }
 
     function engineExited() {
-        if (active) cleanup = stopActive({ alreadyStopped: true }).catch(() => {})
+        if (active) cleanup = stopActive({ alreadyStopped: true, lost: true }).catch(() => {})
         return cleanup
     }
 
     return {
-        run, list: (token, preferredSource) => list(token, preferredSource), connect, measure, autostart, disconnect, invalidate, invalidatePaid, engineExited,
+        run, list: (token, preferredSource, force) => list(token, preferredSource, { forceRefresh: force === true }),
+        connect, measure, autostart, disconnect, invalidate, invalidatePaid, engineExited,
         hasActive: () => active !== null, hasAutomaticRoute: () => active?.automatic === true, ownsEngine: () => ownsEngine
     }
 }

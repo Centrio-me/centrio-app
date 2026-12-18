@@ -86,6 +86,7 @@ const validReceiveChannels = new Set([
     // button could sit on a stale "connecting..." state after launch even
     // though the connection actually came up.
     'vpn-restored',
+    'vpn-restore-failed',
     // BUGFIX (2026-09-16, "ВПН сломали... визуально включается но ВА и ТГ
     // сразу отваливаются, не переподключаются" — live user report,
     // reproduced with a trivial local SOCKS5 relay with no real VPN

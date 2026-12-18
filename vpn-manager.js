@@ -13,9 +13,8 @@
 //     напрямую: `xray run -test` на конфиге с "protocol": "hysteria2" даёт
 //     "unknown config id: hysteria2"), а терять уже рабочую поддержку
 //     Hysteria2-ссылок при переходе на Xray-core не хотим.
-// Одновременно работает один движок. Ручной VPN сохраняет порт 7890,
-// управляемый VPN получает отдельный свободный локальный порт.
-const { app, shell } = require('electron')
+// Одновременно работает один движок. Если порт личного VPN занят, выбираем свободный.
+const { app } = require('electron')
 const path  = require('path')
 const fs    = require('fs')
 const https = require('https')
@@ -34,7 +33,8 @@ const {
   buildXrayConfig,
   buildSingboxConfig
 } = require('./server-src/src/lib/vpn-profile')
-const PROXY_PORT = 7890   // fixed port for manually configured VPN
+const { chooseVpnPort } = require('./main/services/vpn-port')
+const PROXY_PORT = 7890
 const SING_BOX_VERSION = '1.11.4'
 const XRAY_VERSION = '26.3.27'
 
@@ -406,7 +406,7 @@ function isManagedSubscriptionUrl (url) {
     url.pathname.startsWith('/sub/') && url.pathname.length > '/sub/'.length
 }
 
-function fetchSubscriptionOnce (url, userAgent, redirectsLeft, allowUrl) {
+function fetchSubscriptionOnce (url, userAgent, redirectsLeft, allowUrl, signal) {
   return new Promise((resolve, reject) => {
     let parsedUrl
     try { parsedUrl = new URL(url) } catch (e) {
@@ -421,7 +421,7 @@ function fetchSubscriptionOnce (url, userAgent, redirectsLeft, allowUrl) {
       reject(subscriptionError('VPN_SUBSCRIPTION_HTTP_ONLY', 'Subscription URL must use HTTPS (plain HTTP is not allowed)'))
       return
     }
-    const req = https.get(parsedUrl, { headers: { 'User-Agent': userAgent, Accept: '*/*', ...subscriptionDeviceHeaders() }, timeout: SUBSCRIPTION_TIMEOUT_MS }, (res) => {
+    const req = https.get(parsedUrl, { headers: { 'User-Agent': userAgent, Accept: '*/*', ...subscriptionDeviceHeaders() }, timeout: SUBSCRIPTION_TIMEOUT_MS, signal }, (res) => {
       const status = res.statusCode || 0
       if ([301, 302, 303, 307, 308].includes(status) && res.headers.location) {
         res.resume()
@@ -434,7 +434,7 @@ function fetchSubscriptionOnce (url, userAgent, redirectsLeft, allowUrl) {
           reject(subscriptionError('VPN_SUBSCRIPTION_BAD_URL', 'Сервер подписки вернул некорректное перенаправление'))
           return
         }
-        resolve(fetchSubscriptionOnce(next, userAgent, redirectsLeft - 1, allowUrl))
+        resolve(fetchSubscriptionOnce(next, userAgent, redirectsLeft - 1, allowUrl, signal))
         return
       }
       if (status < 200 || status >= 300) {
@@ -456,19 +456,20 @@ function fetchSubscriptionOnce (url, userAgent, redirectsLeft, allowUrl) {
   })
 }
 
-async function fetchSubscription (url, allowUrl) {
+async function fetchSubscription (url, allowUrl, signal) {
   let lastError = null
   let sawHappLinks = false
   let sawStub = false
   for (const userAgent of SUBSCRIPTION_USER_AGENTS) {
     try {
-      const raw = await fetchSubscriptionOnce(url, userAgent, SUBSCRIPTION_MAX_REDIRECTS, allowUrl)
+      const raw = await fetchSubscriptionOnce(url, userAgent, SUBSCRIPTION_MAX_REDIRECTS, allowUrl, signal)
       const { results: allResults, hasHappLinks } = parseSubscriptionBody(raw)
       const results = allResults.filter(r => !isSubscriptionStub(r.parsed))
       if (allResults.length > 0 && results.length === 0) sawStub = true
       if (results.length > 0) return results
       if (hasHappLinks) sawHappLinks = true
     } catch (e) {
+      if (signal?.aborted) throw subscriptionError('VPN_SUBSCRIPTION_TIMEOUT', 'Сервер подписки не ответил вовремя')
       lastError = e
       if (e.code === 'VPN_SUBSCRIPTION_BAD_URL' || e.code === 'VPN_SUBSCRIPTION_HTTP_ONLY') break
     }
@@ -484,7 +485,8 @@ async function fetchSubscription (url, allowUrl) {
 }
 
 function fetchManagedSubscription (url) {
-  return fetchSubscription(url, isManagedSubscriptionUrl)
+  // The download shares the engine queue with connect and disconnect. Bound the whole redirect/retry chain.
+  return fetchSubscription(url, isManagedSubscriptionUrl, AbortSignal.timeout(SUBSCRIPTION_TIMEOUT_MS))
 }
 
 // ── Проверка: слушает ли порт ─────────────────────────────────────
@@ -499,82 +501,16 @@ function checkPortListening (port) {
   })
 }
 
-function chooseManagedProxyPort () {
-  return new Promise((resolve, reject) => {
-    const reservation = net.createServer()
-    reservation.once('error', reject)
-    reservation.listen({ host: '127.0.0.1', port: 0, exclusive: true }, () => {
-      const port = reservation.address()?.port
-      reservation.close(error => {
-        if (error) reject(error)
-        else if (!Number.isInteger(port) || port < 1 || port > 65535) reject(new Error('No loopback port available'))
-        else resolve(port)
-      })
-    })
-  })
-}
-
-// BUGFIX (2026-09-09, live user reports — "даже когда я вручную переключаю
-// — они всё равно не подключаются... после перезапуска программы начинает
-// работать"): `engineProcess` (the in-memory child-process handle) is our
-// ONLY source of truth for "is something already on port 7890" — the
-// 'if (engineProcess) await stopProxy()' guard below does nothing if that
-// variable is already null, which is exactly what happens after the crash
-// this file's other 2026-09-09 fix targets, OR if `proc.kill()` in
-// stopProxy() didn't actually terminate the OS process (e.g. it was already
-// wedged/hung — a hung process is unkillable by a plain SIGTERM/kill() on
-// some hangs, taskkill /f /t is the reliable fallback and is ALREADY used
-// there, but only for a process stopProxy() knows about). A previous
-// sing-box that our own tracking lost (crash race, or literally any prior
-// run this process didn't clean up) can be left listening-but-broken on
-// 7890 — checkPortListening() below then reports "started" for the NEW
-// connect attempt because *something* accepts the TCP connection, even
-// though it's the old dead tunnel, not the new one. Only a full app restart
-// (which tears down every child process Windows attached to this process)
-// cleared it — reconnecting inside the running app never did. Fix:
-// unconditionally check the port BEFORE trusting our own bookkeeping, and
-// force-kill whatever OS process actually owns it if it's not the process
-// we're about to spawn.
-async function killStrayProcessOnPort (port) {
-  const listening = await checkPortListening(port)
-  if (!listening) return
-  try {
-    if (process.platform === 'win32') {
-      const { execSync } = require('child_process')
-      const out = execSync(`netstat -ano -p tcp | findstr :${port}`, { encoding: 'utf8' }).toString()
-      const pids = new Set()
-      for (const line of out.split(/\r?\n/)) {
-        const m = line.trim().match(/LISTENING\s+(\d+)\s*$/)
-        if (m) pids.add(m[1])
-      }
-      for (const pid of pids) {
-        try { execFile('taskkill', ['/pid', pid, '/f', '/t'], () => {}) } catch (_) {}
-      }
-    } else {
-      const { execSync } = require('child_process')
-      const out = execSync(`lsof -ti tcp:${port}`, { encoding: 'utf8' }).toString()
-      for (const pid of out.split(/\s+/).filter(Boolean)) {
-        try { process.kill(Number(pid), 'SIGKILL') } catch (_) {}
-      }
-    }
-  } catch (_) {
-    // No matching process found (findstr/lsof exit non-zero on no match) — fine, nothing to clean up.
-  }
-  // Give the OS a moment to actually release the socket before we try to bind it ourselves.
-  await new Promise((r) => setTimeout(r, 400))
-}
-
 // ── Запуск / остановка прокси ─────────────────────────────────────
 async function startProxy (parsed, onLog, { managed = false } = {}) {
   if (managed && engineProcess) {
     throw Object.assign(new Error('Локальный порт VPN уже занят'), { code: 'VPN_PORT_IN_USE' })
   }
-  const port = managed ? await chooseManagedProxyPort() : PROXY_PORT
-  if (managed && engineProcess) {
-    throw Object.assign(new Error('Локальный порт VPN уже занят'), { code: 'VPN_PORT_IN_USE' })
-  }
+  // When switching, existing sessions still point at the old port until preflight completes.
+  const preferred = managed || engineProcess ? 0 : PROXY_PORT
   if (engineProcess) await stopProxy()
-  if (!managed) await killStrayProcessOnPort(PROXY_PORT)
+  const port = await chooseVpnPort(preferred)
+  if (engineProcess) throw Object.assign(new Error('Локальный порт VPN уже занят'), { code: 'VPN_PORT_IN_USE' })
 
   const engine  = engineForOutbound(parsed.outbound)
   const getProfileEnginePath = engine === 'xray' ? getXrayPath : getSingboxPath
@@ -610,7 +546,7 @@ async function startProxy (parsed, onLog, { managed = false } = {}) {
 
     let started = false
     let failed = false
-    let engineReady = !managed
+    let engineReady = false
     function rejectStartup(error) {
       if (started || failed) return
       failed = true
@@ -630,9 +566,6 @@ async function startProxy (parsed, onLog, { managed = false } = {}) {
       resolve(port)
     }
 
-    // Ключевое исправление: таймаут теперь 20с, и есть поллинг порта каждые 300мс.
-    // Проблема была в log.level:'warn' — INFO-сообщение "started" не выводилось.
-    // Сейчас оба метода работают параллельно: поллинг порта + парсинг логов.
     const timeout = setTimeout(() => {
       if (!started) {
         clearInterval(portPoller)
@@ -642,7 +575,7 @@ async function startProxy (parsed, onLog, { managed = false } = {}) {
       }
     }, 20000)
 
-    // Managed mode also needs our child to report readiness. A different process
+    // Both modes need our child to report readiness. A different process
     // could bind the selected port between releasing its reservation and spawn.
     const portPoller = setInterval(async () => {
       if (started || failed) { clearInterval(portPoller); return }
@@ -651,12 +584,8 @@ async function startProxy (parsed, onLog, { managed = false } = {}) {
 
     function checkLine (line) {
       onLog && onLog(line)
-      if (managed && (engine === 'xray' ? /\bXray\s+\S+\s+started\b/i.test(line) : /\bsing-box started\b/i.test(line))) {
+      if (engine === 'xray' ? /\bXray\s+\S+\s+started\b/i.test(line) : /\bsing-box started\b/i.test(line)) {
         engineReady = true
-      }
-      // Парсим логи как запасной вариант (работает при log.level:'info')
-      if (!managed && !started && !failed && (line.includes('started') || line.includes('inbound') || line.includes('listening'))) {
-        markStarted()
       }
       // BUGFIX (2026-09-09, same live report as the DNS schema fix above):
       // sing-box's own FATAL config-decode errors print as "FATAL[...]"
@@ -700,7 +629,7 @@ async function startProxy (parsed, onLog, { managed = false } = {}) {
     })
 
     child.on('close', (code) => {
-      if (managed && !started) {
+      if (!started) {
         rejectStartup(Object.assign(new Error('VPN-движок завершился до запуска'), { code: 'VPN_START_CRASHED' }))
       }
       clearInterval(portPoller)
@@ -721,7 +650,7 @@ async function startProxy (parsed, onLog, { managed = false } = {}) {
     })
   })
   return startup.catch(async (error) => {
-    if (managed && child && engineProcess === child) await stopProxy()
+    if (child && engineProcess === child) await stopProxy()
     throw error
   })
 }
@@ -751,6 +680,7 @@ async function stopProxy () {
     })
   }
   proxyActive   = false
+  expectingExit = false
   activeProxyPort = PROXY_PORT
   currentConfig = null
 }

@@ -42,6 +42,48 @@ test('a fresh list is served without downloading again', async () => {
     assert.equal(calls.length, 1)
 })
 
+test('switching grants while an old download is running cannot overwrite the new subscription', async () => {
+    let finish
+    const { cache, stored } = setup({ fetchResult: url => url === 'old'
+        ? new Promise(resolve => { finish = resolve }) : [item('new')] })
+    const delayed = cache.read('old', true)
+    await cache.read('new', true)
+    finish([item('obsolete')])
+    await delayed
+    assert.equal(stored().url, 'new')
+    assert.deepEqual(stored().links, ['new'])
+})
+
+test('in-memory entries have the same maximum age as entries saved on disk', async () => {
+    const clock = { t: 1000 }
+    let name = 'before'
+    const { cache } = setup({ clock, fetchResult: () => [item(name)] })
+    await cache.read('sub')
+    clock.t += 2000
+    name = 'after'
+    assert.equal((await cache.read('sub'))[0].link, 'after')
+})
+
+test('a manual refresh bypasses the fresh cache, waits for the download and keeps the last good list on failure', async () => {
+    let response = [item('old')]
+    const { cache, calls, stored } = setup({ fetchResult: () => response })
+    await cache.read('u1')
+    let finish
+    response = new Promise(resolve => { finish = resolve })
+    const reload = cache.read('u1', true)
+    const concurrent = cache.read('u1', true)
+    finish([item('new')])
+    assert.equal((await reload)[0].link, 'new')
+    assert.deepEqual(await concurrent, await reload)
+    assert.equal(calls.length, 2)
+    response = []
+    assert.deepEqual(await cache.read('u1', true), [])
+    response = Promise.reject(new Error('offline'))
+    await assert.rejects(cache.read('u1', true), /offline/)
+    assert.equal((await cache.read('u1'))[0].link, 'new')
+    assert.deepEqual(stored().links, ['new'])
+})
+
 test('a saved list answers at once after a restart and is refreshed in the background when old', async () => {
     const clock = { t: 1500 }
     const { cache, calls } = setup({ saved: { url: 'u1', at: 1000, links: ['x', 'broken', 'y'] }, clock })

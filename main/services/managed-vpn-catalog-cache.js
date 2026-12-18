@@ -8,6 +8,7 @@
 const FRESH_MS = 10 * 60 * 1000
 const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
 const MAX_LINKS = 500
+const EMPTY_RETRY_MS = 90000
 
 function createManagedCatalogCache({ fetchServers, parseLink, load = () => null, save = () => {}, clear: clearSaved = () => {},
     now = Date.now, freshMs = FRESH_MS, maxAgeMs = MAX_AGE_MS }) {
@@ -42,11 +43,23 @@ function createManagedCatalogCache({ fetchServers, parseLink, load = () => null,
         return promise
     }
 
-    async function read(url) {
+    async function read(url, forceRefresh = false, retryEmpty = false) {
+        if (pending && pending.url !== url) {
+            epoch++
+            pending = null
+        }
+        // A user-initiated refresh must await the provider, even if a cached entry is still fresh.
+        if (forceRefresh === true) return download(url)
         if (memory?.url !== url) memory = fromSaved(url)
         if (!memory) return download(url)
         const age = now() - memory.at
-        if (!(age >= 0 && age < freshMs)) download(url).catch(() => {})
+        if (!(age >= 0 && age < maxAgeMs)) {
+            memory = null
+            return download(url)
+        }
+        // The provider may have rotated every endpoint since the cached copy was written.
+        if (retryEmpty && age >= EMPTY_RETRY_MS) return download(url)
+        if (age >= freshMs) download(url).catch(() => {})
         return memory.items
     }
 

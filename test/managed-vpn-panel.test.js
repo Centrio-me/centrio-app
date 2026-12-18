@@ -28,9 +28,9 @@ function fakeElement(tag) {
     return element
 }
 
-function setup({ answers }) {
+function setup({ answers, isManualActive, onSourceChange, schedule = () => null, cancel = () => {} }) {
     const ids = ['vpnManagedControls', 'vpnManagedPicker', 'vpnManagedServers', 'vpnManagedAction', 'vpnManagedResult',
-        'vpnPanelStatus', 'vpnPanelStatusText']
+        'vpnPanelStatus', 'vpnPanelStatusText', 'vpnReloadServers', 'vpnReloadLabel']
     const nodes = Object.fromEntries(ids.map(id => [id, fakeElement('div')]))
     const document = { getElementById: id => nodes[id] ?? null, createElement: fakeElement, activeElement: null }
     const calls = []
@@ -42,10 +42,10 @@ function setup({ answers }) {
         return Promise.resolve(typeof answer === 'function' ? answer(...args) : answer)
     }
     const panel = bindManagedVpn({
-        document, authorizedInvoke: invoke, invokeIpc: invoke,
+        document, authorizedInvoke: invoke, invokeIpc: invoke, isManualActive, onSourceChange,
         tGet: key => key, onLayout: () => {}, onPingBusy: () => {}, autoStart: false,
         getAccountId: () => 'user-1', getLanguage: () => 'en',
-        scheduleCatalog: () => null, cancelCatalog: () => {}, schedule: () => null, cancel: () => {}
+        scheduleCatalog: () => null, cancelCatalog: () => {}, schedule, cancel
     })
     const header = () => ({ state: nodes.vpnPanelStatus.getAttribute('data-state'), text: nodes.vpnPanelStatusText.textContent })
     const order = () => nodes.vpnManagedServers.children.map(child => child.children[0].value)
@@ -134,4 +134,82 @@ test('no answer from the Centrio server reads «Нет связи с серве�
     const t = setup({ answers: { 'vpn-managed-servers': { success: false, errorCode: 'VPN_MANAGED_OFFLINE' } } })
     await t.panel.setEntitlement(true)
     assert.equal(t.nodes.vpnManagedResult.textContent, 'network.managedVpnOffline')
+})
+
+test('TEAM Ultra reloads a previously empty list once while a personal VPN stays connected', async () => {
+    let finish
+    const sources = []
+    const t = setup({ isManualActive: () => true, onSourceChange: value => sources.push(value), answers: {
+        'vpn-managed-servers': (source, force) => {
+            if (source !== 'paid' || !force) return { success: true, data: { servers: [] } }
+            return new Promise(resolve => { finish = resolve })
+        }
+    } })
+    t.nodes.vpnPanelStatusText.textContent = 'Connected · Personal'
+    await t.panel.setProfile({ id: 'user-1', proUltra: { team: true, expiresAt: new Date(Date.now() + 60000).toISOString() } })
+    assert.deepEqual(sources, [true])
+    assert.deepEqual(t.order(), [])
+    const button = t.nodes.vpnReloadServers
+    const [loading] = button.click()
+    button.click()
+    assert.equal(button.disabled, true)
+    assert.equal(button.getAttribute('aria-busy'), 'true')
+    finish({ success: true, data: { servers } })
+    await loading
+    assert.equal(button.disabled, false)
+    assert.equal(t.nodes.vpnReloadLabel.textContent, 'network.vpnReloaded')
+    assert.deepEqual(t.order(), ['de', 'nl'])
+    assert.equal(t.header().text, 'Connected · Personal')
+    assert.deepEqual(t.calls, ['vpn-managed-servers', 'vpn-managed-servers'])
+    assert.equal(t.nodes.vpnManagedPicker.disabled, true)
+    await t.panel.setProfile({ id: 'user-1', proUltra: null })
+    assert.deepEqual(sources, [true, false])
+    assert.deepEqual(t.order(), [])
+})
+
+test('a late manual reload cannot repopulate a panel after Ultra expires', async () => {
+    const t = setup({ answers: { 'vpn-managed-servers': 'hold' } })
+    const first = t.panel.setEntitlement(true)
+    t.pending.shift()({ success: true, data: { servers } })
+    await first
+    const [reload] = t.nodes.vpnReloadServers.click()
+    await t.panel.setEntitlement(false)
+    t.pending.shift()({ success: true, data: { servers } })
+    await reload
+    assert.deepEqual(t.order(), [])
+    assert.equal(t.nodes.vpnManagedControls.hidden, true)
+    assert.equal(t.nodes.vpnReloadServers.getAttribute('aria-busy'), 'false')
+})
+
+test('route recovery is scoped, cancelable, limited, and cleared on entitlement loss', async () => {
+    const timers = new Set()
+    const snapshot = activeServerId => ({ success: true, data: { servers, activeServerId } })
+    const t = setup({ schedule: f => { timers.add(f); return f }, cancel: f => timers.delete(f), answers: {
+        'vpn-managed-servers': snapshot('nl'),
+        'vpn-managed-autostart': snapshot('de'),
+        'vpn-managed-disconnect': snapshot(null)
+    } })
+    await t.panel.setEntitlement(true)
+    const drop = (owner = 'user-1') => t.panel.routeChanged({ active: false, recover: { owner, source: 'trial' } })
+    drop('other')
+    assert.equal(timers.size, 0)
+    drop()
+    assert.equal(t.nodes.vpnManagedAction.textContent, 'network.vpnCancelRecovery')
+    await Promise.all(t.nodes.vpnManagedAction.click())
+    assert.equal(timers.size, 0)
+    drop()
+    await t.panel.setEntitlement(false)
+    assert.equal(timers.size, 0)
+    await t.panel.setEntitlement(true)
+    for (let i = 0; i < 3; i++) {
+        drop()
+        const [attempt] = timers
+        timers.delete(attempt)
+        await attempt()
+        assert.equal(t.header().state, 'on')
+    }
+    drop()
+    assert.equal(timers.size, 0)
+    assert.equal(t.nodes.vpnManagedResult.textContent, 'network.vpnRecoveryStopped')
+    assert.equal(t.calls.filter(channel => channel === 'vpn-managed-autostart').length, 3)
 })

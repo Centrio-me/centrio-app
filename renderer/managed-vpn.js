@@ -15,9 +15,13 @@ const MANAGED_ERROR_KEYS = {
     VPN_NOT_INSTALLED: 'network.vpnErrNotInstalled',
     VPN_MANAGED_LIMITED: 'network.managedVpnLimited',
     VPN_MANAGED_OFFLINE: 'network.managedVpnOffline',
+    VPN_MANAGED_DOWNLOAD_FAILED: 'network.vpnCatalogDownloadFailed',
+    VPN_MANAGED_DEVICE_REJECTED: 'network.vpnCatalogRejected',
+    VPN_MANAGED_NO_MATCH: 'network.vpnCatalogNoMatch',
 }
 
 function bindManagedVpn({ document, authorizedInvoke, invokeIpc, tGet, onLayout, onPingBusy, autoStart = false, getAccountId, getLanguage,
+    onSourceChange = () => {}, isManualActive = () => false,
     now = Date.now, schedule = setTimeout, cancel = clearTimeout, scheduleCatalog = setTimeout, cancelCatalog = clearTimeout,
     schedulePing = setTimeout, cancelPing = clearTimeout }) {
     const controls = document.getElementById('vpnManagedControls')
@@ -28,6 +32,8 @@ function bindManagedVpn({ document, authorizedInvoke, invokeIpc, tGet, onLayout,
     const headerStatus = document.getElementById('vpnPanelStatus')
     const headerStatusText = document.getElementById('vpnPanelStatusText')
     const pingButton = document.getElementById('vpnRefreshPing')
+    const reload = document.getElementById('vpnReloadServers')
+    const reloadLabel = document.getElementById('vpnReloadLabel')
     if (!controls || !picker || !list || !action || !message) return null
     const setPingBusy = onPingBusy ?? (active => {
         if (!pingButton) return
@@ -60,46 +66,95 @@ function bindManagedVpn({ document, authorizedInvoke, invokeIpc, tGet, onLayout,
     let pingRequestId = 0
     let pingRevision = 0
     let lastPingAttemptAt = null
+    let reloading = false
+    let reloadTimer = null
+    let recoveryTimer = null
+    let recoveries = []
+    let recovering = false
+    const recoveryLimitReached = () => recoveries.filter(at => now() - at < 300000).length >= 3
+
+    function cancelRecovery() {
+        if (recoveryTimer !== null) cancel(recoveryTimer)
+        recoveryTimer = null
+    }
+
+    // Only the engine can report losing a previously working route. Every retry goes back through
+    // authorization, the health filter, the user's VPN preferences and the ordinary tunnel checks.
+    function recoverRoute(lost) {
+        if (controls.hidden || !lost || lost.owner !== owner || lost.source !== source || isManualActive()) return
+        cancelRecovery()
+        activeServerId = null
+        activeSource = null
+        recoveries = recoveries.filter(at => now() - at < 300000)
+        if (recoveryLimitReached()) return render('network.vpnRecoveryStopped')
+        const attempt = async () => {
+            if (controls.hidden || lost.owner !== owner || lost.source !== source || activeServerId || isManualActive()) {
+                return cancelRecovery()
+            }
+            if (busy) {
+                recoveryTimer = schedule(attempt, 1000)
+                return
+            }
+            recoveryTimer = null
+            recoveries.push(now())
+            return request(() => authorizedInvoke('vpn-managed-autostart', owner, source), 'recover')
+        }
+        recoveryTimer = schedule(attempt, [2000, 10000, 30000][recoveries.length])
+        render(null)
+    }
+
+    function showReloadState(updated = false) {
+        if (!reload || !reloadLabel) return
+        if (reloadTimer !== null) cancel(reloadTimer)
+        reloadTimer = null
+        reload.setAttribute('aria-busy', String(reloading))
+        reloadLabel.textContent = tGet(reloading ? 'network.vpnReloading' : updated ? 'network.vpnReloaded' : 'network.vpnReloadList')
+        if (updated) reloadTimer = schedule(() => showReloadState(), 2200)
+    }
 
     function render(messageKey = statusMessageKey) {
         statusMessageKey = messageKey
         const connected = Boolean(activeServerId) && phase !== 'connecting'
-        picker.disabled = busy || !rows.size
+        picker.disabled = busy || !rows.size || isManualActive()
+        if (reload) reload.disabled = busy
         list.setAttribute('aria-busy', String(busy))
         for (const [id, { element, input }] of rows) {
             input.checked = id === selectedServerId
             element.classList.toggle('selected', input.checked)
             element.classList.toggle('active', connected && id === activeServerId)
         }
-        action.disabled = busy
-        const disconnectStyle = connected || phase === 'disconnecting'
+        const canCancel = recoveryTimer !== null || recovering
+        action.disabled = busy && !canCancel
+        action.setAttribute('data-recovering', String(canCancel))
+        const disconnectStyle = canCancel || connected || phase === 'disconnecting'
         action.classList.toggle('vpn-main-disconnect', disconnectStyle)
         action.classList.toggle('vpn-main-connect', !disconnectStyle)
-        const actionKey = phase === 'disconnecting' ? 'network.vpnDisconnecting'
+        const actionKey = canCancel ? 'network.vpnCancelRecovery' : phase === 'disconnecting' ? 'network.vpnDisconnecting'
             : phase === 'connecting' ? 'network.vpnConnecting'
                 : connected ? 'network.vpnDisconnect' : rows.size ? 'network.vpnConnect' : 'network.vpnManagedRetry'
         action.textContent = tGet(actionKey)
-        if (headerStatus && headerStatusText) {
+        if (headerStatus && headerStatusText && !isManualActive()) {
             // Green «Подключён · Нидерланды» only once Telegram and WhatsApp opened through the server; while it
             // connects the header said «Отключён» (2026-12-07).
             const limited = connected && activeLimited
-            headerStatus.setAttribute('data-state', phase ? (phase === 'connecting' && stage === 'checking' ? 'checking' : phase)
+            headerStatus.setAttribute('data-state', recoveryTimer !== null ? 'busy' : phase ? (phase === 'connecting' && stage === 'checking' ? 'checking' : phase)
                 : limited ? 'limited' : connected ? 'on' : 'off')
             // «Беларусь · Minsk» in the list, «Подключён · Беларусь» in the header.
             const country = connected ? rows.get(activeServerId)?.displayName?.split(' · ')[0] : null
-            const statusText = phase === 'disconnecting' ? tGet('network.vpnDisconnecting')
+            const statusText = recoveryTimer !== null ? tGet('network.vpnRecovering') : phase === 'disconnecting' ? tGet('network.vpnDisconnecting')
                 : phase === 'connecting' ? tGet(stage === 'checking' ? 'network.vpnChecking' : 'network.vpnConnecting')
                     : connected ? tGet('network.vpnStatusOn') + (country ? ' · ' + country : '') : tGet('network.vpnStatusOff')
             if (headerStatusText.textContent !== statusText) headerStatusText.textContent = statusText
         }
-        message.textContent = phase ? '' : messageKey ? tGet(messageKey)
+        message.textContent = recoveryTimer !== null ? tGet('network.vpnRecoveryHint')
+            : phase ? '' : messageKey ? tGet(messageKey)
             : connected && activeLimited ? tGet('network.managedVpnLimited')
                 : (connected && !headerStatusText ? tGet('network.vpnManagedConnected') : '')
         onLayout()
     }
 
     function chooseServer(id, connectWhenOff = true) {
-        if (controls.hidden || busy || !rows.has(id) || id === activeServerId) return
+        if (controls.hidden || busy || isManualActive() || !rows.has(id) || id === activeServerId) return
         if (activeServerId) {
             // The row being connected is the one marked while it connects (the old one stayed ticked).
             selectedServerId = id
@@ -217,13 +272,19 @@ function bindManagedVpn({ document, authorizedInvoke, invokeIpc, tGet, onLayout,
     }
 
     async function request(run, operation = 'list') {
-        const listRequest = operation === 'list'
+        const wasReloading = reloading
+        if (operation !== 'list' && operation !== 'reload') cancelRecovery()
+        recovering = operation === 'recover'
+        if (operation === 'connect' || operation === 'switch') recoveries = []
+        const listRequest = operation === 'list' || operation === 'reload'
         const requestGeneration = ++generation
         const seenPingRevision = pingRead?.startRevision ?? pingRevision
         busy = true
+        reloading = operation === 'reload'
+        if (reloading || wasReloading || reloadTimer !== null) showReloadState()
         switching = operation === 'switch'
         // A switch reads «Подключение…»: «Отключение…» made people think the VPN was being turned off.
-        phase = operation === 'disconnect' ? 'disconnecting' : (switching || operation === 'connect' ? 'connecting' : null)
+        phase = operation === 'disconnect' ? 'disconnecting' : (switching || operation === 'connect' || operation === 'recover' ? 'connecting' : null)
         stage = null
         // A list kept from the last time (main/services/managed-vpn-catalog-cache.js) stays in view while it refreshes.
         render(listRequest && !rows.size ? 'network.vpnManagedLoading' : listRequest ? statusMessageKey : null)
@@ -232,12 +293,15 @@ function bindManagedVpn({ document, authorizedInvoke, invokeIpc, tGet, onLayout,
         if (requestGeneration !== generation || controls.hidden) return
 
         busy = false
+        recovering = false
+        reloading = false
         phase = null
         stage = null
         switching = false
         const snapshot = result?.data
         const hasSnapshot = Array.isArray(snapshot?.servers)
         if (hasSnapshot) applySnapshot(snapshot, seenPingRevision)
+        if (operation === 'reload') showReloadState(Boolean(result?.success && hasSnapshot && rows.size))
         if (!result?.success || !hasSnapshot) {
             if (listRequest && !hasSnapshot) {
                 activeServerId = null
@@ -255,10 +319,13 @@ function bindManagedVpn({ document, authorizedInvoke, invokeIpc, tGet, onLayout,
         if (listRequest) maybeRefreshLatency()
     }
 
-    function refresh() {
+    function refresh(force = false) {
         if (controls.hidden || busy) return
+        if (force === true) return request(() => authorizedInvoke('vpn-managed-servers', source, true), 'reload')
         return request(() => authorizedInvoke('vpn-managed-servers', source))
     }
+
+    reload?.addEventListener('click', () => refresh(true))
 
     async function refreshCatalog() {
         if (controls.hidden || busy || catalogRead) return
@@ -268,17 +335,25 @@ function bindManagedVpn({ document, authorizedInvoke, invokeIpc, tGet, onLayout,
             const wasEmpty = !rows.size && !activeServerId
             const result = await authorizedInvoke('vpn-managed-servers', source)
             if (catalogRead !== read || read.generation !== generation || controls.hidden ||
-                !result?.success || !Array.isArray(result.data?.servers)) return
+                !Array.isArray(result?.data?.servers)) return
+            if (!result.success) {
+                if (result.errorCode === 'VPN_MANAGED_NO_MATCH') {
+                    applySnapshot(result.data, read.seenPingRevision)
+                    render(MANAGED_ERROR_KEYS.VPN_MANAGED_NO_MATCH)
+                }
+                return
+            }
             applySnapshot(result.data, read.seenPingRevision)
             const available = Boolean(rows.size || activeServerId)
             // Right after a Centrio server restart the list is empty for a minute or two (2026-12-07). The
             // automatic connection gave up then; it runs as soon as servers appear.
-            if (autoStart && wasEmpty && available && !activeServerId) {
+            if (autoStart && wasEmpty && available && !activeServerId && recoveryTimer === null && !recoveryLimitReached()) {
                 catalogRead = null
                 return request(() => authorizedInvoke('vpn-managed-autostart', owner, source))
             }
-            const messageKey = !available ? 'network.vpnManagedUnavailable'
-                : statusMessageKey === 'network.vpnManagedUnavailable' ? null : statusMessageKey
+            const recovered = ['network.vpnManagedUnavailable', 'network.vpnCatalogDownloadFailed',
+                'network.vpnCatalogRejected', 'network.vpnCatalogNoMatch', 'network.managedVpnOffline'].includes(statusMessageKey)
+            const messageKey = !available ? 'network.vpnManagedUnavailable' : recovered ? null : statusMessageKey
             render(messageKey)
             maybeRefreshLatency()
         } catch { /* An automatic refresh leaves the existing catalog in place. */ }
@@ -375,44 +450,54 @@ function bindManagedVpn({ document, authorizedInvoke, invokeIpc, tGet, onLayout,
         const scope = source ? Symbol() : null
         catalogScope = scope
         if (!scope) return
+        let emptyDelay = EMPTY_CATALOG_RETRY_MS
         const arm = () => {
-            catalogTimer = scheduleCatalog(() => {
+            const available = rows.size || activeServerId
+            const delay = available ? CATALOG_REFRESH_MS : emptyDelay
+            emptyDelay = available ? EMPTY_CATALOG_RETRY_MS : Math.min(CATALOG_REFRESH_MS, emptyDelay * 2)
+            catalogTimer = scheduleCatalog(async () => {
                 if (catalogScope !== scope) return
-                const pending = refreshCatalog()
-                arm()
-                return pending
-            }, rows.size || activeServerId ? CATALOG_REFRESH_MS : EMPTY_CATALOG_RETRY_MS)
+                await refreshCatalog()
+                if (catalogScope === scope) arm()
+            }, delay)
             catalogTimer?.unref?.()
         }
         arm()
     }
 
     action.addEventListener('click', () => {
+        if (!controls.hidden && (recovering || recoveryTimer !== null)) return request(() => invokeIpc('vpn-managed-disconnect', owner), 'disconnect')
         if (controls.hidden || busy) return
         if (activeServerId) return request(() => invokeIpc('vpn-managed-disconnect', owner), 'disconnect')
         if (selectedServerId) return chooseServer(selectedServerId)
-        return refresh()
+        return refresh(true)
     })
 
     function syncEntitlement(ownerChanged, retryPaid = false) {
         const nextSource = !owner ? null : paidUntil > now() ? 'paid' : trialEntitled ? 'trial' : null
         if (ownerChanged || source !== nextSource) {
+            cancelRecovery()
+            recoveries = []
+            recovering = false
             source = nextSource
             generation += 1
             busy = false
+            reloading = false
+            showReloadState()
             phase = null
             switching = false
             activeServerId = null
             activeSource = null
             setServers([])
             controls.hidden = !source
+            onSourceChange(Boolean(source))
             statusMessageKey = null
             message.textContent = ''
             releaseLatency()
             lastPingAttemptAt = null
             resetCatalogSchedule()
             if (!source) return onLayout()
-        } else if (!retryPaid || source !== 'paid' || busy || activeSource === 'paid') {
+        } else if (!retryPaid || source !== 'paid' || busy || activeSource === 'paid' || recoveryTimer !== null || recoveryLimitReached()) {
             return
         }
         return autoStart
@@ -448,6 +533,7 @@ function bindManagedVpn({ document, authorizedInvoke, invokeIpc, tGet, onLayout,
 
     return {
         refresh,
+        syncStatus() { if (!controls.hidden) render() },
         refreshLatency,
         pingProgress,
         stageChanged(payload) {
@@ -457,6 +543,8 @@ function bindManagedVpn({ document, authorizedInvoke, invokeIpc, tGet, onLayout,
             render(null)
         },
         routeChanged(change) {
+            if (change?.active) cancelRecovery()
+            if (change?.recover) return recoverRoute(change.recover)
             if (phase === 'disconnecting' && change?.active === false) {
                 activeServerId = null
                 activeSource = null

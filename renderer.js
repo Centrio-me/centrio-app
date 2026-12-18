@@ -4874,8 +4874,6 @@ function applyTabZoom(level) {
     // Восстанавливаем язык из initI18n — cloud-sync или initSettings мог перезатереть storeCache
     setCurrentLanguage(_bootLanguage)
     applyI18n()
-    // Перестраиваем tray-меню на правильном языке (main-процесс не знает о смене языка)
-    ipcRenderer.send('update-tray-menu')
     updateCloudBtn()
     updateLockBtn()
 
@@ -4892,16 +4890,6 @@ function applyTabZoom(level) {
     })
     initProxySection()
     updateGlobalProxyBtn()
-    console.log('[bootstrap] security =', store.get('security', {}))
-console.log('[bootstrap] pinEnabled =', store.get('pinEnabled', false))
-console.log('[bootstrap] pinHash exists =', !!store.get('pinHash', ''))
-console.log('[bootstrap] isPasswordEnabled typeof =', typeof isPasswordEnabled)
-try {
-    console.log('[bootstrap] isPasswordEnabled() =', isPasswordEnabled?.())
-} catch (e) {
-    console.error('[bootstrap] isPasswordEnabled failed', e)
-}
-
     const shouldLockOnStart = isPasswordEnabled()
 
     if (shouldLockOnStart) {
@@ -4909,6 +4897,7 @@ try {
         showAppRoot()
         showLockScreen()
         document.body.classList.add('startup-locked')
+        ipcRenderer.send('update-tray-menu')
 
         setTimeout(() => {
             hideStartupSplash()
@@ -4921,6 +4910,7 @@ try {
 
     setTimeout(() => {
         finishStartup({ locked: false })
+        ipcRenderer.send('update-tray-menu')
     }, 120)
 }
 

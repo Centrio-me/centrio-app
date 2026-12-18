@@ -1240,6 +1240,26 @@
         <section class="cl-main" id="clMain" tabindex="-1"></section>
     </div>
     <div class="changelog-popup-body changelog-source" hidden aria-hidden="true">
+        <div class="changelog-entry" data-date="2026-12-19" data-hl="shield|Два списка VPN|Серверы Centrio и ваши серверы на отдельных вкладках. Список можно обновить вручную; folder|Загрузки под рукой|Откройте папку с сохранённым файлом прямо из уведомления; file|PDF по ширине окна|Документ сразу занимает всю ширину окна, а выбранный вручную масштаб сохраняется">
+            <div class="changelog-version">v3.18.0</div>
+            <ul class="changelog-list">
+                <li>Новое В PRO Ultra и TEAM Ultra появились две вкладки VPN — «Серверы Centrio» и «Ваши серверы». Зелёная точка показывает, где вы подключены. Между списками можно переключаться без разрыва связи.</li>
+                <li>Новое Кнопка «Обновить список» заново загружает серверы Centrio. Проверить пинг можно отдельно, кнопкой со стрелками вверху.</li>
+                <li>Новое В меню Centrio в трее можно настроить PIN, заблокировать приложение, открыть настройки или выйти. Режим «Не беспокоить» включается на срок от одного до четырёх часов или до ручного отключения.</li>
+                <li>Улучшено Если связь с сервером Centrio оборвалась, приложение попробует восстановить её. Повторную попытку можно отменить.</li>
+                <li>Улучшено Перед подключением мессенджеров Centrio проверяет, отвечает ли ваш VPN-сервер. Если локальный порт занят другой программой, Centrio выберет свободный.</li>
+                <li>Улучшено В компактном уведомлении рядом с кнопкой загрузок виден ход скачивания. Когда файл сохранён, из уведомления можно открыть папку с ним.</li>
+                <li>Улучшено PDF открывается по ширине окна. Если вы выбрали масштаб вручную, он сохранится при изменении размера окна.</li>
+                <li>Улучшено В просмотрщике документов обновили шрифты, вкладки, навигацию по страницам и поиск по тексту.</li>
+                <li>Улучшено Обновили значок Centrio на рабочем столе. В трее Windows он теперь чёрный на светлой панели и белый на тёмной.</li>
+                <li>Исправлено Если адреса серверов Centrio изменились, приложение запрашивает свежий список. Когда серверы недоступны, в панели VPN появляется подсказка.</li>
+                <li>Исправлено При подключении к своему серверу панель VPN больше не показывает одновременно таймер и статус «Отключён».</li>
+                <li>Исправлено Сохранённые и отменённые загрузки сразу исчезают из счётчика активных. После перезапуска прерванные загрузки больше не отображаются как активные.</li>
+                <li>Исправлено Режим «Не беспокоить» выключает звук и в отдельных окнах мессенджеров, даже если открыть их после включения режима.</li>
+                <li>Исправлено При блокировке Centrio скрывает историю загрузок, уведомления о сохранении и окно документов. После ввода PIN можно вернуться к документам без потери правок.</li>
+                <li>Исправлено Если открыть несколько документов подряд, медленно загружающийся файл больше не заменяет последний выбранный.</li>
+            </ul>
+        </div>
         <div class="changelog-entry" data-date="2026-12-13" data-hl="messages|Надёжнее «Все мессенджеры»|Один сбойный мессенджер больше не ломает список, чаты MAX, ВК и Telegram открываются точнее; shield|PRO Ultra без ложных предупреждений|Карточка «Пробный доступ истёк» скрыта, пока оплачен PRO Ultra; zap|Меньше нагрузки|Поддержка в приложении опрашивает сервер в разы реже">
             <div class="changelog-version">v3.17.2</div>
             <ul class="changelog-list">
@@ -5191,6 +5211,10 @@
             </svg>
         </button>
     </div>
+    <div id="vpnSources" class="vpn-sources" role="group" aria-labelledby="vpnPanelTitle" hidden>
+        <button type="button" id="vpnShowCentrio" aria-controls="vpnManagedControls" aria-pressed="true" data-i18n="network.vpnManagedServers"></button>
+        <button type="button" id="vpnShowPersonal" aria-controls="vpnPersonalServers" aria-pressed="false" data-i18n="network.vpnSaved"></button>
+    </div>
     <div class="vpn-signup-trial">
         <div id="vpnSignupTrial" hidden>
             <div class="vpn-status-label" data-i18n="network.vpnTrialTitle"></div>
@@ -5199,20 +5223,25 @@
     </div>
     <div class="vpn-scroll vpn-server-scroll" role="region" aria-labelledby="vpnPanelTitle" tabindex="0">
         <div id="vpnManagedControls" class="vpn-managed-controls" hidden>
-            <fieldset id="vpnManagedPicker" class="vpn-managed-picker" disabled>
-                <legend class="vpn-section-label" data-i18n="network.vpnManagedServers"></legend>
+            <fieldset id="vpnManagedPicker" class="vpn-managed-picker" aria-labelledby="vpnShowCentrio" disabled>
                 <div id="vpnManagedServers" class="vpn-managed-servers"></div>
             </fieldset>
         </div>
-        <div class="vpn-panel-body"></div>
+        <div class="vpn-panel-body" id="vpnPersonalServers"></div>
     </div>
     <div class="vpn-panel-actions">
+        <div id="vpnPersonalWarning" class="vpn-status-port" role="status" hidden></div>
         <div id="vpnManagedResult" class="vpn-status-port vpn-managed-feedback" role="status"></div>
+        <div id="vpnSourceHint" class="vpn-status-port" hidden></div>
         <div class="vpn-panel-action-row">
             <div class="vpn-managed-actions">
                 <button type="button" id="vpnManagedAction" class="vpn-main-btn vpn-main-connect" disabled></button>
             </div>
             <div class="vpn-manual-actions"></div>
+            <button type="button" id="vpnReloadServers" class="vpn-reload" aria-busy="false" data-i18n-title="network.vpnReloadServers">
+                <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 5v5h-5M4 19v-5h5"/><path d="M20 10a8.3 8.3 0 0 0-14-4M4 14a8.3 8.3 0 0 0 14 4"/></svg>
+                <span id="vpnReloadLabel" aria-live="polite" data-i18n="network.vpnReloadList"></span>
+            </button>
         </div>
         <div class="vpn-panel-footer"></div>
     </div>

@@ -2,104 +2,13 @@ const fs   = require('fs')
 const path = require('path')
 const store = require('./services/store')
 const { clearBadges } = require('./services/badge')
-const { PATHS, IPC_CHANNELS, API_URL } = require('./config/constants')
+const { PATHS, IPC_CHANNELS } = require('./config/constants')
 const { isWindowAlive, safeSendToWindow, raiseWindow } = require('./utils/window')
 const { createMainBrowserWindow } = require('./factory/browserWindow')
 
-function _tryRestoreVpn(win) {
-    return require('./ipc/vpn').runVpnEngineOperation(() => restoreManualVpn(win))
-}
-
-async function restoreManualVpn(win) {
-    try {
-        const { session } = require('electron')
-        const fs2 = require('fs')
-        const vpn  = require('./services/store')
-        const { decryptValue } = require('./services/secureStore')
-        const rawLink = vpn.get('vpnActiveLink', null)
-        const link = rawLink ? decryptValue(rawLink) : null
-        if (!link) return
-
-        const vpnMgr = require('../vpn-manager')
-        const st = vpnMgr.getStatus()
-        if (st.active) return  // уже подключён
-
-        if (link.startsWith('http://') || link.startsWith('https://')) return  // подписки не восстанавливаем
-
-        let parsed
-        try { parsed = vpnMgr.parseVpnLink(link) } catch { return }
-
-        // Движок (Xray-core или sing-box) зависит от протокола ссылки — см.
-        // engineForOutbound в vpn-manager.js. Если нужный движок ещё не
-        // скачан, просто не восстанавливаем автосвязь — пользователь
-        // подключится вручную и увидит обычный needsDownload-флоу.
-        const engine  = vpnMgr.engineForOutbound(parsed.outbound)
-        const binPath = engine === 'xray' ? vpnMgr.getXrayPath() : vpnMgr.getSingboxPath()
-        if (!fs2.existsSync(binPath)) return
-
-        console.info(`[VPN] auto-restore: starting ${engine === 'xray' ? 'Xray-core' : 'sing-box'}...`)
-        await vpnMgr.startProxy(parsed, (line) => {
-            if (win && !win.isDestroyed()) win.webContents.send('vpn-log', line)
-        })
-
-        // Применяем прокси — теперь все сессии уже инициализированы
-        const { applyProxyToSession } = require('./services/proxy')
-        const store2 = require('./services/store')
-        const messengers = store2.get('messengers', [])
-        const modes = store2.get('vpnAppModes', {}) || {}
-        const proxyOn = { enabled: true, type: 'socks5', host: '127.0.0.1', port: vpnMgr.PROXY_PORT }
-
-        await applyProxyToSession(session.defaultSession, proxyOn)
-
-        // sing-box поднимает ЛОКАЛЬНЫЙ SOCKS5-listener (порт 7890) почти
-        // мгновенно, даже если сам VPN-сервер из сохранённой ссылки мёртв,
-        // просрочен или недоступен — vpn-manager.js's checkPortListening()
-        // проверяет только локальный bind, а не сквозной туннель. Без этой
-        // проверки session.defaultSession молча получает рабочий на вид, но
-        // фактически дохлый прокси, и весь трафик через electron.net.fetch()
-        // (AI-ассистент, погода, тест Ollama) начинает падать сырыми сетевыми
-        // ошибками, которые даже не доходят до сервера — а UI показывает
-        // только общее "Что-то пошло не так", потому что raw-сообщение об
-        // ошибке не совпадает ни с одним известным кодом.
-        const { net } = require('electron')
-        const tunnelWorks = await Promise.race([
-            net.fetch(`${API_URL}/health`).then(r => r.ok).catch(() => false),
-            new Promise(resolve => setTimeout(() => resolve(false), 6000))
-        ])
-
-        if (!tunnelWorks) {
-            console.warn('[VPN] auto-restore: local proxy port is up but tunnel is dead — reverting to direct')
-            await applyProxyToSession(session.defaultSession, { enabled: false })
-            await vpnMgr.stopProxy()
-            if (win && !win.isDestroyed()) win.webContents.send('vpn-restore-failed')
-            return
-        }
-
-        for (const m of messengers) {
-            if (!m || !m.id) continue
-            try {
-                const enabled = modes[m.id] !== false
-                const settings = enabled ? proxyOn : { enabled: false }
-                const ses = session.fromPartition(`persist:${m.id}`)
-                await applyProxyToSession(ses, settings)
-            } catch (e) {
-                console.warn('[VPN] auto-restore proxy apply error:', e.message)
-            }
-        }
-
-        console.info('[VPN] auto-restore: done, proxy applied')
-
-        // Уведомляем рендерер
-        if (win && !win.isDestroyed()) {
-            win.webContents.send('vpn-restored', vpnMgr.getStatus())
-        }
-    } catch (e) {
-        // Не стираем сохранённую ссылку здесь: сбой в этом блоке чаще всего
-        // временный (таймаут запуска sing-box, ошибка применения прокси к
-        // сессии) — заведомо невалидные/непарсящиеся ссылки уже отсеиваются
-        // раньше (см. return выше) без удаления настройки пользователя.
-        console.warn('[VPN] auto-restore failed:', e.message)
-    }
+function _tryRestoreVpn() {
+    // All entry points use the same tunnel check, including team-assigned messenger sessions.
+    return require('./ipc/vpn').restorePersonalVpn().catch(() => console.warn('[VPN] Auto-restore failed'))
 }
 
 function _appendCrashLog(label, detail) {
@@ -192,7 +101,7 @@ function bindWindowEvents(win) {
         injectAppLogo(win)
         // VPN авто-восстановление — запускаем через 3 сек после загрузки окна
         // (когда вебвью и сессии уже инициализированы)
-        setTimeout(() => _tryRestoreVpn(win), 3000)
+        setTimeout(_tryRestoreVpn, 3000)
     })
 
     win.webContents.on('render-process-gone', (_event, details) => {

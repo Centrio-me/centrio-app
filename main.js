@@ -165,8 +165,10 @@ ipcMain.on('renderer-error-log', (_event, data) => {
     _writeCrashLog('renderer-js', JSON.stringify(data))
 })
 
-// Рендерер просит перестроить tray-меню на текущем языке (после смены языка)
-ipcMain.on('update-tray-menu', () => { updateTrayMenu() })
+// Enable tray actions only after the main renderer has bound its handlers and applied the PIN.
+ipcMain.on('update-tray-menu', event => {
+    if (event.sender === getMainWindow()?.webContents) trayReady(store.store)
+})
 
 const { APP_USER_MODEL_ID } = require('./main/config/constants')
 
@@ -180,6 +182,8 @@ const {
 const {
     initTray,
     createTray,
+    trayReady,
+    traySettingChanged,
     updateTrayMenu
 } = require('./main/tray')
 
@@ -617,6 +621,7 @@ safeHandle('store:set', async (_event, key, value) => {
     }
     try {
         store.set(key, value)
+        traySettingChanged(key, value)
         return { success: true }
     } catch (error) {
         console.error(`store:set error for key "${key}"`, error)
@@ -652,6 +657,7 @@ safeHandle('store:delete', async (_event, key) => {
     }
     try {
         store.delete(key)
+        traySettingChanged(key, undefined)
         return { success: true }
     } catch (error) {
         console.error(`store:delete error for key "${key}"`, error)

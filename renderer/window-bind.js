@@ -92,8 +92,13 @@ function bindWindowUi({
         document.getElementById(`webview-${state.activeTabId}`)?.reload()
     })
 
-    ipcRenderer.on('open-settings', () => {
-        if (typeof openSettings === 'function') openSettings()
+    ipcRenderer.on('open-settings', async section => {
+        if (typeof openSettings !== 'function' || document.body.classList.contains('startup-locked')) return
+        await openSettings()
+        if (section !== 'security' || document.body.classList.contains('startup-locked')) return
+        document.querySelector('.settings-nav-item[data-section="security"]')?.click()
+        const enable = document.getElementById('settingPasswordEnable')
+        if (enable && !enable.checked) enable.click()
     })
 
     // Same parameter-shape bug as auto-launch-result in settings-bind.js —

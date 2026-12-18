@@ -40,8 +40,24 @@ let getMainWindow = () => null
 let closingAll = false
 let linkSeq = 0
 
+// These webviews are outside the main document, so renderer/dnd.js cannot reach them.
+function syncPageAudio(entry, muted) {
+    const guest = entry.guest
+    if (!guest || guest.isDestroyed()) return
+    if (muted && !guest.isAudioMuted()) {
+        guest.setAudioMuted(true)
+        entry.mutedByDnd = true
+    } else if (!muted && entry.mutedByDnd) {
+        guest.setAudioMuted(false)
+        entry.mutedByDnd = false
+    }
+}
+
 function init(deps) {
     getMainWindow = deps.getMainWindow || getMainWindow
+    store.onDidChange('globalMuteAll', (value) => {
+        for (const entry of entries.values()) syncPageAudio(entry, value === true)
+    })
     // While the app is locked nothing of a messenger may stay on screen.
     lockState.onChange((locked) => {
         for (const entry of entries.values()) {
@@ -339,6 +355,8 @@ function createWindow(record, { key, linkWindow, startUrl }) {
     // A plain right-click in the messenger: cut/copy/paste/select-all (the page itself shows no menu in a <webview>).
     win.webContents.on('did-attach-webview', (_e, guest) => {
         entry.guest = guest
+        entry.mutedByDnd = false
+        syncPageAudio(entry, store.get('globalMuteAll') === true)
         guest.once('destroyed', () => { if (entry.guest === guest) entry.guest = null })
         guest.on('context-menu', (_ev, params) => showEditMenu(win, guest, params))
     })

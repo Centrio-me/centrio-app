@@ -9,6 +9,7 @@ module.exports = {
         remove: 'Убрать из списка',
         of: '{a} из {b}', perSecond: '/с',
         failed: 'Не удалось скачать', cancelled: 'Отменено',
+        paused: 'Приостановлено',
         u0: 'Б', u1: 'КБ', u2: 'МБ', u3: 'ГБ',
     },
     en: {
@@ -19,6 +20,7 @@ module.exports = {
         remove: 'Remove from the list',
         of: '{a} of {b}', perSecond: '/s',
         failed: 'Download failed', cancelled: 'Cancelled',
+        paused: 'Paused',
         u0: 'B', u1: 'KB', u2: 'MB', u3: 'GB',
     },
 }

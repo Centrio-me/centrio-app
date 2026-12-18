@@ -1343,6 +1343,8 @@ function registerWindowIpc({ getMainWindow, isQuittingRef }) {
             console.error('pdf viewer error:', error)
         }
 
+        // A remote document can fail after the user has locked Centrio.
+        if (require('../services/lockState').isLocked()) return
         try {
             // DEBUG (2026-08-24, "Яндекс сам открывает браузер" — see
             // matching comments in registerAppEvents.js's

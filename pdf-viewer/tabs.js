@@ -13,6 +13,7 @@ function render(state) {
     node.className = 'tab' + (tab.id === state.active ? ' on' : '')
     node.setAttribute('role', 'tab')
     node.setAttribute('aria-selected', String(tab.id === state.active))
+    node.tabIndex = 0
     node.title = tab.title
     const mark = document.createElement('span')
     mark.className = 'mark'
@@ -28,7 +29,13 @@ function render(state) {
     close.innerHTML = CLOSE_SVG
     close.addEventListener('click', (e) => { e.stopPropagation(); window.centrioPdfTabs.close(tab.id) })
     node.append(mark, name, close)
-    node.addEventListener('mousedown', (e) => { if (e.button === 0) window.centrioPdfTabs.activate(tab.id); if (e.button === 1) { e.preventDefault(); window.centrioPdfTabs.close(tab.id) } })
+    node.addEventListener('click', () => window.centrioPdfTabs.activate(tab.id))
+    node.addEventListener('keydown', (event) => {
+      if (event.target !== node || !['Enter', ' '].includes(event.key)) return
+      event.preventDefault()
+      window.centrioPdfTabs.activate(tab.id)
+    })
+    node.addEventListener('mousedown', (e) => { if (e.button === 1) { e.preventDefault(); window.centrioPdfTabs.close(tab.id) } })
     strip.append(node)
   }
   const plus = document.createElement('button')

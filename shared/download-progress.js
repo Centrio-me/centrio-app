@@ -4,6 +4,25 @@
 
 const fill = (template, values) => String(template || '').replace(/\{(\w+)\}/g, (_, key) => (key in values ? String(values[key]) : ''))
 const clamp01 = (n) => Math.min(1, Math.max(0, n))
+const MAX_SAVED_DOWNLOADS = 200
+
+// An interrupted update can be resumed until Electron sends a final "done".
+function isLive(record) {
+    return record.state === 'progressing' || (record.state === 'interrupted' && record.endTime === null)
+}
+
+function trimHistory(records) {
+    let finished = 0
+    return records.filter(record => isLive(record) || ++finished <= MAX_SAVED_DOWNLOADS)
+}
+
+function restoreHistory(records) {
+    if (!Array.isArray(records)) return []
+    return trimHistory(records.filter(record => record && record.id).map(record => {
+        if (!isLive(record)) return record
+        return { ...record, state: 'interrupted', endTime: record.startTime || Date.now() }
+    }))
+}
 
 /** active: [{ name, received, total }] → { text, fraction|null } or null when nothing is coming down. */
 function progressView(active, strings) {
@@ -25,11 +44,11 @@ function applyUpdate(active, info) {
         next.set(info.id, { name: info.name || '', received: Number(info.received) || 0, total: Number(info.total) || 0 })
     } else if (info.state === 'progress') {
         const known = next.get(info.id)
-        if (known) next.set(info.id, { ...known, received: Number(info.received) || 0, total: Number(info.total) || known.total })
+        if (known) next.set(info.id, { name: info.name || known.name, received: Number(info.received) || 0, total: Number(info.total) || known.total })
     } else {
         next.delete(info.id)
     }
     return next
 }
 
-module.exports = { progressView, applyUpdate }
+module.exports = { progressView, applyUpdate, isLive, trimHistory, restoreHistory }

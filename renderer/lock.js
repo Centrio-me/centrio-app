@@ -534,6 +534,7 @@ function createLockApi({
         if (!lockScreen || !lockInput) return
 
         document.body.classList.add('startup-locked')
+        document.dispatchEvent(new CustomEvent('close-all-popups'))
         lockScreen.style.display = 'flex'
         lockInput.value = ''
         updateLockDots('')

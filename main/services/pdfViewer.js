@@ -10,6 +10,7 @@ const { BrowserWindow, WebContentsView, app, ipcMain, dialog, net, shell } = req
 const path = require('path')
 const fs = require('fs')
 const store = require('./store')
+const lockState = require('./lockState')
 const { isPdfDownload, isPdfUrl } = require('../../shared/pdf-detect')
 const { isWordDownload } = require('../../shared/doc-detect')
 const { saveChoices, saveKind } = require('../../shared/reader-save')
@@ -34,6 +35,36 @@ const viewers = new Map()
 // the one reader window: { win, bar: WebContentsView (the tab strip), tabs: entry[], active: entry }
 let reader = null
 let ipcReady = false
+
+// Keep the window and its unsaved overlays alive behind the PIN screen.
+lockState.onChange((locked) => {
+    if (!reader || reader.win.isDestroyed()) return
+    const { win } = reader
+    if (locked) {
+        reader.showOnUnlock = win.isVisible()
+        reader.wasMinimized = win.isMinimized()
+        win.hide()
+    } else if (reader.showOnUnlock || reader.wasMinimized) {
+        reader.showOnUnlock = false
+        win.showInactive()
+        if (reader.wasMinimized) win.minimize()
+        reader.wasMinimized = false
+    }
+})
+
+function showReader(current, focus = false) {
+    if (current !== reader || current.win.isDestroyed()) return
+    if (lockState.isLocked()) {
+        current.showOnUnlock = true
+        current.wasMinimized = false
+        return
+    }
+    if (!current.win.isVisible()) current.win.show()
+    if (focus) {
+        if (current.win.isMinimized()) current.win.restore()
+        current.win.focus()
+    }
+}
 
 function isEnabled() {
     return store.get('settings.pdfViewer', true) !== false
@@ -86,17 +117,18 @@ function registerIpc() {
     ipcMain.handle('pdfv:init', async (event) => {
         const entry = ownerWindow(event)
         if (!entry) return { ok: false, error: 'no window' }
+        const { source, title } = entry
         try {
-            const bytes = await readSource(entry.source)
-            return { ok: true, title: entry.title, bytes, canSaveCopy: !!entry.source.file || !!entry.source.url, canOpenOriginal: !!entry.source.original }
+            const bytes = await readSource(source)
+            return { ok: true, title, bytes, canSaveCopy: !!source.file || !!source.url, canOpenOriginal: !!source.original }
         } catch (err) {
-            return { ok: false, error: String((err && err.message) || err), title: entry.title }
+            return { ok: false, error: String((err && err.message) || err), title }
         }
     })
 
     ipcMain.handle('pdfv:save-as', async (event, bytes, suggestedName) => {
         const entry = ownerWindow(event)
-        if (!entry || !(bytes instanceof Uint8Array || Buffer.isBuffer(bytes))) return { ok: false }
+        if (!entry || lockState.isLocked() || !(bytes instanceof Uint8Array || Buffer.isBuffer(bytes))) return { ok: false }
         const base = path.basename(String(suggestedName || entry.title || 'document.pdf')).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
         const original = entry.source.original && fs.existsSync(entry.source.original) ? entry.source.original : ''
         const choices = saveChoices(base, !!original)
@@ -118,7 +150,7 @@ function registerIpc() {
 
     ipcMain.handle('pdfv:print', (event) => new Promise((resolve) => {
         const entry = ownerWindow(event)
-        if (!entry) return resolve({ ok: false })
+        if (!entry || lockState.isLocked()) return resolve({ ok: false })
         entry.view.webContents.print(printOptions(isDuplexOn(store.get(DUPLEX_KEY, false))), (success, reason) => resolve({ ok: success, reason }))
     }))
 
@@ -128,16 +160,18 @@ function registerIpc() {
 
     ipcMain.handle('pdfv:open-dialog', async (event) => {
         const entry = ownerWindow(event)
-        if (!entry) return { ok: false }
+        if (!entry || lockState.isLocked()) return { ok: false, canceled: true }
+        const dialogId = ++entry.dialogId
         const result = await dialog.showOpenDialog(entry.win, { properties: ['openFile'], filters: [{ name: 'PDF', extensions: ['pdf'] }] })
         if (result.canceled || !result.filePaths[0]) return { ok: false, canceled: true }
         try {
             const source = { file: result.filePaths[0] }
             const bytes = await readSource(source)
-            entry.source = source
-            entry.title = titleOf(source)
-            retitle(entry)
-            return { ok: true, title: entry.title, bytes }
+            // Only the renderer knows whether a newer drop superseded this read.
+            if (!entry.pendingDialog || dialogId > entry.pendingDialog.dialogId) {
+                entry.pendingDialog = { dialogId, source }
+            }
+            return { ok: true, title: titleOf(source), bytes, dialogId }
         } catch (err) {
             return { ok: false, error: String((err && err.message) || err) }
         }
@@ -147,7 +181,7 @@ function registerIpc() {
     ipcMain.handle('pdfv:open-original', async (event) => {
         const entry = ownerWindow(event)
         const original = entry && entry.source.original
-        if (!original || !/\.docx$/i.test(original) || !fs.existsSync(original)) return { ok: false }
+        if (lockState.isLocked() || !original || !/\.docx$/i.test(original) || !fs.existsSync(original)) return { ok: false }
         const error = await shell.openPath(original)
         return { ok: !error, error }
     })
@@ -159,9 +193,15 @@ function registerIpc() {
         if (entry && !entry.win.isDestroyed()) entry.win.close()
     })
 
-    ipcMain.on('pdfv:title', (event, title) => {
+    ipcMain.on('pdfv:title', (event, title, dropped, dialogId) => {
         const entry = ownerWindow(event)
         if (!entry) return
+        // A dropped PDF replaces the current tab, including any Word original.
+        if (dropped === true) replaceSource(entry, {})
+        else if (dialogId && entry.pendingDialog?.dialogId === dialogId) {
+            replaceSource(entry, entry.pendingDialog.source)
+            entry.pendingDialog = null
+        }
         entry.title = String(title || entry.title).slice(0, 200)
         retitle(entry)
     })
@@ -211,7 +251,7 @@ function activate(entry) {
     for (const e of reader.tabs) e.view.setVisible(e === entry)
     layout()
     if (!reader.win.isDestroyed()) reader.win.setTitle(entry.title)
-    if (!entry.view.webContents.isDestroyed()) entry.view.webContents.focus()
+    if (!lockState.isLocked() && !entry.view.webContents.isDestroyed()) entry.view.webContents.focus()
     pushTabs()
 }
 
@@ -237,13 +277,16 @@ function cycle(step) {
 }
 
 async function addFromDialog() {
-    if (!reader || reader.win.isDestroyed()) return
+    if (!reader || reader.win.isDestroyed() || lockState.isLocked()) return
     const result = await dialog.showOpenDialog(reader.win, { properties: ['openFile', 'multiSelections'], filters: [{ name: 'PDF', extensions: ['pdf'] }] })
     if (result.canceled) return
     for (const file of result.filePaths) openWindow({ file })
 }
 
 function createReaderWindow() {
+    const light = store.get('settings.theme') === 'light'
+    const backgroundColor = light ? '#e9eaf0' : '#111214'
+    const query = { theme: light ? 'light' : 'dark' }
     const win = new BrowserWindow({
         width: 1080,
         height: 860,
@@ -252,19 +295,20 @@ function createReaderWindow() {
         show: false,
         title: 'PDF',
         icon: path.join(__dirname, '..', '..', 'assets', 'logo.ico'),
-        backgroundColor: '#0b0a08',
+        backgroundColor,
         autoHideMenuBar: true,
         webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false }
     })
     win.setMenuBarVisibility(false)
     const bar = new WebContentsView({ webPreferences: { preload: TABS_PRELOAD, contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false } })
-    bar.setBackgroundColor('#131210')
+    bar.setBackgroundColor(backgroundColor)
     win.contentView.addChildView(bar)
     bar.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     bar.webContents.on('will-navigate', (e) => e.preventDefault())
     bar.webContents.on('did-finish-load', pushTabs)
-    bar.webContents.loadFile(TABS_PAGE).catch(() => {})
-    reader = { win, bar, tabs: [], active: null }
+    bar.webContents.loadFile(TABS_PAGE, { query }).catch(() => {})
+    reader = { win, bar, tabs: [], active: null, query, backgroundColor, showOnUnlock: false }
+    win.on('show', () => { if (lockState.isLocked()) win.hide() })
     win.on('resize', layout)
     win.on('page-title-updated', (e) => e.preventDefault())
     win.once('closed', () => {
@@ -287,8 +331,8 @@ function openWindow(source) {
     if (current.tabs.length >= MAX_TABS) closeTab(current.tabs[0])
     const title = titleOf(source)
     const view = new WebContentsView({ webPreferences: VIEW_PREFERENCES })
-    view.setBackgroundColor('#0b0a08')
-    const entry = { win: current.win, view, source, title }
+    view.setBackgroundColor(current.backgroundColor)
+    const entry = { win: current.win, view, source, title, dialogId: 0 }
     current.tabs.push(entry)
     viewers.set(view.webContents.id, entry)
     current.win.contentView.addChildView(view)
@@ -302,8 +346,8 @@ function openWindow(source) {
         else if (key === 't') { event.preventDefault(); addFromDialog() }
         else if (key === 'tab') { event.preventDefault(); cycle(input.shift ? -1 : 1) }
     })
-    view.webContents.once('did-finish-load', () => { if (!current.win.isDestroyed() && !current.win.isVisible()) current.win.show() })
-    view.webContents.loadFile(PAGE).catch(() => {})
+    view.webContents.once('did-finish-load', () => showReader(current))
+    view.webContents.loadFile(PAGE, { query: current.query }).catch(() => {})
     activate(entry)
     return entry
 }
@@ -378,7 +422,7 @@ async function convertAndOpen(docxPath, name) {
         return openWindow({ file: pdfPath, name, original: docxPath })
     } catch (err) {
         try { console.warn('[reader] Word file not shown, opening it outside:', err && err.message) } catch {}
-        shell.openPath(docxPath).catch(() => {})
+        if (!lockState.isLocked()) shell.openPath(docxPath).catch(() => {})
         return null
     }
 }
@@ -395,7 +439,7 @@ async function openImage(imagePath, name) {
         return openWindow({ file: pdfPath, name: base + '.pdf' })
     } catch (err) {
         try { console.warn('[reader] picture not shown, opening it outside:', err && err.message) } catch {}
-        shell.openPath(imagePath).catch(() => {})
+        if (!lockState.isLocked()) shell.openPath(imagePath).catch(() => {})
         return null
     }
 }
@@ -403,6 +447,12 @@ async function openImage(imagePath, name) {
 // A file taken out of a conversation («Все мессенджеры»): opened in the reader without a dialog and without an entry in the
 // downloads list. Clicking the same file again brings its window forward instead of opening another one (Oleg, 2026-11-22).
 const openedByHash = new Map()
+function replaceSource(entry, source) {
+    for (const [hash, known] of openedByHash) {
+        if (known === entry) openedByHash.delete(hash)
+    }
+    entry.source = source
+}
 async function openBytes(bytes, name) {
     const { readerKindForName } = require('../../shared/reader-kind')
     const kind = readerKindForName(name)
@@ -411,8 +461,7 @@ async function openBytes(bytes, name) {
     const known = openedByHash.get(hash)
     if (isLiveTab(known)) {
         activate(known)
-        if (known.win.isMinimized()) known.win.restore()
-        known.win.focus()
+        showReader(reader, true)
         return kind
     }
     const savePath = tempPathFor(name)
