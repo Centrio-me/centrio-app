@@ -106,7 +106,7 @@ function bindPasswordsUi({ store, state, invokeIpc, openRightPanel, closeRightPa
         noteEl.className = `pm-note${flash && flash.kind === 'err' ? ' pm-note-err' : ''}`
     }
 
-    const activeMessenger = () => (!state.splitInboxPrimary && state.activeTabId
+    const activeMessenger = () => (!state.splitInboxPrimary && !state.splitPrimaryTool && state.activeTabId
         ? state.activeMessengers.find((m) => m.id === state.activeTabId) || null : null)
 
     // ── data ─────────────────────────────────────────────────────────────────────────────────────────────

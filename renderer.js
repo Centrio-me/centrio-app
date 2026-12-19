@@ -81,6 +81,19 @@ const { bindSettingsUi } = require('./renderer/settings-bind')
 const { bindLockUi } = require('./renderer/lock-bind')
 const { bindCloudUi } = require('./renderer/cloud-bind')
 const { bindOnboardingScreen } = require('./renderer/onboarding-auth')
+if (localStorage.getItem('centrio.ui.generation') !== 'classic') document.documentElement.dataset.studio = '4'
+window.electronAPI?.getAppVersion?.().then(version => {
+    if (!String(version).includes('-preview.')) return
+    document.documentElement.dataset.previewBuild = 'true'
+    for (const id of ['onbOauthTelegramBtn','onbRegTelegramBtn','oauthTelegramBtn']) {
+        const note = document.createElement('p')
+        note.className = 'preview-login-note'
+        note.textContent = getCurrentLanguage() === 'ru'
+            ? 'В Preview можно войти по почте или через Telegram. Вход через Google и Яндекс открывает основную версию.'
+            : 'Use email or Telegram for Preview. Google and Yandex sign-in opens the stable app.'
+        document.getElementById(id)?.after(note)
+    }
+}).catch(console.warn)
 const { createMilestones, reachMilestone } = require('./renderer/milestones')
 let appHintsRef = null
 let milestonesRef = null
@@ -4649,6 +4662,11 @@ function applyTabZoom(level) {
     // ── Восстанавливаем сплит-режим если был открыт при закрытии ──
     if (initialExtState.split === true && hasEffectivePro()) splitApi.restoreSaved()
     splitApi.renderPinnedPresets()
+
+    require('./renderer/studio').bindStudio({
+        state, splitApi, store, switchTab, contentArea, hasEffectivePro, requirePro,
+        onExtensionToggle, getCurrentLanguage
+    })
 
     // Обновляем уведомления после полной загрузки (на случай если при init токена ещё не было)
     // the account (plan, team) asked again from the server, and everything that depends on it put right

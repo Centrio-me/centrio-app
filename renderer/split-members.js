@@ -16,6 +16,7 @@ function placeTools(state) {
     const slots = new Map()
     if (!state.splitMode) return slots
     if (state.splitInboxPrimary) slots.set('inbox', 0)
+    else if (keys.includes(state.splitPrimaryTool)) slots.set(state.splitPrimaryTool, 0)
     const ids = state.splitLayout === '2col' ? [null, state.splitTabId] : state.splitZoneIds
     ids.forEach((id, i) => {
         const key = toolKey(id)

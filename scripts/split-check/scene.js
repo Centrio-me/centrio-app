@@ -1,3 +1,4 @@
+/* global document, window, MouseEvent, getComputedStyle, DataTransfer, DragEvent */
 const { createSplitApi } = require('../../renderer/split')
 const { createAllInbox } = require('../../renderer/all-inbox/all-inbox')
 const { createNotesWindow } = require('../../renderer/notes-window')
@@ -280,6 +281,124 @@ window.splitCheck = (async () => {
     check(s.restoreSaved() && s.tools.has('notes'), 'restore columns')
     s.exitSplitMode()
     check(!document.querySelector('.split-tool'), 'tools left on screen')
+
+    document.documentElement.dataset.theme = 'embedded'
+    localStorage.removeItem('centrio.ui.generation')
+    let activated = false
+    require('../../renderer/studio').bindStudio({
+        state,
+        splitApi: s,
+        store,
+        contentArea,
+        switchTab: (id) => {
+            state.activeTabId = id
+        },
+        getCurrentLanguage: () => 'ru',
+        hasEffectivePro: () => true,
+        onExtensionToggle: () => {
+            activated = true
+        },
+        requirePro: () => {
+            throw Error('wrong gate')
+        }
+    })
+    const work = '#studioNav button:nth-child(2)'
+    click(work)
+    click('#studioPopup > button')
+    check(activated && state.studioMode === 'duo', 'duo')
+    await waitFor('#notesList > :first-child')
+    click('#notesList > :first-child')
+    click('#studioSplit')
+    click('[data-st-mode=stack]')
+    check(state.studioMode === 'stack' && visible(byId('notesEditView')), 'stack editor lost')
+    check(s.tools.has('todos'), 'missing tasks')
+    click('.st-heading button')
+    click('.split-tool[data-tool=notes] .st-expand')
+    check(document.querySelector('.split-tool.st-max').offsetWidth >= contentArea.offsetWidth - 1, 'maximize')
+    click('.st-max .st-expand')
+    check(!document.querySelector('.st-max'), 'restore')
+    await Promise.resolve()
+    click('.split-tool[data-tool=inbox] .split-tool-change')
+    click('[data-member="centrio:split:todos"]')
+    check(state.splitOrder[0] === 2, 'reorder')
+    check(s.tools.has('inbox') && visible(byId('notesEditView')), 'swap lost content')
+    click('#studioSplit')
+    click('.st-actions button:nth-child(2)')
+    byId('studioPopup').querySelector('input').value = 'My work'
+    click('#studioPopup form button')
+    const savedWork = s.getPresets().at(-1)
+    check(savedWork.studio.order[0] === 2, 'preset lost order')
+    click('.st-heading button')
+    click('#studioNav button:nth-child(3)')
+    check(state.studioMode === 'quad' && s.tools.has('passwords'), 'overview')
+    click('#studioChoice button:nth-of-type(2)')
+    check(!visible(byId('studioNav')) && s.tools.has('todos'), 'classic')
+    click('#studioChoice button:nth-of-type(1)')
+    check(visible(byId('studioNav')) && s.tools.has('notes'), 'modern')
+    s.exitSplitMode()
+    s.applyPreset(savedWork.id)
+    check(state.splitOrder?.[0] === 2 && state.studioMode === 'stack', 'preset restore')
+    click('#studioNav button:first-child')
+    check(!state.splitMode && inbox.isOpen(), 'back to chats')
+    click(work)
+    check(state.studioMode === 'stack', 'workspace forgotten')
+    click('#studioSplit')
+    click('[data-st-mode=duo]')
+    click('.st-heading button')
+    click('.split-tool[data-tool=todos] .split-tool-change')
+    click('[data-member="tg"]')
+    check(visible(document.querySelector('.st-webbar')) && visible(view), 'webview missing')
+    click('.st-webbar .st-expand')
+    check(view.classList.contains('st-max'), 'webview zoom')
+    click('.st-webbar .st-expand')
+    click('#studioNav button:first-child')
+    check(!view.classList.contains('st-web'), 'webview size leaked')
+    click(work)
+    click('.st-webbar button:first-child')
+    click('[data-member="centrio:split:inbox"]')
+    await waitFor('#notesList > :first-child')
+    click('#notesList > :first-child')
+    const dt = new DataTransfer()
+    const bounds = contentArea.getBoundingClientRect()
+    const drag = (el, type) =>
+        el.dispatchEvent(
+            new DragEvent(type, {
+                bubbles: true,
+                cancelable: true,
+                dataTransfer: dt,
+                clientX: bounds.left + bounds.width * 0.98,
+                clientY: bounds.top + bounds.height * 0.5
+            })
+        )
+    drag(document.querySelector('.st-shelf [data-st-member="centrio:split:todos"]'), 'dragstart')
+    drag(document.querySelector('.st-drop'), 'dragover')
+    drag(document.querySelector('.st-drop'), 'drop')
+    check(state.studioMode === 'stack' && s.tools.has('todos'), 'drop edge')
+    click('.st-undo')
+    check(state.studioMode === 'duo' && !s.tools.has('todos'), 'undo')
+    window.studioFixture = {
+        s,
+        state,
+        click,
+        openChat() {
+            const read = view.executeJavaScript
+            view.executeJavaScript = async (code) => {
+                const list = await read(code)
+                return Object.assign(list, {
+                    title: 'Дизайн продукта',
+                    subtitle: 'в сети',
+                    canWrite: true,
+                    messages: [
+                        { id: '1', text: 'Привет! Макеты готовы. Когда сможем посмотреть?', time: '14:21' },
+                        { id: '2', out: true, text: 'Давай в пятницу в 11:00. Позову команду.', time: '14:23' },
+                        { id: '3', text: 'Отлично, тогда подготовлю ещё и мобильную версию.', time: '14:25' },
+                        { id: '4', out: true, text: 'Спасибо! Встречу добавил.', time: '14:32' }
+                    ]
+                })
+            }
+            click('.ai-row[data-id]')
+        }
+    }
 
     return true
 })()

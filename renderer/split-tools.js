@@ -92,7 +92,7 @@ function createSplitTools({ state, contentArea, focus, choose, remove }) {
         // A preset can replace a standalone inbox, including a chat covering the whole window.
         if (state.splitMode && !slots.has('inbox') && bindings.inbox?.isOpen()) bindings.inbox.close()
         contentArea.classList.toggle('split-has-inbox', slots.has('inbox'))
-        contentArea.classList.toggle('split-inbox-first', slots.get('inbox') === 0)
+        contentArea.classList.toggle('split-inbox-first', slots.get('inbox') === 0 || !!state.splitPrimaryTool)
         for (const [key, index] of slots) {
             const r = rects[index]
             if (!r || !bindings[key]) continue
@@ -208,4 +208,4 @@ function bindPanels(bind, { rightPanelButtons, rightPanelSections, closeRightPan
     })
 }
 
-module.exports = { createSplitTools }
+module.exports = { createSplitTools, icon, label }

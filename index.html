@@ -57,6 +57,7 @@
     <link rel="stylesheet" href="./styles-vpn-v2.css">
     <link rel="stylesheet" href="./styles-spellcheck.css">
     <link rel="stylesheet" href="./styles-split-tools.css">
+    <link rel="stylesheet" href="./styles-studio.css">
 </head>
 <body>
 
@@ -1241,6 +1242,15 @@
         <section class="cl-main" id="clMain" tabindex="-1"></section>
     </div>
     <div class="changelog-popup-body changelog-source" hidden aria-hidden="true">
+        <div class="changelog-entry" data-date="2026-12-19" data-hl="layout|Новый вид|Вернуться к классическому можно в настройках внешнего вида; layout|Сплит|Открывайте чаты и инструменты рядом и меняйте их местами">
+            <div class="changelog-version">v4.0.0-preview.1</div>
+            <ul class="changelog-list">
+                <li>Добавлено В верхней панели появились «Чаты», «Работа» и «Обзор». Теперь можно быстро переключаться между перепиской и рабочей раскладкой.</li>
+                <li>Добавлено В сплите можно открыть все чаты, заметки, задачи и пароли. Достаточно одного подключённого мессенджера.</li>
+                <li>Улучшено Перетащите панель за заголовок, чтобы поменять её местами с соседней. Любую панель можно развернуть, а затем вернуться к прежней раскладке.</li>
+                <li>Улучшено Обновили внешний вид приложения. Если вам привычнее прежний интерфейс, выберите «Классический» в настройках внешнего вида.</li>
+            </ul>
+        </div>
         <div class="changelog-entry" data-date="2026-12-19" data-hl="shield|Точнее пинг|Измеряем задержку по нескольким ответам уже после подключения; shield|Стабильнее связь|При сбое общей проверки Centrio проверяет связь с вашего устройства">
             <div class="changelog-version">v3.18.1</div>
             <ul class="changelog-list">
@@ -3174,6 +3184,7 @@
                 </div>
 
                 <div class="settings-section" id="section-appearance">
+                    <div id="studioChoice" class="settings-group"></div>
                     <div class="settings-group">
                         <div class="settings-group-title" data-i18n="settings.theme"></div>
                         <div class="theme-picker">

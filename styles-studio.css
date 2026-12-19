@@ -1,0 +1,327 @@
+/* Centrio 4.0. All layout overrides are reversible without rebuilding the webviews. */
+html:not([data-studio]) :is(.st-nav,.st-top,.st-shelf,.st-popup,.st-drop),
+html[data-preview-build] :is(#onbOauthGoogleBtn,#onbOauthYandexBtn,#onbRegGoogleBtn,#onbRegYandexBtn,#oauthGoogleBtn,#oauthYandexBtn),
+.st-popup[hidden],.st-drop[hidden],.st-button[hidden] {display:none!important}
+.preview-login-note {font-size:12px;line-height:1.45;text-align:center;color:var(--text-secondary);margin:0 auto;max-width:370px;grid-column:1/-1}
+html[data-preview-build] :is(.oauth-buttons,.la-oauth):has(.preview-login-note) {flex-wrap:wrap}
+html[data-studio] {
+    --st-bg:var(--sidebar-bg);
+    --st-paper:var(--bg-secondary);
+    --st-control:var(--bg-tertiary);
+    --st-divider:var(--border);
+    --st-ink:color-mix(in srgb,var(--accent) 72%,var(--text-primary));
+    --st-tint:color-mix(in srgb,var(--accent) 16%,var(--st-paper));
+    --st-round:17px;
+    --st-head:48px;
+    --st-font:'Geist','Inter','Segoe UI',sans-serif;
+}
+html[data-studio]:is([data-theme=dark],[data-theme=embedded],:not([data-theme])) {
+    --st-bg:#101115;--st-paper:#1b1c23;--st-control:#25262f;--st-divider:#ffffff14;
+    --bg-primary:#16171e;--bg-secondary:#1b1c23;--bg-tertiary:#25262f;--bg-hover:#ffffff0b;
+    --text-primary:#f5f5fc;--text-secondary:#b3b4ca;--text-muted:#9899af;
+    --border:var(--st-divider);--border-light:#ffffff21;--sidebar-bg:var(--st-bg);--titlebar-bg:var(--st-bg);
+}
+html[data-studio][data-theme=light] {
+    --st-bg:#f0f1f7;--st-paper:#fff;--st-control:#f3f4f9;--st-divider:#19173718;
+    --bg-primary:#f8f9fd;--bg-secondary:white;--bg-tertiary:#f2f3f8;
+    --text-primary:#1d1b32;--text-secondary:#555971;--text-muted:#686d84;
+    --st-ink:color-mix(in srgb,var(--accent) 76%,black);--border:var(--st-divider);
+}
+html[data-studio]:is([data-theme=dark],[data-theme=embedded],[data-theme=light]):not([data-accent]) {--accent:#7762e8;--accent-dim:#8266ee29}
+html[data-studio] :is(body,button,input,textarea,select,.app-name) {font-family:var(--st-font)}
+html[data-studio] :is(.titlebar,.main-container,#activityBar,.statusbar) {background:var(--st-bg)!important;border-color:transparent!important}
+html[data-studio] .titlebar {height:59px!important;gap:6px;padding:0 10px 0 7px}
+html[data-studio] .titlebar-left {padding-left:15px;gap:9px}
+html[data-studio] .titlebar-left .app-logo {height:27px!important;max-height:none;object-fit:contain}
+html[data-studio] .titlebar-left .app-name {font-size:21px!important;letter-spacing:-1px;font-weight:700;color:var(--text-primary)}
+html[data-studio] .titlebar-active-tab {max-width:140px}
+html[data-studio] #tabsBar {min-width:0;flex-shrink:1}
+html[data-studio] .titlebar .window-btn {border-radius:9px;width:32px;height:32px}
+html[data-studio] .titlebar-right {display:flex;align-items:center;gap:2px;min-width:0}
+html[data-studio] :is(#splitBtn,#tqmSplitDivider) {display:none!important}
+.st-nav,.st-top,.st-shelf,.st-line,.st-actions,.st-heading {display:flex;align-items:center;gap:4px;min-width:0}
+.st-nav,.st-top,.st-popup,.st-button {-webkit-app-region:no-drag}
+.st-nav {flex:none;margin-inline:auto}
+.st-top {flex:none;gap:8px}
+.st-button {
+    display:inline-flex;align-items:center;justify-content:center;gap:8px;cursor:pointer;min-width:0;
+    height:34px;padding:0 12px;border:1px solid transparent;border-radius:10px;white-space:nowrap;
+    background:transparent;font:500 13px/1.2 'Geist','Inter',sans-serif;color:var(--text-secondary);
+    transition:background .12s,border-color .12s,color .12s
+}
+.st-button svg {flex:none;width:18px;height:18px}
+.st-button span {min-width:0;overflow:hidden;text-overflow:ellipsis}
+.st-button:not(:has(span)) {width:34px;padding:0;flex:none}
+.st-button:hover {background:var(--bg-tertiary);color:var(--text-primary)}
+.st-button[aria-pressed=true] {background:var(--st-tint,var(--accent-dim));border-color:color-mix(in srgb,var(--accent) 32%,transparent);color:var(--st-ink,var(--accent))}
+.st-button:focus-visible {outline:2px solid var(--accent);outline-offset:-2px}
+#studioChoice {padding:16px;flex-wrap:wrap;gap:8px;display:flex;align-items:center}
+#studioChoice h3 {font-size:15px;letter-spacing:-.3px;margin:0 auto 0 0}
+#studioChoice button {border:1px solid var(--border);height:40px}
+#studioChoice button[aria-pressed=true] {border-color:var(--accent)}
+#studioSplit {background:var(--st-control);border-color:var(--st-divider);color:var(--text-primary);font-weight:600}
+#studioSplit svg:last-child {width:14px;color:var(--text-secondary)}
+html[data-studio] .titlebar-drag {flex:0 1 32px}
+html[data-studio] #activityBar:not(.sidebar-expanded) {width:clamp(62px,5vw,74px)!important;gap:6px;padding-top:6px}
+html[data-studio] #activityBar:not(.sidebar-expanded) .activity-btn,.st-shelf .st-button {width:42px;height:42px;border-radius:13px}
+html[data-studio] #activityBar:not(.sidebar-expanded) .activity-btn.active,.st-shelf .active {color:var(--st-ink);background:var(--st-tint)}
+html[data-studio] #activityBar .messenger-item {border-radius:13px}
+html[data-studio] #addMessengerBtn {order:1}
+html[data-studio] #activityBar .activity-top {gap:6px}
+html[data-studio] #activityBar .activity-bottom {gap:3px}
+html[data-studio] #activityBar .messenger-list {min-height:44px}
+.st-shelf {flex-direction:column;border-top:1px solid var(--st-divider);padding-top:6px;gap:3px}
+.st-shelf .st-button {flex:none;position:relative}
+.st-shelf [data-st-member] svg {height:20px;width:20px}
+.st-shelf .active:after {content:"";position:absolute;bottom:5px;right:5px;width:5px;height:5px;border-radius:50%;background:var(--st-ink)}
+#activityBar.sidebar-expanded .st-shelf {flex-direction:row;flex-wrap:wrap;justify-content:center}
+html[data-studio] #rightActivityBar {
+    position:absolute!important;right:10px;top:6px;bottom:auto;height:auto;max-height:calc(100% - 24px);
+    overflow-y:auto;z-index:500;box-shadow:0 12px 40px #0003;border:1px solid var(--st-divider);
+    border-radius:17px;background:var(--st-paper)!important;width:58px
+}
+html[data-studio]:not(.st-extra) #rightActivityBar {visibility:hidden;pointer-events:none}
+html[data-studio] #rightPanel {margin-right:8px;border:1px solid var(--st-divider);border-radius:var(--st-round);background:var(--st-paper)}
+html[data-studio] .content-area {--pane-r:var(--st-round);--split-gap:5px;margin:0 12px 0 0!important;border-radius:var(--pane-r);background:var(--st-bg)!important;box-shadow:none!important}
+html[data-studio] .content-area:not(.split-active) .tabs-content {border-radius:var(--pane-r);overflow:hidden;background:var(--bg-primary)}
+html[data-studio] .statusbar {padding-inline:18px;color:var(--text-secondary)}
+.st-popup {
+    position:fixed;z-index:11000;background:var(--st-paper);border:1px solid var(--st-divider);border-radius:20px;
+    box-shadow:0 20px 55px #0003,0 2px 6px #0001;padding:14px 16px 16px;width:min(406px,calc(100vw - 20px));
+    max-height:calc(100vh - 76px);overflow:auto;scrollbar-width:thin;color:var(--text-primary);
+}
+.st-heading {justify-content:space-between;font-size:17px;letter-spacing:-.4px;font-weight:650;padding-left:6px;margin-bottom:10px}
+.st-tiles {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:7px}
+.st-tiles .st-button {height:81px;font-size:12px;padding:6px;gap:3px;flex-direction:column;border-color:var(--st-divider)}
+.st-tiles .st-button svg {width:45px;height:45px;stroke-width:1;fill:color-mix(in srgb,currentColor 10%,transparent)}
+.st-tiles .st-button[aria-pressed=true] {border-color:var(--st-ink)}
+.st-caption,.st-hint {font-size:12px;color:var(--text-secondary);line-height:1.5}
+.st-caption {border-bottom:1px solid var(--st-divider);margin:14px 0 5px;padding:0 8px 8px}
+.st-line {height:42px}
+.st-line .st-button:has(span),.st-popup>.st-button {justify-content:flex-start;flex:1;color:var(--text-primary);gap:10px}
+.st-popup>.st-button {width:100%;margin-top:5px;height:36px}
+.st-popup>.st-button svg:nth-child(3) {margin-left:auto;color:var(--st-ink)}
+.st-line .st-button svg {color:var(--text-secondary);width:16px}
+.st-line small {color:var(--text-secondary);min-width:24px;text-align:right}
+.st-name {flex:2;min-width:0;font-size:13px;background:var(--st-control);border:1px solid var(--border);color:var(--text-primary);height:36px;padding:0 12px;border-radius:10px}
+.st-hint {padding:14px 8px;border-top:1px solid var(--st-divider);margin-top:6px}
+.st-actions {gap:9px}
+.st-actions button {flex:1;padding:0 5px;background:var(--st-control);color:var(--text-primary);height:41px;font-weight:600}
+.st-actions button:last-child {background:var(--accent);color:white}
+.st-actions button:hover {filter:brightness(1.08)}
+html[data-studio] .split-tool {
+    border:4px solid var(--st-bg);border-radius:calc(var(--pane-r) + 4px);outline:1px solid var(--st-divider);
+    outline-offset:-5px;background:var(--st-paper);box-shadow:none
+}
+html[data-studio] .split-tool:focus-within {outline-color:color-mix(in srgb,var(--accent) 25%,var(--st-divider))}
+html[data-studio] .split-zone-tile {border-radius:var(--st-round);border:none;box-shadow:none}
+html[data-studio] .split-zone-placeholder {border:1px dashed var(--border-light);border-radius:var(--st-round);background:var(--st-paper)}
+html[data-studio] .split-tool-bar {cursor:grab;height:var(--st-head);min-height:var(--st-head);padding:4px 10px;gap:3px;border-color:var(--st-divider)}
+html[data-studio] .split-tool-bar .split-tool-change {font-size:15px;letter-spacing:-.3px;font-weight:650;margin-right:auto}
+html[data-studio] .split-tool-bar .split-tool-change svg:first-child {color:var(--st-ink)}
+html[data-studio] .split-tool-bar :is(.split-tool-close,.st-expand) {color:var(--text-secondary);padding:0;width:30px;height:30px;justify-content:center;flex:none}
+html[data-studio] .split-tool-bar .app-notif-header-actions {margin-left:0}
+html[data-studio] .split-tool-bar .app-notif-header-actions:has(+.st-expand) {flex-shrink:0}
+html[data-studio] .st-webbar {position:absolute;z-index:5;max-height:var(--st-head);background:var(--st-paper);border-radius:var(--pane-r) var(--pane-r) 0 0;border:4px solid var(--st-bg);border-bottom:0}
+html[data-studio] .st-webbar button:first-child {margin-right:auto;min-width:0}
+html[data-studio] .content-area webview.st-web {
+    margin-top:var(--st-head)!important;height:calc(var(--st-height) - var(--st-head) - 4px)!important;
+    border-radius:0 0 var(--pane-r) var(--pane-r)!important;border-inline:4px solid var(--st-bg)
+}
+html.st-zoom :is(.split-handle,.split-zones,.split-tool:not(.st-max),.st-webbar:not(.st-max),webview.st-web:not(.st-max)) {visibility:hidden!important;pointer-events:none!important}
+html.st-zoom .content-area :is(.st-webbar,.split-tool,webview).st-max {left:0!important;top:0!important;width:100%!important;height:100%!important}
+html.st-zoom .content-area webview.st-web.st-max {height:calc(100% - var(--st-head))!important}
+.st-drop {position:absolute;inset:0;pointer-events:auto;z-index:700}
+.st-target {position:absolute;background:color-mix(in srgb,var(--accent) 28%,transparent);backdrop-filter:blur(9px);border:2px solid var(--accent);border-radius:var(--pane-r);display:grid;place-items:center;font-size:16px;font-weight:650;color:var(--text-primary);pointer-events:none}
+html[data-studio] :is(.all-inbox-panel,.aic-head,.split-tool-body,.right-panel-section,.notes-window-dialog,.notes-panel,.notes-list-view) {background:var(--st-paper)!important}
+html[data-studio] .ai-tools {padding:0 14px;gap:10px}
+html[data-studio] .ai-search-box {background:var(--st-control);border:1px solid var(--st-divider);min-height:38px;border-radius:11px}
+html[data-studio] .ai-search-box input {background:none;box-shadow:none;font-size:13px}
+html[data-studio] .ai-filters {display:flex;flex-wrap:nowrap;gap:5px;max-width:100%;overflow:auto;scrollbar-width:thin;padding-block:4px}
+html[data-studio] :is(.ai-filters button,.todos-tab) {border:0;border-radius:99px;background:var(--st-control);font-weight:500;min-height:28px;padding:4px 10px;font-size:12px;flex-shrink:0}
+html[data-studio] :is(.ai-filters .is-on,.todos-tab.active,.settings-nav-item.active) {background:var(--st-tint)!important;color:var(--st-ink)!important}
+html[data-studio] .ai-row {min-height:66px;border-radius:14px;padding:10px;gap:11px}
+html[data-studio] .ai-row.is-active {background:color-mix(in srgb,var(--accent) 23%,var(--st-paper))}
+html[data-studio] .ai-ava {width:44px;height:44px;flex:0 0 44px}
+html[data-studio] .ai-name {font-size:14px;letter-spacing:-.2px;font-weight:620}
+html[data-studio] .ai-preview {font-size:13px;color:var(--text-secondary)}
+html[data-studio] .aic {
+    --in-bg:var(--st-control);--in-fg:var(--text-primary);--in-meta:var(--text-secondary);
+    --out-bg:color-mix(in srgb,var(--accent) 89%,#393068);--out-fg:white;--out-meta:#fffd;
+    background:var(--bg-primary)!important;box-shadow:none
+}
+html[data-studio] .aic-head {height:64px;flex:none;padding:10px 16px}
+html[data-studio] .aic-title {font-size:15px;letter-spacing:-.28px}
+html[data-studio] .aic-list {padding-inline:20px}
+html[data-studio] .aic-row.is-last {margin-bottom:10px}
+html[data-studio] .aic-row .aic-bubble:not(.is-jumbo,.is-sticker) {border-radius:16px 16px 16px 5px}
+html[data-studio] .aic-row.is-out .aic-bubble:not(.is-jumbo,.is-sticker) {border-radius:16px 16px 5px 16px}
+html[data-studio] .aic-bubble:not(:has(.aic-photo),.is-sticker,.is-jumbo) {padding:10px 14px}
+html[data-studio] .aic-row.is-last .aic-bubble:before {display:none}
+html[data-studio] .aic-text {font-size:14px;line-height:1.55}
+html[data-studio] .aic-compose {padding:10px 16px 16px;background:none}
+html[data-studio] .aic-line {padding:4px 10px 4px 5px;border-radius:17px;border:1px solid var(--st-divider);background:var(--st-control)}
+html[data-studio] .aic-bar {box-shadow:none;background:none;border:0}
+html[data-studio] .aic-send {border-radius:12px}
+@container split-pane (width >= 720px) {
+    html[data-studio] .split-tool-body:has(> .aic:not([hidden])) > .all-inbox-panel {width:clamp(265px,32cqi,348px)!important}
+    html[data-studio] .split-tool[data-tool=inbox]:has(.aic:not([hidden])) > .split-tool-bar {
+        position:absolute;top:0;left:0;z-index:6;width:clamp(265px,32cqi,348px);
+        height:64px;background:var(--st-paper);border-bottom:none;border-right:1px solid var(--st-divider)
+    }
+    html[data-studio] .split-tool[data-tool=inbox]:has(.aic:not([hidden])) .ai-tools {margin-top:64px}
+    html[data-studio] .split-tool[data-tool=inbox] .split-tool-change {font-size:19px;letter-spacing:-.65px}
+    html[data-studio] .split-tool[data-tool=inbox] .split-tool-change svg:first-child {display:none}
+}
+html[data-studio] :is(.notes-search-input,.todo-add-input,.app-notif-search input,.pm-search,.notes-edit-title-input) {
+    border-radius:11px;border-color:var(--st-divider);background:var(--st-control);font-family:var(--st-font)
+}
+html[data-studio] .split-tool .notes-window .notes-panel #notesEditView {padding:12px 16px 8px}
+html[data-studio] .notes-edit-header {padding:4px 0 12px;gap:4px}
+html[data-studio] #notesEditTitle {color:var(--text-primary);font-size:23px;font-weight:670;letter-spacing:-.9px;line-height:1.3;border:0;background:transparent}
+html[data-studio] .notes-panel :is(textarea,[contenteditable=true]) {font:400 14px/1.65 var(--st-font);color:var(--text-primary);border:none;background:none}
+html[data-studio] .todos-tabs {gap:6px;padding:4px 16px;scrollbar-width:thin}
+html[data-studio] .todo-add-form {padding-inline:16px}
+html[data-studio] .todo-add-input {min-height:38px;border:1px solid var(--st-divider);padding-inline:12px}
+html[data-studio] :is(.todo-item,.pm-item,.notes-item) {border-color:var(--st-divider);border-radius:11px}
+html[data-studio] :is(.modal-content,.modal-content.modal-settings,.notes-window-dialog,.cloud-modal-content,.onb-card,.vpn-panel,.split-layout-picker) {
+    background:var(--st-paper);border:1px solid var(--st-divider);border-radius:21px;box-shadow:0 28px 98px #0004,0 6px 24px #0001
+}
+html[data-studio] :is(.settings-sidebar,.settings-content,.settings-group,.onb-feature,.pm-gate,.modal-add-v2,.vpn-panel-actions) {border-color:var(--st-divider)}
+html[data-studio] .settings-sidebar {background:color-mix(in srgb,var(--st-paper) 55%,var(--st-bg))}
+html[data-studio] .settings-content {background:var(--st-paper)}
+html[data-studio] .settings-group {border-radius:15px;background:color-mix(in srgb,var(--st-control) 74%,var(--st-paper))}
+html[data-studio] :is(.settings-nav-item,.vpn-main-btn,.vpn-reload,.oauth-btn,.btn,.vpn-server-item) {border-radius:11px}
+html[data-studio] :is(.menu-dropdown,.context-menu,.split-zone-picker,.downloads-panel,.vpn-panel) {border-radius:16px;background:var(--st-paper);border:1px solid var(--st-divider);box-shadow:0 14px 55px #0003}
+html[data-studio] :is(.modal-header,.app-notif-header,.settings-header,.vpn-panel-header) {border-color:var(--st-divider);letter-spacing:-.35px}
+html[data-studio] :is(.onb-headline,.modal-header h2,.settings-content h2,.wl-title) {letter-spacing:-.04em;font-weight:680}
+html[data-studio] :is(.onb-screen,#welcomeScreen) {background:radial-gradient(ellipse at 18% 0%,color-mix(in srgb,var(--accent) 12%,transparent),transparent 65%),var(--bg-primary)}
+html[data-studio] :is(.onb-feature,.wl-feature) {border:1px solid var(--st-divider);border-radius:15px;background:color-mix(in srgb,var(--st-paper) 80%,transparent)}
+@media(max-height:820px) {
+    html[data-studio] #activityBar:not(.sidebar-expanded) .activity-btn,.st-shelf .st-button {width:36px;height:36px}
+    .st-shelf {gap:1px}
+}
+@media(max-height:690px) {
+    .st-shelf .st-button[data-st-member] {display:none}
+    html[data-studio] #activityBar .activity-bottom {gap:0}
+    html[data-studio] .titlebar {height:48px!important}
+}
+@media(max-width:1260px) {
+    html[data-studio] .titlebar-active-tab {display:none!important}
+    html[data-studio] .titlebar-drag {flex:0 0 6px}
+    .st-nav .st-button {padding-inline:8px}
+}
+@media(max-width:1040px) {
+    .st-nav span,#studioSplit span {display:none}
+    .st-nav .st-button {width:34px;padding:0}
+    html[data-studio] .titlebar-left .app-name {display:none}
+    html[data-studio] .titlebar-left {padding:0 4px}
+}
+@media(max-width:840px) {
+    .st-top>button:last-child,.st-nav .st-button:last-child {display:none}
+    html[data-studio] .titlebar .window-btn {width:27px}
+}
+@media(prefers-reduced-motion:reduce) {.st-popup,.st-button {animation:none;transition:none}}
+html[data-studio] .titlebar {max-height:unset!important;min-height:54px!important}
+html[data-studio] .all-inbox-panel.has-rail {flex-direction:column}
+html[data-studio] .all-inbox-panel.has-rail .ai-col {display:contents}
+html[data-studio] .ai-rail {order:1;width:100%;height:auto;background:none;border:0}
+html[data-studio] .ai-list {order:2}
+html[data-studio] .ai-rail .ai-filters {flex-flow:row nowrap;overflow:auto;align-items:center;padding:5px 13px 10px;gap:6px;min-height:41px}
+html[data-studio] .ai-rail .ai-filters button {width:auto;min-height:28px;flex-direction:row;white-space:nowrap;line-height:1.2}
+html[data-studio] .ai-rail-label {display:block;white-space:nowrap;overflow-wrap:normal}
+html[data-studio] .ai-rail-n {position:static}
+html[data-studio] .ai-rail-ic {display:none}
+html[data-studio] .ai-rail .ai-folder-add {min-width:40px}
+html[data-studio] .split-tool .notes-window-dialog {border:0;border-radius:0;box-shadow:none}
+html[data-studio] .split-tool .notes-edit-header {display:flex;flex-wrap:wrap}
+html[data-studio] .split-tool #notesEditTitle {flex:1 0 100%;width:100%;order:2;height:38px;text-overflow:ellipsis}
+html[data-studio] .split-tool #notesBackBtn {margin-right:auto}
+html[data-studio] .split-tool .notes-edit-header {gap:3px;padding-bottom:4px}
+html[data-studio] .split-tool .notes-window .notes-panel #notesEditView {padding-top:2px}
+html[data-studio] #tabsBar:has(.tab) {max-width:28vw}
+html[data-studio] .st-nav {position:relative;z-index:2}
+html[data-studio] .st-nav .st-button {transition:none}
+/* First launch, crowded layouts and the compact desktop window. */
+html[data-studio] .onb-screen {top:59px;overflow:auto}
+html[data-studio] .onb-services-body {padding:clamp(18px,4vh,40px) 28px 18px;min-height:0}
+html[data-studio] .onb-services-grid {justify-content:center}
+html[data-studio] .onb-services-scroll {flex:0 1 auto;padding-bottom:0}
+html[data-studio] .onb-service-tile {background:var(--st-paper);border-color:var(--st-divider);border-radius:18px}
+html[data-studio] .onb-service-tile.selected {border-color:var(--st-ink);background:var(--st-tint)}
+html[data-studio] .onb-services-footer {gap:10px;padding-top:16px}
+html[data-studio] :is(#onbLoginBtn,#onbRegisterBtn) {width:100%;border-radius:11px}
+html[data-studio] .onb-feature {padding:13px 15px}
+html[data-studio] .onb-back-btn {top:12px}
+html[data-studio] body:has(.onb-screen[style*="display: flex"]) :is(.st-nav,.st-top,.titlebar-quickmenu-icons,.titlebar-quickmenu) {display:none!important}
+html[data-studio] body:has(.onb-screen[style*="display: flex"]) .titlebar-drag {flex:1}
+html[data-studio] body:has(.split-active) #titlebarActiveTab {display:none!important}
+html[data-studio] .titlebar-right {margin-left:auto}
+html[data-studio] .ai-rail .ai-filters {scrollbar-width:none;overflow-y:hidden;mask-image:linear-gradient(to right,#000 94%,transparent)}
+html[data-studio] .ai-rail .ai-filters::-webkit-scrollbar {display:none!important;height:0!important}
+html[data-studio] .ai-rail .ai-folder-input {min-width:120px}
+html[data-studio] .split-handle {background:transparent}
+html[data-studio] body:has(#studioPopup:not([hidden]),.st-drop:not([hidden])) .split-handle {visibility:hidden!important}
+html[data-studio] #studioPopup {z-index:99999}
+.st-target[hidden],html:not([data-studio]) .st-undo {display:none}
+.st-undo {position:absolute;z-index:9500;left:50%;bottom:22px;transform:translateX(-50%);background:var(--st-control);border-color:var(--st-divider);box-shadow:0 10px 24px #0003;color:var(--st-ink)}
+#settingsModal #studioChoice.settings-group {display:grid!important;grid-template-columns:1fr max-content max-content!important;gap:8px!important;align-items:center}
+#studioChoice>button {margin:0!important;padding:0 14px!important}
+html[data-studio][data-theme=light] :is(.todos-tab,.todo-item,.pm-item,#studioSplit) {color:#302f49!important;background-color:#f1f1f8!important}
+html[data-studio][data-theme=light] :is(.todos-tab.active,.todo-item:hover) {background-color:#e7e4ff!important;color:#5039ba!important}
+html[data-studio][data-theme=light] :is(.activity-btn,.split-tool-bar button,.titlebar .window-btn,.notes-edit-header button) {color:#555971}
+html[data-studio] .split-tool .app-notif-header-actions {max-width:45%;overflow:auto;scrollbar-width:none}
+html[data-studio] .split-tool .app-notif-header-actions button {flex:none}
+@media(max-height:760px) {
+    html[data-studio] .onb-screen {top:54px}
+    html[data-studio] .onb-feature {padding:7px 10px}
+    html[data-studio] .onb-services-title {font-size:26px}
+    html[data-studio] .onb-services-footer {gap:5px}
+    html[data-studio] .onb-body {min-height:min-content;padding-block:16px}
+}
+html[data-studio] .aic-compose:not(.is-failed) .aic-line .aic-bar {box-shadow:none;background:transparent;outline:0}
+html[data-studio] .aic-compose:not(.is-failed) .aic-line:focus-within {border-color:color-mix(in srgb,var(--accent) 55%,var(--st-divider))}
+html[data-studio] .aic-line .aic-send {margin-block:auto;width:38px;height:38px;flex-basis:38px;border-radius:12px}
+html[data-studio] .aic-unread-bar {background:transparent;display:flex;align-items:center;gap:12px;margin:6px 0}
+html[data-studio] .aic-unread-bar::before,html[data-studio] .aic-unread-bar::after {content:"";height:1px;flex:1;background:var(--st-divider)}
+html[data-studio] .aic-unread-bar>span {font-size:12px;font-weight:500;color:var(--text-secondary)}
+html[data-studio] .onb-body {align-items:safe center}
+html[data-studio] .onb-services-body {justify-content:safe center}
+@media(min-width:1240px) {
+    html[data-studio] .titlebar:is(.tabs-hidden,:has(#tabsBar:empty)):has(#pinnedPresets:empty) .st-nav {position:absolute;left:min(50%,calc(100% - 648px));transform:translateX(-50%)}
+}
+@media(max-width:930px) {
+    html[data-studio] .onb-body {justify-content:safe center;min-height:auto;align-items:center}
+    #settingsModal #studioChoice.settings-group {grid-template-columns:repeat(2,minmax(0,1fr))!important}
+    #studioChoice h3 {grid-column:1/-1}
+}
+@media(max-height:710px) {
+    html[data-studio] .onb-services-body {padding:12px 20px}
+    html[data-studio] .onb-service-tile {height:95px}
+    html[data-studio] .onb-screen {overflow-y:auto}
+    html[data-studio] .onb-body {min-height:0;align-items:safe center}
+}
+html[data-studio] .onb-screen {overflow:hidden}
+html[data-studio] .onb-body {overflow:auto}
+html[data-studio] #activityBar:not(.sidebar-expanded) :is(.activity-top,.activity-bottom,#messengerList) {
+    align-items:center!important;padding-inline:0!important;margin-inline:0!important;width:100%!important
+}
+html[data-studio] #activityBar:not(.sidebar-expanded) #messengerList {flex:0 1 auto;padding-bottom:5px}
+html[data-studio] #activityBar:not(.sidebar-expanded) #messengerList:empty {display:none}
+html[data-studio] #activityBar:not(.sidebar-expanded) .messenger-item {width:44px;height:44px;justify-content:center;padding-inline:0}
+html[data-studio] #activityBar:not(.sidebar-expanded) .messenger-icon-wrap {width:29px;height:29px}
+html[data-studio] #activityBar:not(.sidebar-expanded) .messenger-icon {width:29px;height:29px;border-radius:9px}
+html[data-studio] #activityBar:not(.sidebar-expanded) .activity-top {flex:0 1 auto;min-height:0}
+html[data-studio] #activityBar:not(.sidebar-expanded) .activity-bottom {margin-top:auto;flex:none}
+html[data-studio] #activityBar:not(.sidebar-expanded) .st-shelf {flex:none}
+html[data-studio] #activityBar:not(.sidebar-expanded) #addMessengerBtn {width:35px;height:35px;border:1px dashed var(--border-light);border-radius:11px;background:transparent}
+html[data-studio] #allInboxBtn .ai-badge:is(:empty,[hidden]) {display:none!important}
+html[data-studio] #activityBar:not(.sidebar-expanded) .messenger-item.active {background:var(--st-tint)}
+html[data-studio] #activityBar:not(.sidebar-expanded) .messenger-icon-wrap:after {box-shadow:none;filter:none;background:transparent}
+html[data-studio] #rightActivityBar .activity-top {flex:none}
+html[data-studio] .onb-services-grid {gap:12px}
+@media(max-height:710px) {
+    html[data-studio] .onb-service-tile {height:84px;gap:6px}
+    html[data-studio] .onb-service-tile img {width:34px;height:34px}
+    html[data-studio] .onb-services-grid {gap:8px}
+}

@@ -8,7 +8,8 @@ function describeTitlebar(state, labelFor = () => '') {
     const focusedId = getFocusedMessengerId(state)
     const two = state.splitLayout === '2col'
     const focus = two ? Number(state.splitFocus === 'right') : state.splitZoneFocus || 0
-    const ids = [state.splitMode && state.splitInboxPrimary ? toolId('inbox') : state.activeTabId]
+    const primary = state.splitMode && (state.splitInboxPrimary ? 'inbox' : state.splitPrimaryTool)
+    const ids = [primary ? toolId(primary) : state.activeTabId]
     if (state.splitMode) ids.push(...(two ? [state.splitTabId] : (state.splitZoneIds || []).slice(1)))
     return ids.map((id, i) => {
         const key = toolKey(id)

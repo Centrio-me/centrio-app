@@ -59,6 +59,10 @@ module.exports.rejectOAuth  = rejectOAuth
 // system browser and waits for the centrio://auth?accessToken=...&state=...
 // deep link to come back with a matching state.
 function systemBrowserOAuth({ authUrl, timeoutMs = 5 * 60 * 1000 }) {
+    // The side-by-side preview must not redirect credentials into the stable application.
+    if (require('../../package.json').centrioPreview === true) {
+        return Promise.reject(new Error('В Centrio Preview войдите по почте или через Telegram. Вход через браузер остаётся за основной версией.'))
+    }
     return new Promise((resolve, reject) => {
         if (_pending) {
             // Cancel any previous pending auth

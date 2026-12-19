@@ -22,6 +22,7 @@ const { getVisibleMessengerIds } = require('./focused-messenger')
 const { paintTitlebar } = require('./titlebar-tabs')
 const Tree = require('./split-tree')
 const { createSplitTools } = require('./split-tools')
+const Studio = require('./studio-layout')
 const { allowedMembers, placeTools, toolKey } = require('./split-members')
 const { tGet } = require('./i18n')
 
@@ -156,12 +157,18 @@ function createSplitApi ({
         }
     })
 
-    function _syncTools () {
+    let onLayout = null
+    function rectangles () {
         const left = state.splitLeftPct || 50
-        tools.sync(state.splitLayout === '2col'
+        return state.splitLayout === '2col'
             ? [{ left: 0, top: 0, width: left, height: 100 }, { left, top: 0, width: 100 - left, height: 100 }]
-            : getGridLayout(state.splitLayout) || [])
+            : getGridLayout(state.splitLayout) || []
+    }
+
+    function _syncTools () {
+        tools.sync(rectangles())
         paintTitlebar(state)
+        onLayout?.()
     }
 
     function removeTool (key) {
@@ -169,7 +176,7 @@ function createSplitApi ({
         if (index === undefined) return
         state.splitPresetId = null
         hideZonePicker()
-        if (index === 0) state.splitInboxPrimary = false
+        if (index === 0) { state.splitInboxPrimary = false; state.splitPrimaryTool = null }
         else if (state.splitLayout === '2col') state.splitTabId = null
         else state.splitZoneIds[index] = null
         if (state.splitLayout === '2col') {
@@ -298,7 +305,9 @@ function createSplitApi ({
                 complete = false
                 return null
             })
-            opened = enterGridSplitMode(saved.layout, ids, saved.tree, saved.inboxPrimary === true)
+            if (_validPct(saved.rowPct)) state.gridRowPct = saved.rowPct
+            if (_validPct(saved.sidePct)) state.gridSidePct = saved.sidePct
+            opened = enterGridSplitMode(saved.layout, ids, saved.tree, saved.inboxPrimary === true, saved.studio)
         } else if (saved.splitTabId && tools.canUse(saved.splitTabId) && saved.splitTabId !== state.activeTabId) {
             state.splitLeftPct = _validPct(saved.splitLeftPct) ? saved.splitLeftPct : 50
             opened = enterSplitMode(saved.splitTabId, saved.inboxPrimary === true)
@@ -312,8 +321,9 @@ function createSplitApi ({
     }
 
     function getGridLayout (layout) {
-        if (layout === 'custom') return state.splitTree ? Tree.treeRects(state.splitTree) : null
-        return computeRowLayout(layout, state.gridRowPct || 50, state.gridSidePct || 50, state.gridColA || DEFAULT_COL_A, state.gridColB || DEFAULT_COL_B) || GRID_LAYOUTS[layout]
+        const rects = layout === 'custom' ? (state.splitTree ? Tree.treeRects(state.splitTree) : null)
+            : computeRowLayout(layout, state.gridRowPct || 50, state.gridSidePct || 50, state.gridColA || DEFAULT_COL_A, state.gridColB || DEFAULT_COL_B) || GRID_LAYOUTS[layout]
+        return Studio.project(rects, state.splitOrder)
     }
 
     // Восстанавливаем предпочтение позиций границ, как для splitLeftPct ниже.
@@ -541,7 +551,9 @@ function createSplitApi ({
         el.addEventListener('dblclick', e => {
             e.preventDefault()
             e.stopPropagation()
-            state.splitTree = Tree.setRatio(state.splitTree, path, 50)
+            const original = Studio.defaultTree(state.studioMode)
+            const ratio = original && Tree.treeDividers(original).find(d=>d.path===path)?.ratio
+            state.splitTree = Tree.setRatio(state.splitTree, path, ratio || 50)
             _reapplyGridLayout()
             _persistCustomTree()
         })
@@ -576,7 +588,7 @@ function createSplitApi ({
     // The free layout is remembered for the next manual split, or inside the preset that is open.
     function _persistCustomTree () {
         if (!state.splitTree) return
-        if (!_savePresetDividers()) store?.set?.('customTreePref', state.splitTree)
+        if (!_savePresetDividers() && !state.studioMode) store?.set?.('customTreePref', state.splitTree)
         _persistGridSplit()
     }
 
@@ -804,6 +816,7 @@ function createSplitApi ({
         store?.set?.('split.saved', {
             layout: state.splitLayout,
             zoneIds: state.splitZoneIds,
+            studio: studioMeta(), rowPct: state.gridRowPct, sidePct: state.gridSidePct,
             inboxPrimary: !!state.splitInboxPrimary,
             splitLeftPct: state.splitLeftPct || 50,
             tree: state.splitLayout === 'custom' ? state.splitTree : null,
@@ -814,7 +827,7 @@ function createSplitApi ({
     function switchGridZone (zoneIndex, messengerId) {
         if (!Number.isInteger(zoneIndex) || zoneIndex < 1 || zoneIndex >= state.splitZoneIds.length ||
             !tools.canUse(messengerId) || messengerId === state.activeTabId ||
-            (state.splitInboxPrimary && toolKey(messengerId) === 'inbox')) return
+            (Studio.primaryKey(state) && toolKey(messengerId) === Studio.primaryKey(state))) return
 
         // Если этот мессенджер уже занимал другую зону — освобождаем её
         state.splitZoneIds.forEach((id, i) => {
@@ -912,7 +925,8 @@ function createSplitApi ({
         // edge instead (opening leftward/downward, same pattern as
         // #tqmDropdown) keeps it on-screen from a top-right anchor exactly
         // like the hamburger dropdown does.
-        const rect = splitBtn.getBoundingClientRect()
+        const anchor = document.documentElement.dataset.studio ? document.getElementById('studioSplit') : null
+        const rect = (anchor || splitBtn).getBoundingClientRect()
         splitLayoutPicker.style.display = 'block'
         splitLayoutPicker.style.left  = 'auto'
         splitLayoutPicker.style.right = `${Math.max(10, window.innerWidth - rect.right)}px`
@@ -963,7 +977,28 @@ function createSplitApi ({
     // layout's zone count; zone 0 always ends up as the current active tab,
     // matching the "left pane mirrors activeTabId" convention used
     // everywhere else in this file.
-    function enterGridSplitMode (layout, presetZoneIds, tree, inboxPrimary = tools.inboxOpen()) {
+    function studioMeta () {
+        return state.studioMode ? { mode: state.studioMode, order: state.splitOrder, primary: state.splitPrimaryTool } : null
+    }
+    function resetStudio () {
+        state.splitOrder = state.studioMode = state.splitPrimaryTool = null
+    }
+    function enterWorkspace (request) {
+        const plan = Studio.plan(request, state.activeTabId, tools.canUse)
+        if (!plan) return false
+        hideLayoutPicker()
+        hideZonePicker()
+        if (state.splitMode) _cleanupCurrentLayoutDom()
+        state.splitPresetId = null
+        if (plan.anchor !== state.activeTabId) {
+            state.splitMode = false
+            try { switchTab(plan.anchor) } finally { state.splitMode = true }
+        }
+        state.gridRowPct = _validPct(request.rowPct) ? request.rowPct : 50
+        state.gridSidePct = _validPct(request.sidePct) ? request.sidePct : 50
+        return enterGridSplitMode(plan.layout, plan.secondary, plan.tree, plan.primary === 'inbox', plan)
+    }
+    function enterGridSplitMode (layout, presetZoneIds, tree, inboxPrimary = tools.inboxOpen(), meta = null) {
         if (layout === 'custom') state.splitTree = Tree.normalizeTree(tree) || state.splitTree || Tree.defaultTree()
         const zones = layout === 'custom' ? Tree.treeRects(state.splitTree) : GRID_LAYOUTS[layout] // static table: validity check only
         if (!zones) return false
@@ -983,6 +1018,12 @@ function createSplitApi ({
             state.gridColA = DEFAULT_COL_A; state.gridColB = DEFAULT_COL_B
         }
 
+        resetStudio()
+        if (meta && Studio.validOrder(meta.order, zones.length)) {
+            state.splitOrder = meta.order
+            state.studioMode = Object.hasOwn(Studio.count, meta.mode) ? meta.mode : 'custom'
+            if (!inboxPrimary && ['notes', 'todos', 'passwords'].includes(meta.primary) && tools.enabled(meta.primary)) state.splitPrimaryTool = meta.primary
+        }
         state.splitMode      = true
         state.splitLayout    = layout
         state.splitInboxPrimary = !!inboxPrimary && tools.enabled('inbox')
@@ -996,7 +1037,7 @@ function createSplitApi ({
                 if (nextZone >= zones.length) break
                 if (id === null) { nextZone++; continue }
                 if (!id || id === state.activeTabId || !tools.canUse(id)) continue
-                if (state.splitInboxPrimary && toolKey(id) === 'inbox') continue
+                if (Studio.primaryKey(state) && toolKey(id) === Studio.primaryKey(state)) continue
                 if (state.splitZoneIds.includes(id)) continue
                 state.splitZoneIds[nextZone] = id
                 nextZone++
@@ -1172,7 +1213,7 @@ function createSplitApi ({
             return
         }
         if (current === 0 || toolKey(members[current]) || assigned === 0) {
-            if (state.splitInboxPrimary) removeTool('inbox')
+            if (Studio.primaryKey(state)) removeTool(Studio.primaryKey(state))
             if (two) setSplitFocus('left')
             else setGridZoneFocus(0)
         }
@@ -1182,6 +1223,7 @@ function createSplitApi ({
         if (!state.splitMode || !tools.enabled('inbox')) return false
         if (tools.has('inbox')) return true
         if (_isLocked()) { exitSplitMode(); return false }
+        state.splitPrimaryTool = null
         state.splitInboxPrimary = true
         if (state.splitLayout === '2col') {
             _syncTools()
@@ -1232,6 +1274,7 @@ function createSplitApi ({
             return false
         }
 
+        resetStudio()
         state.splitMode   = true
         state.splitLayout = '2col'
         state.splitInboxPrimary = !!inboxPrimary && tools.enabled('inbox')
@@ -1302,6 +1345,7 @@ function createSplitApi ({
             _syncActiveIndicatorFor2col('left')
         }
 
+        resetStudio()
         state.splitMode       = false
         state.splitInboxPrimary = false
         _syncTools()
@@ -1388,6 +1432,7 @@ function createSplitApi ({
         if (state.splitMode && memberIds.length >= 2) {
             // The preset remembers how the split looks right now: dividers and the zoom of each pane.
             entry.inboxPrimary = !!state.splitInboxPrimary
+            if (state.studioMode) entry.studio = studioMeta()
             if (state.splitLayout !== '2col') entry.zoneIds = [...state.splitZoneIds]
             entry.leftPct = state.splitLeftPct || 50
             entry.rowPct  = state.gridRowPct || 50
@@ -1544,7 +1589,7 @@ function createSplitApi ({
             : existingIds
         const opened = preset.layout === '2col'
             ? enterSplitMode(existingIds[1], preset.inboxPrimary === true)
-            : enterGridSplitMode(preset.layout, gridMembers, preset.tree, preset.inboxPrimary === true)
+            : enterGridSplitMode(preset.layout, gridMembers, preset.tree, preset.inboxPrimary === true, preset.studio)
         if (opened) {
             if (preset.layout === '2col') setSplitFocus('left') // a preset opens with the focus on its first pane
             state.splitPresetId = preset.id
@@ -1939,7 +1984,9 @@ function createSplitApi ({
 
     // Remember where the dividers are: in the open saved split, or as the default for manual splits.
     function _persistGridDividers () {
+        if (state.studioMode) _persistGridSplit()
         if (_savePresetDividers()) return
+        if (state.studioMode) return
         store?.set?.('gridRowPctPref',  state.gridRowPct  || 50)
         store?.set?.('gridSidePctPref', state.gridSidePct || 50)
         store?.set?.('gridColAPref',    state.gridColA    || DEFAULT_COL_A)
@@ -2159,6 +2206,8 @@ function createSplitApi ({
 
     return {
         tools, removeTool, routeMessenger, openInboxPane, restoreSaved,
+        enterWorkspace, rectangles, watchLayout: fn => { onLayout = fn },
+        renamePreset, hideLayoutPicker, hideZonePicker,
         enterSplitMode,
         enterGridSplitMode,
         openLayoutEditor,

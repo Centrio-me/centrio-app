@@ -2,6 +2,16 @@
 const fs = require('fs')
 const path = require('path')
 const { app, ipcMain, BrowserWindow, protocol, Menu } = require('electron')
+const previewBuild = require('./package.json').centrioPreview === true
+if (previewBuild) {
+    app.setName('Centrio Preview')
+    if (!app.commandLine.hasSwitch('user-data-dir')) {
+        const profile = path.join(app.getPath('appData'), 'Centrio Preview')
+        fs.mkdirSync(profile, { recursive: true })
+        app.setPath('userData', profile)
+        app.setPath('sessionData', profile)
+    }
+}
 // .env is for development only: an installed app must not take settings from whatever folder it was started in.
 if (!app.isPackaged) require('dotenv').config()
 
@@ -206,7 +216,7 @@ initTray({
     isQuittingRef
 })
 
-app.setAppUserModelId(APP_USER_MODEL_ID)
+app.setAppUserModelId(previewBuild ? 'me.centrio.preview' : APP_USER_MODEL_ID)
 
 function safeHandle(channel, handler) {
     try {
@@ -724,7 +734,7 @@ const started = initApp({
     showMainWindow,
     updateTrayMenu,
     isQuittingRef,
-    registerProtocol,
+    registerProtocol: previewBuild ? () => {} : registerProtocol,
     initSingleInstance,
     handleProtocolUrl
 })

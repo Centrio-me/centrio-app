@@ -20,7 +20,10 @@ const { dialogFolder, rememberFolder } = require('./saveFolder')
 // a top-level key: the renderer saves the whole 'settings' object from its own copy and would wipe a key kept inside it
 const DUPLEX_KEY = 'pdfDuplex'
 
-const TEMP_DIR_NAME = 'centrio-pdf'
+const TEMP_DIR_NAME = require('../../package.json').centrioPreview ? 'centrio-preview-pdf' : 'centrio-pdf'
+// Windows rejects C0 control characters in both temporary and user-selected filenames.
+// eslint-disable-next-line no-control-regex
+const INVALID_FILENAME_CHARS = /[<>:"/\\|?*\x00-\x1f]/g
 const MAX_TABS = 12
 const TAB_BAR_H = 40
 const MAX_BYTES = 300 * 1024 * 1024
@@ -76,7 +79,7 @@ function tempRoot() {
 
 // A fresh folder per download so two files with one name never collide; swept at start (see sweepTemp).
 function tempPathFor(filename) {
-    const safe = path.basename(String(filename || 'document.pdf')).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_') || 'document.pdf'
+    const safe = path.basename(String(filename || 'document.pdf')).replace(INVALID_FILENAME_CHARS, '_') || 'document.pdf'
     const dir = path.join(tempRoot(), `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
     fs.mkdirSync(dir, { recursive: true })
     return path.join(dir, safe)
@@ -129,7 +132,7 @@ function registerIpc() {
     ipcMain.handle('pdfv:save-as', async (event, bytes, suggestedName) => {
         const entry = ownerWindow(event)
         if (!entry || lockState.isLocked() || !(bytes instanceof Uint8Array || Buffer.isBuffer(bytes))) return { ok: false }
-        const base = path.basename(String(suggestedName || entry.title || 'document.pdf')).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
+        const base = path.basename(String(suggestedName || entry.title || 'document.pdf')).replace(INVALID_FILENAME_CHARS, '_')
         const original = entry.source.original && fs.existsSync(entry.source.original) ? entry.source.original : ''
         const choices = saveChoices(base, !!original)
         const result = await dialog.showSaveDialog(entry.win, {
