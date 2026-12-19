@@ -21,6 +21,8 @@
 const { getVisibleMessengerIds } = require('./focused-messenger')
 const { paintTitlebar } = require('./titlebar-tabs')
 const Tree = require('./split-tree')
+const { createSplitTools } = require('./split-tools')
+const { allowedMembers, placeTools, toolKey } = require('./split-members')
 const { tGet } = require('./i18n')
 
 // Раскладки-сетки (доп. к классическому 2col выше) — прямоугольники в % от
@@ -146,9 +148,52 @@ function createSplitApi ({
 
     // A split opened from a saved preset is a locked, monolithic view: its messengers cannot be reassigned and a click on
     // a messenger outside it closes the split (see switchTab in renderer.js). Manual splits stay editable.
+    const tools = createSplitTools({
+        state, contentArea, choose: showZonePicker, remove: removeTool,
+        focus(index) {
+            if (state.splitLayout === '2col') setSplitFocus(index ? 'right' : 'left')
+            else setGridZoneFocus(index)
+        }
+    })
+
+    function _syncTools () {
+        const left = state.splitLeftPct || 50
+        tools.sync(state.splitLayout === '2col'
+            ? [{ left: 0, top: 0, width: left, height: 100 }, { left, top: 0, width: 100 - left, height: 100 }]
+            : getGridLayout(state.splitLayout) || [])
+        paintTitlebar(state)
+    }
+
+    function removeTool (key) {
+        const index = placeTools(state).get(key)
+        if (index === undefined) return
+        state.splitPresetId = null
+        hideZonePicker()
+        if (index === 0) state.splitInboxPrimary = false
+        else if (state.splitLayout === '2col') state.splitTabId = null
+        else state.splitZoneIds[index] = null
+        if (state.splitLayout === '2col') {
+            _syncTools()
+            setSplitFocus('left')
+            if (state.splitTabId) persistColumns()
+            else { store?.delete?.('split.saved'); showPicker() }
+        } else {
+            state.splitZoneFocus = 0
+            renderGridZones()
+            _persistGridSplit()
+        }
+        renderPinnedPresets()
+    }
+
+    function persistColumns () {
+        store?.set?.('split.saved', { splitTabId: state.splitTabId, splitLeftPct: state.splitLeftPct || 50,
+            inboxPrimary: !!state.splitInboxPrimary, presetId: state.splitPresetId || null })
+    }
+
     function _isLocked () { return !!(state.splitMode && state.splitPresetId) }
 
     function _persistPresetLock () {
+        _syncTools()
         const saved = store?.get?.('split.saved', null) || {}
         store?.set?.('split.saved', { ...saved, presetId: state.splitPresetId || null })
     }
@@ -239,6 +284,31 @@ function createSplitApi ({
         if (state.splitLayout === '2col') applyLeft(state.splitLeftPct)
         else _reapplyGridLayout()
         _applyPresetZooms(preset)
+    }
+
+    function restoreSaved () {
+        const saved = store?.get?.('split.saved', null)
+        if (!saved || !state.activeTabId) return false
+        let opened = false
+        let complete = !saved.inboxPrimary || tools.enabled('inbox')
+        if (saved.layout && saved.layout !== '2col') {
+            if (!_isGridLayout(saved.layout) || !Array.isArray(saved.zoneIds)) return false
+            const ids = saved.zoneIds.slice(1).map(id => {
+                if (!id || (tools.canUse(id) && id !== state.activeTabId)) return id
+                complete = false
+                return null
+            })
+            opened = enterGridSplitMode(saved.layout, ids, saved.tree, saved.inboxPrimary === true)
+        } else if (saved.splitTabId && tools.canUse(saved.splitTabId) && saved.splitTabId !== state.activeTabId) {
+            state.splitLeftPct = _validPct(saved.splitLeftPct) ? saved.splitLeftPct : 50
+            opened = enterSplitMode(saved.splitTabId, saved.inboxPrimary === true)
+        }
+        if (opened && complete && saved.presetId && getPresets().some(p => p.id === saved.presetId)) {
+            state.splitPresetId = saved.presetId
+            restorePresetLook()
+            _persistPresetLock()
+        }
+        return opened
     }
 
     function getGridLayout (layout) {
@@ -652,6 +722,7 @@ function createSplitApi ({
     }
 
     function _applyGridZoneWebview (zoneIndex, messengerId) {
+        if (toolKey(messengerId)) return
         awake(messengerId)
         const zones = getGridLayout(state.splitLayout)
         const rect  = zones && zones[zoneIndex]
@@ -676,6 +747,7 @@ function createSplitApi ({
     }
 
     function renderGridZones () {
+        _syncTools()
         if (!splitZones) return
         splitZones.innerHTML = ''
         const zones = getGridLayout(state.splitLayout)
@@ -690,9 +762,10 @@ function createSplitApi ({
             const messengerId = state.splitZoneIds[i]
             const messenger = messengerId ? state.activeMessengers.find(m => m.id === messengerId) : null
 
-            if (messenger) {
+            if (messenger || toolKey(messengerId)) {
                 const frame = document.createElement('div')
                 frame.className = 'split-zone-tile' + (state.splitZoneFocus === i ? ' focused' : '')
+                if (toolKey(messengerId)) frame.classList.add('split-tool-frame')
                 frame.style.left   = `${px.left}px`
                 frame.style.top    = `${px.top}px`
                 frame.style.width  = `${px.width}px`
@@ -700,7 +773,8 @@ function createSplitApi ({
                 frame.style.pointerEvents = 'none'
                 splitZones.appendChild(frame)
             } else {
-                const placeholder = document.createElement('div')
+                const placeholder = document.createElement('button')
+                placeholder.type = 'button'
                 placeholder.className = 'split-zone-placeholder'
                 placeholder.style.left   = `${px.left}px`
                 placeholder.style.top    = `${px.top}px`
@@ -710,7 +784,7 @@ function createSplitApi ({
                     <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
                         <path d="M12 5v14M5 12h14"/>
                     </svg>
-                    <span>Выбрать мессенджер</span>
+                    <span>${tools.text(2)}</span>
                 `
                 placeholder.addEventListener('click', () => showZonePicker(i))
                 splitZones.appendChild(placeholder)
@@ -730,6 +804,7 @@ function createSplitApi ({
         store?.set?.('split.saved', {
             layout: state.splitLayout,
             zoneIds: state.splitZoneIds,
+            inboxPrimary: !!state.splitInboxPrimary,
             splitLeftPct: state.splitLeftPct || 50,
             tree: state.splitLayout === 'custom' ? state.splitTree : null,
             presetId: state.splitPresetId || null
@@ -737,7 +812,9 @@ function createSplitApi ({
     }
 
     function switchGridZone (zoneIndex, messengerId) {
-        if (zoneIndex === 0 || !messengerId) return
+        if (!Number.isInteger(zoneIndex) || zoneIndex < 1 || zoneIndex >= state.splitZoneIds.length ||
+            !tools.canUse(messengerId) || messengerId === state.activeTabId ||
+            (state.splitInboxPrimary && toolKey(messengerId) === 'inbox')) return
 
         // Если этот мессенджер уже занимал другую зону — освобождаем её
         state.splitZoneIds.forEach((id, i) => {
@@ -767,43 +844,20 @@ function createSplitApi ({
         if (!splitZonePicker || !splitZonePickerList) return
         document.dispatchEvent(new CustomEvent('close-all-popups'))
 
-        splitZonePickerList.innerHTML = ''
-        state.activeMessengers.forEach(m => {
-            const item = document.createElement('button')
-            item.type      = 'button'
-            item.className = 'split-picker-item'
-
-            if (m.id === state.splitZoneIds[0]) {
-                item.classList.add('is-primary')
-                item.disabled = true
-            }
-
-            const icon = document.createElement('img')
-            icon.width  = 44
-            icon.height = 44
-            try {
-                icon.src = m.icon ||
-                    `https://www.google.com/s2/favicons?domain=${new URL(m.url).hostname}&sz=64`
-            } catch { icon.src = '' }
-            icon.onerror = () => { icon.style.display = 'none' }
-
-            const name = document.createElement('span')
-            name.textContent = m.name
-
-            item.appendChild(icon)
-            item.appendChild(name)
-            item.addEventListener('click', () => {
-                if (!item.disabled) switchGridZone(zoneIndex, m.id)
-            })
-            splitZonePickerList.appendChild(item)
+        const two = state.splitLayout === '2col'
+        const current = two ? state.splitTabId : state.splitZoneIds[zoneIndex]
+        tools.picker(splitZonePickerList, current, id => {
+            hideZonePicker()
+            if (two) switchSplitTab(id)
+            else switchGridZone(zoneIndex, id)
         })
-
-        const zones = getGridLayout(state.splitLayout)
-        const px = zones ? _zoneRectToPx(zones[zoneIndex]) : null
+        const left = state.splitLeftPct || 50
+        const zone = two ? { left, top: 0, width: 100 - left, height: 100 } : getGridLayout(state.splitLayout)?.[zoneIndex]
+        const px = zone && _zoneRectToPx(zone)
         splitZonePicker.style.display = 'block'
         if (px) {
-            splitZonePicker.style.left = `${px.left + px.width / 2 - 130}px`
-            splitZonePicker.style.top  = `${px.top + px.height / 2 - 80}px`
+            splitZonePicker.style.left = `${px.left + px.width / 2 - splitZonePicker.offsetWidth / 2}px`
+            splitZonePicker.style.top  = `${px.top + px.height / 2 - splitZonePicker.offsetHeight / 2}px`
         }
 
         requestAnimationFrame(() => {
@@ -831,7 +885,7 @@ function createSplitApi ({
 
     function showLayoutPicker () {
         if (!splitLayoutPicker || !splitBtn) return
-        if (state.activeMessengers.length < 2) {
+        if (!state.activeTabId || (state.activeMessengers.length < 2 && !tools.available())) {
             const orig = splitBtn.title
             splitBtn.title = 'Нужен ещё хотя бы один мессенджер'
             setTimeout(() => { splitBtn.title = orig }, 2500)
@@ -909,11 +963,11 @@ function createSplitApi ({
     // layout's zone count; zone 0 always ends up as the current active tab,
     // matching the "left pane mirrors activeTabId" convention used
     // everywhere else in this file.
-    function enterGridSplitMode (layout, presetZoneIds, tree) {
+    function enterGridSplitMode (layout, presetZoneIds, tree, inboxPrimary = tools.inboxOpen()) {
         if (layout === 'custom') state.splitTree = Tree.normalizeTree(tree) || state.splitTree || Tree.defaultTree()
         const zones = layout === 'custom' ? Tree.treeRects(state.splitTree) : GRID_LAYOUTS[layout] // static table: validity check only
         if (!zones) return false
-        if (state.activeMessengers.length < 2) {
+        if (!state.activeTabId || (state.activeMessengers.length < 2 && !tools.available())) {
             if (splitBtn) {
                 const orig = splitBtn.title
                 splitBtn.title = 'Нужен ещё хотя бы один мессенджер'
@@ -931,16 +985,18 @@ function createSplitApi ({
 
         state.splitMode      = true
         state.splitLayout    = layout
+        state.splitInboxPrimary = !!inboxPrimary && tools.enabled('inbox')
         state.splitZoneFocus = 0
         state.splitZoneIds   = new Array(zones.length).fill(null)
         state.splitZoneIds[0] = state.activeTabId
 
         if (Array.isArray(presetZoneIds)) {
-            const validIds = new Set(state.activeMessengers.map(m => m.id))
             let nextZone = 1
             for (const id of presetZoneIds) {
                 if (nextZone >= zones.length) break
-                if (!id || id === state.activeTabId || !validIds.has(id)) continue
+                if (id === null) { nextZone++; continue }
+                if (!id || id === state.activeTabId || !tools.canUse(id)) continue
+                if (state.splitInboxPrimary && toolKey(id) === 'inbox') continue
                 if (state.splitZoneIds.includes(id)) continue
                 state.splitZoneIds[nextZone] = id
                 nextZone++
@@ -982,6 +1038,7 @@ function createSplitApi ({
         state.splitLeftPct = pct
         contentArea.style.setProperty('--split-left', pct + '%')
         _applyWebviewInlineStyles(pct)
+        _syncTools()
         _positionHandle()
         if (splitPicker?.style.display !== 'none') _positionPicker()
     }
@@ -1051,7 +1108,7 @@ function createSplitApi ({
     // having it — see setGridZoneFocus()/switchGridZone() below for the grid
     // side of this.
     function _syncActiveIndicator (id) {
-        if (!id) return
+        if (!id || toolKey(id)) { paintTitlebar(state); return }
 
         document.querySelectorAll('.messenger-item').forEach(item => item.classList.remove('active'))
         const sidebarItem = document.getElementById(`sidebar-${id}`)
@@ -1101,40 +1158,53 @@ function createSplitApi ({
         if (typeof syncZoomState === 'function') syncZoomState()
     }
 
+    // Choosing another account should keep a focused editor in place.
+    // Explicit replacement goes through the tool header instead.
+    function routeMessenger (id) {
+        if (!state.splitMode || !tools.active || _isLocked()) return
+        const two = state.splitLayout === '2col'
+        const current = two ? (state.splitFocus === 'right' ? 1 : 0) : state.splitZoneFocus
+        const members = two ? [state.activeTabId, state.splitTabId] : state.splitZoneIds
+        const assigned = members.indexOf(id)
+        if (assigned > 0) {
+            if (two) setSplitFocus('right')
+            else setGridZoneFocus(assigned)
+            return
+        }
+        if (current === 0 || toolKey(members[current]) || assigned === 0) {
+            if (state.splitInboxPrimary) removeTool('inbox')
+            if (two) setSplitFocus('left')
+            else setGridZoneFocus(0)
+        }
+    }
+
+    function openInboxPane () {
+        if (!state.splitMode || !tools.enabled('inbox')) return false
+        if (tools.has('inbox')) return true
+        if (_isLocked()) { exitSplitMode(); return false }
+        state.splitInboxPrimary = true
+        if (state.splitLayout === '2col') {
+            _syncTools()
+            setSplitFocus('left')
+            if (state.splitTabId) persistColumns()
+            else showPicker()
+        } else {
+            state.splitZoneFocus = 0
+            renderGridZones()
+            _persistGridSplit()
+        }
+        return true
+    }
+
     // ── Picker ────────────────────────────────────────────────────────────────
 
     function showPicker () {
         if (!splitPicker || !splitPickerList) return
         if (_isLocked()) return
 
-        splitPickerList.innerHTML = ''
-        state.activeMessengers.forEach(m => {
-            const item = document.createElement('button')
-            item.type      = 'button'
-            item.className = 'split-picker-item'
-
-            if (m.id === state.activeTabId) {
-                item.classList.add('is-primary')
-                item.disabled = true
-            }
-
-            const icon = document.createElement('img')
-            icon.width  = 44
-            icon.height = 44
-            try {
-                icon.src = m.icon ||
-                    `https://www.google.com/s2/favicons?domain=${new URL(m.url).hostname}&sz=64`
-            } catch { icon.src = '' }
-            icon.onerror = () => { icon.style.display = 'none' }
-
-            const name = document.createElement('span')
-            name.textContent = m.name
-
-            item.appendChild(icon)
-            item.appendChild(name)
-            item.addEventListener('click', () => { if (!item.disabled) switchSplitTab(m.id) })
-            splitPickerList.appendChild(item)
-        })
+        const title = splitPicker.querySelector('.split-picker-title')
+        if (title) { title.removeAttribute('data-i18n'); title.textContent = tools.text(0) }
+        tools.picker(splitPickerList, null, switchSplitTab)
 
         _positionPicker()
         splitPicker.style.display = 'flex'
@@ -1152,8 +1222,8 @@ function createSplitApi ({
     // right away, used when reconfiguring in place from a grid layout (see
     // switchSplitLayout) or applying a saved preset. Falls back to the
     // normal "open the picker and let the user choose" flow when omitted.
-    function enterSplitMode (presetSecondaryId) {
-        if (state.activeMessengers.length < 2) {
+    function enterSplitMode (presetSecondaryId, inboxPrimary = tools.inboxOpen()) {
+        if (!state.activeTabId || (state.activeMessengers.length < 2 && !tools.available())) {
             if (splitBtn) {
                 const orig = splitBtn.title
                 splitBtn.title = 'Нужен ещё хотя бы один мессенджер'
@@ -1164,8 +1234,10 @@ function createSplitApi ({
 
         state.splitMode   = true
         state.splitLayout = '2col'
+        state.splitInboxPrimary = !!inboxPrimary && tools.enabled('inbox')
         state.splitFocus  = 'left'
-        state.splitTabId  = null
+        state.splitTabId  = presetSecondaryId !== state.activeTabId && tools.canUse(presetSecondaryId) &&
+            !(state.splitInboxPrimary && toolKey(presetSecondaryId) === 'inbox') ? presetSecondaryId : null
 
         contentArea.classList.add('split-active')
         contentArea.dataset.splitFocus = 'left'
@@ -1179,9 +1251,7 @@ function createSplitApi ({
 
         splitBtn?.classList.add('split-active')
 
-        const validSecondary = presetSecondaryId && presetSecondaryId !== state.activeTabId &&
-            state.activeMessengers.some(m => m.id === presetSecondaryId)
-        if (validSecondary) {
+        if (state.splitTabId) {
             switchSplitTab(presetSecondaryId)
         } else {
             showPicker()
@@ -1233,6 +1303,9 @@ function createSplitApi ({
         }
 
         state.splitMode       = false
+        state.splitInboxPrimary = false
+        _syncTools()
+        hideZonePicker()
         state.splitPresetId   = null
         _resetPctsToPrefs()
         state.splitTabId      = null
@@ -1270,9 +1343,9 @@ function createSplitApi ({
         if (state.splitMode) _cleanupCurrentLayoutDom()
 
         if (layout === '2col') {
-            return enterSplitMode(assignedIds.find(id => id !== state.activeTabId))
+            return enterSplitMode(assignedIds.find(id => id !== state.activeTabId), state.splitMode ? state.splitInboxPrimary : tools.inboxOpen())
         }
-        return enterGridSplitMode(layout, assignedIds, tree)
+        return enterGridSplitMode(layout, assignedIds, tree, state.splitMode ? state.splitInboxPrimary : tools.inboxOpen())
     }
 
     // ── Пресеты сплит-режима ─────────────────────────────────────────────────
@@ -1314,6 +1387,8 @@ function createSplitApi ({
         }
         if (state.splitMode && memberIds.length >= 2) {
             // The preset remembers how the split looks right now: dividers and the zoom of each pane.
+            entry.inboxPrimary = !!state.splitInboxPrimary
+            if (state.splitLayout !== '2col') entry.zoneIds = [...state.splitZoneIds]
             entry.leftPct = state.splitLeftPct || 50
             entry.rowPct  = state.gridRowPct || 50
             entry.sidePct = state.gridSidePct || 50
@@ -1376,7 +1451,7 @@ function createSplitApi ({
         if (!preset) return false
         state.splitPresetId = null
 
-        const existingIds = preset.memberIds.filter(mid => state.activeMessengers.some(m => m.id === mid))
+        const existingIds = allowedMembers(preset.memberIds, state.activeMessengers.filter(m => tools.canUse(m.id)), tools.enabled)
         if (existingIds.length === 0) return false
 
         const primaryId = existingIds[0]
@@ -1464,9 +1539,12 @@ function createSplitApi ({
         }
         state.splitMode = wasSplitMode
 
+        const gridMembers = Array.isArray(preset.zoneIds) && preset.zoneIds[0] === primaryId
+            ? preset.zoneIds.map(mid => existingIds.includes(mid) ? mid : null)
+            : existingIds
         const opened = preset.layout === '2col'
-            ? enterSplitMode(existingIds[1])
-            : enterGridSplitMode(preset.layout, existingIds)
+            ? enterSplitMode(existingIds[1], preset.inboxPrimary === true)
+            : enterGridSplitMode(preset.layout, gridMembers, preset.tree, preset.inboxPrimary === true)
         if (opened) {
             if (preset.layout === '2col') setSplitFocus('left') // a preset opens with the focus on its first pane
             state.splitPresetId = preset.id
@@ -1689,7 +1767,7 @@ function createSplitApi ({
     // ── Switch secondary tab ──────────────────────────────────────────────────
 
     function switchSplitTab (id) {
-        if (id === state.activeTabId) return
+        if (id === state.activeTabId || !tools.canUse(id) || (state.splitInboxPrimary && toolKey(id) === 'inbox')) return
 
         if (state.splitTabId) {
             const prev = document.getElementById(`webview-${state.splitTabId}`)
@@ -1700,7 +1778,8 @@ function createSplitApi ({
         }
 
         state.splitTabId = id
-        awake(id)
+        if (!toolKey(id)) awake(id)
+        _syncTools()
         const wv = document.getElementById(`webview-${id}`)
         if (wv) {
             wv.classList.add('split-secondary')
@@ -1714,7 +1793,7 @@ function createSplitApi ({
         setSplitFocus('right')
 
         // Сохраняем состояние в store
-        store?.set?.('split.saved', { splitTabId: id, splitLeftPct: state.splitLeftPct || 50, presetId: state.splitPresetId || null })
+        persistColumns()
     }
 
     // ── Callbacks from renderer.js ────────────────────────────────────────────
@@ -1767,7 +1846,7 @@ function createSplitApi ({
 
         if (state.splitTabId === id) {
             state.splitTabId = null
-            if (state.activeMessengers.length >= 2) showPicker()
+            if (state.activeMessengers.length >= 2 || (state.activeTabId && tools.available())) showPicker()
             else exitSplitMode()
         }
     }
@@ -1807,7 +1886,7 @@ function createSplitApi ({
         }
         // Обновляем сохранённый pct после перетаскивания
         if (state.splitMode && state.splitTabId) {
-            store?.set?.('split.saved', { splitTabId: state.splitTabId, splitLeftPct: state.splitLeftPct || 50, presetId: state.splitPresetId || null })
+            persistColumns()
         }
         // BUGFIX ("позиция разделителя не запоминается при выходе и входе"):
         // 'split.saved' (above) — только для восстановления АКТИВНОЙ сессии
@@ -1826,7 +1905,7 @@ function createSplitApi ({
         e.stopPropagation()
         applyLeft(50)
         if (state.splitMode && state.splitTabId) {
-            store?.set?.('split.saved', { splitTabId: state.splitTabId, splitLeftPct: 50, presetId: state.splitPresetId || null })
+            persistColumns()
         }
         if (!_savePresetDividers()) store?.set?.('splitLeftPctPref', 50)
     })
@@ -2079,6 +2158,7 @@ function createSplitApi ({
     }
 
     return {
+        tools, removeTool, routeMessenger, openInboxPane, restoreSaved,
         enterSplitMode,
         enterGridSplitMode,
         openLayoutEditor,

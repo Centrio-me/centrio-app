@@ -252,6 +252,8 @@ function createChatView({ onReloadTab = null, onNewest = () => {}, onDismissPend
     document.addEventListener('keydown', (e) => {
         if (root.hidden || e.defaultPrevented || root.contains(e.target)) return
         const t = e.target
+        const pane = root.closest?.('.split-tool')
+        if (pane && !pane.contains(t) && t !== document.body) return
         if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) return
         // a window of Centrio over everything (settings, a modal) keeps its own keys
         if (document.querySelector('.modal.active, .modal-overlay.active') || [...document.querySelectorAll('[role="dialog"]')].some((d) => !root.contains(d) && d.offsetParent)) return

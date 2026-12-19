@@ -108,7 +108,7 @@ function el(tag, cls, text) {
  *   ipcRenderer: { send: Function, invoke: Function }, canOpen?: (opts: { quiet: boolean }) => boolean }} deps
  * canOpen: the PRO and on/off check of access.js; quiet = no upgrade window (opening by itself at start-up)
  */
-function createAllInbox({ state, switchTab, tGet, ipcRenderer, canOpen, store = null }) {
+function createAllInbox({ state, switchTab, tGet, ipcRenderer, canOpen, openInSplit, store = null }) {
     // a word the language has not got shows as its fallback (tGet gives the key back for a missing one)
     const t = (key, fallback) => {
         if (typeof tGet !== 'function') return fallback
@@ -760,16 +760,21 @@ function createAllInbox({ state, switchTab, tGet, ipcRenderer, canOpen, store = 
     // the list is as wide as the person made it (its edge next to the page is dragged)
     const resize = attachPanelResize({ panel, contentOf: () => document.getElementById('contentArea') })
 
+    let splitHost = null
+    let removePane = null
     function setOpen(next, { quiet = false } = {}) {
         if (next && canOpen && !canOpen({ quiet })) return
+        if (next && state.splitMode && !splitHost && openInSplit?.()) return
+        if (!next && splitHost) { removePane(); return }
+        if (next && splitHost && open) return
         open = next
-        if (open) { place(); resize.placeEdge() }
+        if (open) { if (!splitHost) { place(); resize.placeEdge() } }
         else { chats?.close(); document.querySelectorAll(`webview.${WARM_CLASS}`).forEach((v) => v.classList.remove(WARM_CLASS)) }
-        document.body.classList.toggle('all-inbox-open', open)
+        document.body.classList.toggle('all-inbox-open', open && !splitHost)
         if (!open) document.dispatchEvent(new CustomEvent('all-inbox-closed'))
         button.classList.toggle('active', open)
         panel.hidden = !open
-        writeStorage(OPEN_KEY, open ? '1' : '')
+        if (!splitHost) writeStorage(OPEN_KEY, open ? '1' : '')
         clearInterval(timer)
         timer = null
         if (open) {
@@ -780,6 +785,25 @@ function createAllInbox({ state, switchTab, tGet, ipcRenderer, canOpen, store = 
 
     // back to the window: the list is read at once, not at the next tick
     onAttentionChange(() => { if (open && !isAway()) readAll() })
+
+    function mountSplit(host, remove) {
+        const wasOpen = open
+        const chat = contentArea.querySelector('.aic')
+        splitHost = host
+        removePane = remove
+        document.body.classList.remove('all-inbox-open')
+        host.append(panel)
+        if (chat) host.append(chat)
+        setOpen(true, { quiet: true })
+        return () => {
+            splitHost = removePane = null
+            if (chat) contentArea.append(chat)
+            place()
+            if (wasOpen && !state.splitMode && (!canOpen || canOpen({ quiet: true }))) {
+                setOpen(true, { quiet: true })
+            } else setOpen(false)
+        }
+    }
 
     button.addEventListener('click', () => setOpen(!open))
     panel.querySelector('.ai-close')?.addEventListener('click', () => setOpen(false))
@@ -803,6 +827,7 @@ function createAllInbox({ state, switchTab, tGet, ipcRenderer, canOpen, store = 
     document.addEventListener('keydown', (e) => {
         if (!open || !searchEl) return
         const active = document.activeElement
+        if (splitHost && !splitHost.contains(active)) return
         const typing = /^(INPUT|TEXTAREA)$/.test(active?.tagName || '') || active?.isContentEditable
         // an open conversation keeps Ctrl+F for itself unless the person is in the list (chat-view.js)
         const inChat = active?.closest?.('.aic') || (document.querySelector('.aic:not([hidden])') && !panel.contains(active))
@@ -838,7 +863,7 @@ function createAllInbox({ state, switchTab, tGet, ipcRenderer, canOpen, store = 
     })
 
     if (readStorage(OPEN_KEY, '') === '1') setOpen(true, { quiet: true })
-    return { setOpen, refresh: readAll, isOpen: () => open, openChatView: (chat, adapterId) => chats?.open(chat, adapterId) }
+    return { setOpen, mountSplit, refresh: readAll, isOpen: () => open, openChatView: (chat, adapterId) => chats?.open(chat, adapterId) }
 }
 
 module.exports = { createAllInbox }

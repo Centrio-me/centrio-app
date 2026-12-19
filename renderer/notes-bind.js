@@ -1032,6 +1032,10 @@ function bindNotesUi({ store, tGet, authorizedInvoke, invokeIpc, openRightPanel,
 
     return {
         updateButtonVisibility,
+        finishSplitEdit() {
+            saveQueue.flush()
+            showList()
+        },
         // folders (2026-11-11): which one is open, the person's list, moving a note into one
         setFolderFilter(id) { folderFilter = id || 'all'; renderList() },
         setFolders(list) { folders = Array.isArray(list) ? list : []; if (folderFilter !== 'all' && !folders.some(fd => fd.id === folderFilter)) folderFilter = 'all'; renderFolderSelect(); renderList() },

@@ -37,7 +37,7 @@ function bindPasswordsUi({ store, state, invokeIpc, openRightPanel, closeRightPa
     const editor = document.getElementById('passwordsEditor')
     const noteEl = document.getElementById('passwordsNote')
     const actionsEl = panel ? panel.querySelector('.app-notif-header-actions') : null
-    if (!btn || !panel || !listEl || !editor) return { applyVisibility() {}, vaultChanged() {}, applyRemote() {}, refresh() {} }
+    if (!btn || !panel || !listEl || !editor) return { applyVisibility() {}, vaultChanged() {}, applyRemote() {}, refresh() {}, conceal() {} }
 
     const t = (key, params = {}) => {
         const code = (store.get('settings', {}) || {}).language || 'ru'
@@ -56,6 +56,7 @@ function bindPasswordsUi({ store, state, invokeIpc, openRightPanel, closeRightPa
     let gateMode = 'unlock' // 'unlock' | 'recover'
     let flash = null // { text, kind, at }
     const revealed = new Map() // id -> { password, timer }
+    let revealVersion = 0
     const removing = new Map() // id -> timer
 
     const el = (tag, className, text) => {
@@ -105,11 +106,13 @@ function bindPasswordsUi({ store, state, invokeIpc, openRightPanel, closeRightPa
         noteEl.className = `pm-note${flash && flash.kind === 'err' ? ' pm-note-err' : ''}`
     }
 
-    const activeMessenger = () => (state.activeTabId ? state.activeMessengers.find((m) => m.id === state.activeTabId) || null : null)
+    const activeMessenger = () => (!state.splitInboxPrimary && state.activeTabId
+        ? state.activeMessengers.find((m) => m.id === state.activeTabId) || null : null)
 
     // ── data ─────────────────────────────────────────────────────────────────────────────────────────────
     async function refresh() {
         const result = await invokeIpc('pm:status')
+        if (result?.success && result.state !== 'unlocked' && status.state === 'unlocked') conceal()
         if (result && result.success) status = { ...status, ...result }
         pmSync.blocked = !!status.mismatch
         entries = []
@@ -269,7 +272,10 @@ ${groups.slice(4).join('-')}`)
         input.input.addEventListener('keydown', (event) => { if (event.key === 'Enter') submit() })
         box.append(input.wrap, error, textBtn(t('unlock'), 'qr-btn-primary pm-gate-btn', submit))
         box.appendChild(textBtn(t('recoverLink'), 'pm-link-btn pm-back', () => { gateMode = 'recover'; render() }))
-        setTimeout(() => input.input.focus(), 30)
+        // A restored split can have another editor or the app PIN prompt in focus.
+        if (!panel.closest('.split-tool')) setTimeout(() => {
+            if (!panel.closest('.split-tool') && panel.classList.contains('active')) input.input.focus()
+        }, 30)
         return box
     }
 
@@ -381,7 +387,9 @@ ${groups.slice(4).join('-')}`)
     async function toggleReveal(entry) {
         const existing = revealed.get(entry.id)
         if (existing) { clearTimeout(existing.timer); revealed.delete(entry.id); render(); return }
+        const version = revealVersion
         const result = await invokeIpc('pm:reveal', entry.id)
+        if (version !== revealVersion || !panel.classList.contains('active')) return
         if (!result || !result.success) { setFlash(t('errFill'), 'err'); return }
         const timer = setTimeout(() => { revealed.delete(entry.id); render() }, REVEAL_MS)
         revealed.set(entry.id, { password: result.password, timer })
@@ -579,16 +587,33 @@ ${groups.slice(4).join('-')}`)
         if (!enabled() && getActivePanelKey && getActivePanelKey() === 'passwords') closeRightPanel()
     }
 
+    function conceal() {
+        revealVersion++
+        revealed.forEach(r => clearTimeout(r.timer))
+        revealed.clear()
+        openId = null
+        recoveryCode = null
+        editor.textContent = ''
+        editor.style.display = 'none'
+        listEl.textContent = ''
+    }
     const observer = new MutationObserver(() => {
-        if (panel.classList.contains('active')) { editor.style.display = 'none'; view = 'main'; refresh() }
+        if (panel.classList.contains('active')) { view = 'main'; refresh() }
+        else conceal()
     })
     observer.observe(panel, { attributes: true, attributeFilter: ['class'] })
+    const lockScreen = document.getElementById('lockScreen')
+    if (lockScreen) new MutationObserver(() => {
+        if (lockScreen.style.display !== 'flex' || !panel.closest('.split-tool')) return
+        conceal()
+        invokeIpc('pm:lock').then(refresh).catch(() => {})
+    }).observe(lockScreen, { attributes: true, attributeFilter: ['style'] })
     document.addEventListener('click', (event) => {
         if (event.target.closest('.tab, .messenger-item') && status.state === 'unlocked') setTimeout(render, 80)
     })
 
     refresh()
-    return { applyVisibility, vaultChanged, applyRemote, refresh }
+    return { applyVisibility, vaultChanged, applyRemote, refresh, conceal }
 }
 
 module.exports = { bindPasswordsUi, generatePassword }

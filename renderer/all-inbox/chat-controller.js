@@ -273,6 +273,7 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
     // a messenger chosen by the person (sidebar, split pane) while our window is open: the window steps aside; our own
     // switch to the chat's messenger is not that (renderer.js switchTab sends centrio-switch-request first)
     document.addEventListener('centrio-switch-request', (e) => {
+        if (state.splitMode && host.classList?.contains('split-has-inbox')) return
         const id = e && e.detail && e.detail.id
         if (current && id && id !== current.chat.messengerId) close()
     })

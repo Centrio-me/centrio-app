@@ -54,6 +54,8 @@ function createNotesWindow({ tGet, authorizedInvoke, getNotesApi }) {
 
     let folders = []
     let current = 'all'
+    let inSplit = false
+    let bodyWatch = null
     let notes = []
 
     const counts = () => {
@@ -274,11 +276,14 @@ function createNotesWindow({ tGet, authorizedInvoke, getNotesApi }) {
         document.body.style.setProperty('--notes-dock-w', `${w}px`)
     }
     function undock() {
+        bodyWatch?.disconnect()
+        bodyWatch = null
         overlay.classList.remove('is-docked')
         document.body.classList.remove('notes-docked')
         dockWatch?.disconnect(); dockWatch = null
     }
     function open({ docked = false } = {}) {
+        if (inSplit) return
         // beside a chat only where the chat keeps its room; in a narrow window the notes open over it, as a window
         if (docked) { const area = document.getElementById('contentArea'); if (!area || !canDock(area.getBoundingClientRect().width)) docked = false }
         const panel = document.getElementById('notesPanel')
@@ -295,28 +300,54 @@ function createNotesWindow({ tGet, authorizedInvoke, getNotesApi }) {
             const area = document.getElementById('contentArea')
             if (area) dockWatch.observe(area)
             // the chat closed: the notes beside it close with it
-            const bodyWatch = new MutationObserver(() => { if (!document.body.classList.contains('all-inbox-chat-open')) { bodyWatch.disconnect(); hide() } })
+            bodyWatch?.disconnect()
+            bodyWatch = new MutationObserver(() => { if (!document.body.classList.contains('all-inbox-chat-open')) hide() })
             bodyWatch.observe(document.body, { attributes: true, attributeFilter: ['class'] })
         } else undock()
         loadFolders()
     }
 
     function hide() {
+        if (inSplit) return
         undock()
         overlay.hidden = true
         document.body.classList.remove('notes-window-open')
         document.getElementById('notesPanel')?.classList.remove('active')
     }
 
+    function mountSplit(host) {
+        undock()
+        const panel = document.getElementById('notesPanel')
+        inSplit = true
+        document.body.classList.remove('notes-window-open')
+        overlay.removeAttribute('aria-modal')
+        overlay.setAttribute('role', 'region')
+        host.append(overlay)
+        main.append(panel)
+        overlay.hidden = false
+        panel.classList.add('active')
+        loadFolders()
+        getNotesApi()?.reload()
+        return () => {
+            inSplit = false
+            getNotesApi()?.finishSplitEdit()
+            hide()
+            overlay.setAttribute('role', 'dialog')
+            overlay.setAttribute('aria-modal', 'true')
+            document.body.append(overlay)
+        }
+    }
+
     close.addEventListener('click', hide)
     overlay.addEventListener('mousedown', (e) => { if (e.target === overlay && !overlay.classList.contains('is-docked')) hide() })
     document.addEventListener('keydown', (e) => {
-        if (e.key !== 'Escape' || overlay.hidden) return
+        if (inSplit || e.key !== 'Escape' || overlay.hidden) return
         if (document.querySelector('.notes-image-viewer:not([hidden])')) return
         hide()
     })
 
     return {
+        mountSplit,
         open,
         close: hide,
         isOpen: () => !overlay.hidden,

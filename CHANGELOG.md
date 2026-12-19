@@ -6,6 +6,12 @@ This is a **technical companion to the in-app changelog** shown in the "Исто
 
 The format is based on Keep a Changelog. This project does not currently follow strict Semantic Versioning (patch numbers are sometimes skipped or reused across build attempts), so version numbers should be read as chronological release identifiers rather than strict semver.
 
+## [Unreleased]
+
+### Added
+- В сплите можно открыть «Все мессенджеры», заметки, задачи и пароли. Например, оставьте переписку слева, а справа запишите договорённости и добавьте задачи.
+- Для сплита достаточно одного мессенджера. Расположение инструментов и размеры панелей можно сохранить в пресете.
+
 ## [3.18.1] - 2026-12-19
 
 ### Changed

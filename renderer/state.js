@@ -46,6 +46,7 @@ const state = {
     vpnActive: false, // фактический статус подключения VPN (не путать с per-app предпочтением vpnAppModes)
     // ── Split-screen ──────────────────────────────────────────────────────────
     splitMode:    false,   // is split mode active?
+    splitInboxPrimary: false,
     splitTabId:   null,    // ID of the secondary (right pane) messenger — only used when splitLayout === '2col'
     splitFocus:   'left',  // 'left' | 'right' — which pane receives tab switches (2col layout only)
     splitLeftPct: 50,      // divider position 20–80 % (2col layout only)

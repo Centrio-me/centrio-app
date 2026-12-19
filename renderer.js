@@ -1780,6 +1780,7 @@ function switchTab(id) {
     }
     // In split mode route to the focused pane
     if (state.splitMode) {
+        splitApi?.routeMessenger(id)
         if (state.splitLayout !== '2col') {
             if (state.splitZoneFocus !== 0) {
                 splitApi?.switchGridZone(state.splitZoneFocus, id)
@@ -1947,13 +1948,8 @@ function switchTab(id) {
     // ПОЛУЧЕНИЕ АКТИВНОГО WEBVIEW
     // ==============================
     function getActiveWebview() {
-        // In split mode return the focused pane's webview
-        if (state.splitMode && state.splitFocus === 'right') {
-            if (!state.splitTabId) return null
-            return document.getElementById(`webview-${state.splitTabId}`)
-        }
-        if (!state.activeTabId) return null
-        return document.getElementById(`webview-${state.activeTabId}`)
+        const id = getFocusedMessengerId(state)
+        return id ? document.getElementById(`webview-${id}`) : null
     }
 
     // ==============================
@@ -1974,6 +1970,7 @@ function syncZoomState() {
 }
 
 function applyTabZoom(level) {
+    if (state.splitMode && !getFocusedMessengerId(state)) return
     const nextZoom = Math.max(0.25, Math.min(5, level))
     state.tabZoomLevel = nextZoom
 
@@ -4140,16 +4137,23 @@ function applyTabZoom(level) {
     function closeRightPanel() {
         rightPanelActiveKey = null
         rightPanelEl?.classList.remove('open')
-        Object.values(rightPanelSections).forEach(el => el?.classList.remove('active'))
-        Object.values(rightPanelButtons).forEach(btn => btn?.classList.remove('active'))
+        Object.entries(rightPanelSections).forEach(([key, el]) => {
+            if (splitApi.tools.has(key)) return
+            el?.classList.remove('active')
+            rightPanelButtons[key]?.classList.remove('active')
+        })
     }
 
     function openRightPanel(key) {
+        if (splitApi.tools.focusTool(key)) return
         document.dispatchEvent(new CustomEvent('close-all-popups'))
         rightPanelActiveKey = key
         rightPanelEl?.classList.add('open')
-        Object.entries(rightPanelSections).forEach(([k, el]) => el?.classList.toggle('active', k === key))
-        Object.entries(rightPanelButtons).forEach(([k, btn]) => btn?.classList.toggle('active', k === key))
+        Object.entries(rightPanelSections).forEach(([k, el]) => {
+            if (splitApi.tools.has(k)) return
+            el?.classList.toggle('active', k === key)
+            rightPanelButtons[k]?.classList.toggle('active', k === key)
+        })
         document.dispatchEvent(new CustomEvent('popup-opened'))
     }
 
@@ -4244,7 +4248,8 @@ function applyTabZoom(level) {
         window.__centrioAnnouncements.start()
     }
     const allInboxAccess = createAllInboxAccess({ store, tGet, hasEffectivePro, showUpgradeModal })
-    window.__centrioAllInbox = createAllInbox({ state, switchTab, tGet, ipcRenderer, canOpen: allInboxAccess.canOpen, store })
+    window.__centrioAllInbox = createAllInbox({ state, switchTab, tGet, ipcRenderer,
+        canOpen: allInboxAccess.canOpen, openInSplit: splitApi.openInboxPane, store })
     if (window.__centrioAllInbox) allInboxAccess.attach(window.__centrioAllInbox)
     // Work hours (3.7.1): outside them team messengers / the person's work services stay quiet (renderer/webview-notify.js).
     window.__centrioWorkHours = createWorkHours({ state, store })
@@ -4394,10 +4399,15 @@ function applyTabZoom(level) {
         // the conversation instead of over it (Oleg, 2026-11-13: «универсальный чат + полноценное дерево заметок»); tasks
         // open in the right panel beside them
         openRightPanel: () => notesWindow.open({ docked: document.body.classList.contains('all-inbox-chat-open') }),
-        closeRightPanel: () => notesWindow.close(),
+        closeRightPanel: () => splitApi.tools.has('notes') ? splitApi.removeTool('notes') : notesWindow.close(),
         onNotesChange: (list) => notesWindow.notesChanged(list),
         getUserIsPro: hasEffectivePro,
         requirePro
+    })
+
+    splitApi.tools.bindPanels({
+        rightPanelButtons, rightPanelSections, closeRightPanel, getActiveKey: () => rightPanelActiveKey,
+        allInboxAccess, notesWindow, hasEffectivePro, todosUiApiRef, passwordsApi, store
     })
 
     // Ассистент — реальный чат с tool-calling (см. .claude/plans/ai-assistant.plan.md).
@@ -4637,31 +4647,7 @@ function applyTabZoom(level) {
     }
 
     // ── Восстанавливаем сплит-режим если был открыт при закрытии ──
-    const _savedSplit = store.get('split.saved', null)
-    if (_savedSplit?.layout && _savedSplit.layout !== '2col' && state.activeMessengers.length >= 2) {
-        if (splitApi.enterGridSplitMode(_savedSplit.layout, undefined, _savedSplit.tree)) {
-            const zoneIds = Array.isArray(_savedSplit.zoneIds) ? _savedSplit.zoneIds : []
-            zoneIds.forEach((zid, i) => {
-                if (i === 0 || !zid) return
-                if (state.activeMessengers.some(m => m.id === zid)) {
-                    splitApi.switchGridZone(i, zid)
-                }
-            })
-        }
-    } else if (_savedSplit?.splitTabId && state.activeMessengers.length >= 2) {
-        const _splitTarget = state.activeMessengers.find(m => m.id === _savedSplit.splitTabId)
-        if (_splitTarget) {
-            state.splitLeftPct = _savedSplit.splitLeftPct || 50
-            if (splitApi.enterSplitMode()) {
-                splitApi.switchSplitTab(_savedSplit.splitTabId)
-            }
-        }
-    }
-
-    if (state.splitMode && _savedSplit?.presetId && splitApi.getPresets().some(p => p.id === _savedSplit.presetId)) {
-        state.splitPresetId = _savedSplit.presetId
-        splitApi.restorePresetLook()
-    }
+    if (initialExtState.split === true && hasEffectivePro()) splitApi.restoreSaved()
     splitApi.renderPinnedPresets()
 
     // Обновляем уведомления после полной загрузки (на случай если при init токена ещё не было)

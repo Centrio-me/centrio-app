@@ -1180,10 +1180,10 @@ html[data-fx] .ai-alpha { background: linear-gradient(rgba(14, 18, 32, .92), rgb
 
 /* 3.8.3: in a split the zones layer (fixed, over everything) and its handles would cover our conversation window —
    in three columns its «Выбрать мессенджер» places took the clicks; they step aside while the window is open */
-body.all-inbox-chat-open #splitZones,
-body.all-inbox-chat-open #splitZonePicker,
-body.all-inbox-chat-open .split-handle,
-body.all-inbox-chat-open #splitPicker { display: none !important; }
+body.all-inbox-chat-open:not(:has(.split-has-inbox)) #splitZones,
+body.all-inbox-chat-open:not(:has(.split-has-inbox)) #splitZonePicker,
+body.all-inbox-chat-open:not(:has(.split-has-inbox)) .split-handle,
+body.all-inbox-chat-open:not(:has(.split-has-inbox)) #splitPicker { display: none !important; }
 
 /* «Удалить сообщение?» (3.8.3): a card over the conversation, the conversation dimmed behind it */
 .aic-ask {
