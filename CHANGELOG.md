@@ -6,6 +6,15 @@ This is a **technical companion to the in-app changelog** shown in the "Исто
 
 The format is based on Keep a Changelog. This project does not currently follow strict Semantic Versioning (patch numbers are sometimes skipped or reused across build attempts), so version numbers should be read as chronological release identifiers rather than strict semver.
 
+## [Unreleased]
+
+### Changed
+- В списке VPN теперь видно больше серверов. Флаги и пинг выровнены, а задержку личного сервера можно проверить нажатием на число.
+- Во время проверки пинга серверы остаются на своих местах. Список сортируется, когда готовы все результаты.
+
+### Fixed
+- Если личный VPN не подключился, Centrio подскажет, на каком этапе возникла ошибка, когда причина известна.
+
 ## [3.18.0] - 2026-12-19
 
 ### Added

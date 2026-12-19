@@ -1,6 +1,7 @@
 const { activeProUltraExpiry } = require('../shared/vpn-default')
 const { flagCountryCode, flagImgUrl, splitFlag } = require('./vpn-country-flag')
 const { formatVpnDisplayName } = require('./vpn-display-name')
+const { pingQuality } = require('./vpn-latency')
 const MAX_TIMEOUT_MS = 2147483647
 const CATALOG_REFRESH_MS = 90000
 const EMPTY_CATALOG_RETRY_MS = 20000
@@ -364,6 +365,7 @@ function bindManagedVpn({ document, authorizedInvoke, invokeIpc, tGet, onLayout,
         const measured = typeof row.pingMs === 'number'
         const checking = pingRead?.targets.has(row.id) && !pingRead.received.has(row.id)
         row.latency.classList.toggle('vpn-ping-pending', Boolean(checking))
+        row.latency.setAttribute('data-quality', checking ? 'pending' : pingQuality(row.pingMs, row.pingStale))
         row.latency.textContent = checking ? tGet('network.vpnPinging')
             : measured ? (row.pingStale ? '≈' : '') + tGet('network.vpnPingMs', { ms: row.pingMs }) : ''
         row.latency.title = checking ? '' : row.pingStale ? tGet('network.vpnPingLastMeasured')

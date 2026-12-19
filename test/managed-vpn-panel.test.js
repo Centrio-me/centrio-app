@@ -104,6 +104,24 @@ test('a server picked by hand that cannot open the messengers stays yellow and s
     assert.equal(t.nodes.vpnManagedResult.textContent, 'network.managedVpnLimited')
 })
 
+test('latency chips distinguish fresh, stale and missing samples and reset while measuring', async () => {
+    const data = { activeServerId: null, servers: [
+        { id: 'a', name: 'A', pingMs: 99 }, { id: 'b', name: 'B', pingMs: 100 },
+        { id: 'c', name: 'C', pingMs: 250 }, { id: 'd', name: 'D', pingMs: 6, pingStale: true },
+        { id: 'e', name: 'E', pingMs: null }
+    ] }
+    const t = setup({ answers: { 'vpn-managed-servers': { success: true, data }, 'vpn-managed-ping': 'hold' } })
+    await t.panel.setEntitlement(true)
+    const levels = () => t.nodes.vpnManagedServers.children.map(row => row.children[2].getAttribute('data-quality'))
+    assert.deepEqual(levels(), ['good', 'ok', 'bad', 'stale', 'missing'])
+    const measuring = t.panel.refreshLatency()
+    await tick()
+    assert.ok(levels().every(level => level === 'pending'))
+    t.pending[0]({ success: true, data })
+    await measuring
+    assert.deepEqual(levels(), ['good', 'ok', 'bad', 'stale', 'missing'])
+})
+
 test('rows keep their place while latency arrives and are sorted when the measurement ends', async () => {
     const t = setup({ answers: {
         'vpn-managed-servers': { success: true, data: { servers: [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }], activeServerId: null } },

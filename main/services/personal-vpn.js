@@ -1,16 +1,24 @@
 'use strict'
 
+const publicErrors = new Set([
+    'VPN_START_TIMEOUT', 'VPN_START_CRASHED', 'VPN_NOT_INSTALLED', 'VPN_INVALID_LINK', 'VPN_PERSONAL_UNREACHABLE'
+])
+
 // The engine starts listening before it connects upstream. Do not send tabs to that port until
 // the isolated HTTPS check has succeeded and the same engine is still running.
 function createPersonalVpn({ vpn, probe, route, remember, getOwner, onLog }) {
     let checking = false
-    let failed = false
+    let failureCode = null
+    function markFailed(error) {
+        // The raw error may contain a private subscription link or engine configuration.
+        failureCode = publicErrors.has(error?.code) ? error.code : 'VPN_PERSONAL_FAILED'
+    }
     async function connect(parsed, link) {
         const owner = getOwner()
         const replacing = vpn.getStatus().active
         let applying = false
         checking = true
-        failed = false
+        failureCode = null
         try {
             const port = await vpn.startProxy(parsed, onLog)
             const isCurrent = () => {
@@ -26,7 +34,7 @@ function createPersonalVpn({ vpn, probe, route, remember, getOwner, onLog }) {
             remember(link)
             return vpn.getStatus()
         } catch (error) {
-            failed = owner === getOwner()
+            if (owner === getOwner()) markFailed(error)
             if (applying || replacing) await route(null).catch(() => {})
             await vpn.stopProxy().catch(() => {})
             throw error
@@ -37,12 +45,12 @@ function createPersonalVpn({ vpn, probe, route, remember, getOwner, onLog }) {
 
     return {
         connect,
-        reset() { failed = false },
-        markFailed() { failed = true },
+        reset() { failureCode = null },
+        markFailed,
         status() {
             const current = vpn.getStatus()
             if (checking) return { ...current, active: false, name: null, checking: true }
-            return failed && !current.active ? { ...current, personalFailed: true } : current
+            return failureCode && !current.active ? { ...current, personalFailed: true, personalFailureCode: failureCode } : current
         }
     }
 }

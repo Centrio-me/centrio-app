@@ -14,7 +14,7 @@ function fixture() {
         route: async port => { state.routes.push(port); if (state.rejectRoutes && port) throw Error('route error') },
         remember: link => state.saved.push(link), getOwner: () => state.owner
     })
-    return { personal, state }
+    return { personal, state, vpn }
 }
 
 test('a listening port only becomes active after validation, including a non-default port', async () => {
@@ -45,5 +45,20 @@ for (const failure of ['network', 'engine', 'account', 'routes']) {
         assert.deepEqual(state.routes, failure === 'routes' ? [state.port, null] : [])
         assert.deepEqual(state.saved, [])
         assert.equal(!!personal.status().personalFailed, failure !== 'account')
+        if (failure === 'network') assert.equal(personal.status().personalFailureCode, 'VPN_PERSONAL_UNREACHABLE')
+        if (failure === 'account') assert.equal(personal.status().personalFailureCode, undefined)
     })
 }
+
+test('known launch failures survive reopening the panel without exposing raw VPN errors', async () => {
+    const { personal, vpn } = fixture()
+    vpn.startProxy = async () => { throw Object.assign(Error('private details'), { code: 'VPN_START_TIMEOUT' }) }
+    await assert.rejects(personal.connect({}, 'sensitive'))
+    assert.equal(personal.status().personalFailureCode, 'VPN_START_TIMEOUT')
+    assert.ok(!JSON.stringify(personal.status()).includes('private'))
+    personal.markFailed({ code: 'private details' })
+    assert.ok(!JSON.stringify(personal.status()).includes('private'))
+    personal.reset()
+    assert.equal(personal.status().personalFailureCode, undefined)
+    assert.equal(personal.status().personalFailed, undefined)
+})

@@ -356,6 +356,7 @@ function registerVpnIpc ({ getMainWindow }) {
     })
     runVpnEngineOperation = managed.run
     restorePersonalVpn = () => managed.run(async () => {
+        const owner = managedAccountId()
         const vpn = getVpn()
         const value = store.get('vpnActiveLink', null)
         if (!value || managed.hasActive() || vpn.getStatus().active) return
@@ -365,8 +366,9 @@ function registerVpnIpc ({ getMainWindow }) {
             const status = await personal.connect(vpn.parseVpnLink(link), link)
             const win = getMainWindow()
             if (win && !win.isDestroyed()) win.webContents.send('vpn-restored', status)
-        } catch {
-            personal.markFailed()
+        } catch (error) {
+            if (owner !== managedAccountId()) return
+            personal.markFailed(error)
             const win = getMainWindow()
             if (win && !win.isDestroyed()) win.webContents.send('vpn-restore-failed')
         }
