@@ -43,6 +43,7 @@ test('opening a subscription pays at most the plan price and checks the answer',
     assert.equal(sub.chargedUsdMinor, 150)
     const post = fetchImpl.calls.find(c => c[0] === 'POST')
     assert.equal(post[2].max_charge_minor, 150)
+    assert.equal(post[2].managed_devices, true)
     assert.equal(post[2].external_user_id, 'team-u1')
 })
 
@@ -79,15 +80,103 @@ test('a subscription of another person or with another device count is not accep
     await assert.rejects(hex.issue({ accessId: 'row1', userId: 'u1' }), { code: 'hex_response_unverified' })
 })
 
-test('extending pays for the days added, priced from the 30-day plan', async () => {
+const expiry = new Date('2027-01-07T10:00:00Z')
+const renewal = { accessId: 'row1', userId: 'u1', subscriptionId: 'sub1', days: 3, expiresAt: expiry }
+const quoted = { success: true, subscription_id: 'sub1', days: 3, charge_minor: 12, end_date_after: '2027-01-10T10:00:00Z' }
+const pricePlan = [/^GET \/plans$/, () => reply(200, {
+    success: true, currency: 'USD', plans: [{ plan_uuid: PLAN, days: 30, devices: 5, price_minor: 116 }]
+})]
+const missingOperation = [/^GET \/operations\//, () => reply(404, { error_code: 'operation_not_found' })]
+const quoteRoute = /^GET \/subscriptions\/sub1\/renew-quote\?days=3$/
+const renewRoute = /^POST \/subscriptions\/sub1\/renew-custom$/
+const provider = fetchImpl => createTeamVpnHex({ mode: 'live', apiKey: KEY, planId: PLAN, fetchImpl, clock: () => expiry.getTime() - 60000 })
+
+test('extending sets the exact quoted ceiling without padding', async () => {
     const fetchImpl = fakeFetch([
         plans(),
         [/^GET \/operations\//, () => reply(404, { error_code: 'operation_not_found' })],
-        [/^POST \/subscriptions\/sub1\/renew-custom$/, (_p, init) => reply(200, { success: true, custom_id: JSON.parse(init.body).custom_id, charged_minor: 50, days_added: 10, subscription: subscription({ end_date: '2027-01-17T10:00:00Z' }) })]
+        [/^GET \/subscriptions\/sub1\/renew-quote\?days=10$/, () => reply(200, { ...quoted, days: 10, charge_minor: 50, end_date_after: '2027-01-17T10:00:00Z' })],
+        [renewRoute, (_p, init) => reply(200, { success: true, custom_id: JSON.parse(init.body).custom_id, charged_minor: 50, days_added: 10, subscription: subscription({ end_date: '2027-01-17T10:00:00Z' }) })]
     ])
-    const hex = createTeamVpnHex({ mode: 'live', apiKey: KEY, planId: PLAN, fetchImpl })
-    const sub = await hex.extend({ accessId: 'row1', userId: 'u1', subscriptionId: 'sub1', days: 10, step: 'x' })
+    const sub = await provider(fetchImpl).extend({ ...renewal, days: 10 })
     assert.equal(sub.expiresAt.toISOString(), '2027-01-17T10:00:00.000Z')
     const post = fetchImpl.calls.find(c => c[0] === 'POST')
-    assert.equal(post[2].max_charge_minor, 51)
+    assert.equal(post[2].max_charge_minor, 50)
+})
+
+test('one renewal step can only be 3 to 30 whole days, checked before any request', async () => {
+    const fetchImpl = fakeFetch([])
+    const hex = provider(fetchImpl)
+    for (const days of [0, 1, 2, 3.5, 31, 400]) {
+        await assert.rejects(hex.extend({ ...renewal, days }), { code: 'invalid_access' })
+    }
+    assert.equal(fetchImpl.calls.length, 0)
+})
+
+test('an overpriced, mismatched or stale quote cannot reach the payment endpoint', async () => {
+    for (const over of [{ charge_minor: 13 }, { charge_minor: 0 }, { charge_minor: 11.6 }, { days: 4 },
+        { subscription_id: 'wrong' }, { end_date_after: '2027-01-11T10:00:00Z' }, { success: false }, { currency: 'EUR' }]) {
+        const fetchImpl = fakeFetch([pricePlan, missingOperation, [quoteRoute, () => reply(200, { ...quoted, ...over })]])
+        await assert.rejects(provider(fetchImpl).extend(renewal), { code: 'hex_quote_unverified' })
+        assert.equal(fetchImpl.calls.some(c => c[0] === 'POST'), false)
+    }
+})
+
+test('the previous expiry identifies a paid operation even if the team paid for another month during recovery', async () => {
+    let result
+    const fetchImpl = fakeFetch([pricePlan,
+        [/^GET \/operations\//, path => result && path.endsWith(result.custom_id)
+            ? reply(200, { success: true, operation: { custom_id: result.custom_id, status: 'done', result } })
+            : reply(404, { error_code: 'operation_not_found' })],
+        [quoteRoute, () => reply(200, quoted)],
+        [renewRoute, (_p, init) => {
+            result = { success: true, custom_id: JSON.parse(init.body).custom_id, charged_minor: 12, days_added: 3,
+                subscription: subscription({ end_date: quoted.end_date_after }) }
+            throw new Error('answer lost')
+        }]
+    ])
+    const hex = provider(fetchImpl)
+    const sub = await hex.extend(renewal)
+    assert.equal(sub.chargedUsdMinor, 12)
+    assert.equal(sub.expiresAt.toISOString(), '2027-01-10T10:00:00.000Z')
+    assert.deepEqual(await hex.extend({ ...renewal, days: 29 }), sub)
+    const posts = fetchImpl.calls.filter(c => c[0] === 'POST')
+    assert.equal(posts.length, 1)
+    assert.equal(posts[0][2].days, 3)
+    assert.equal(posts[0][2].max_charge_minor, 12)
+    assert.equal(fetchImpl.calls.filter(c => c[1].includes('renew-quote')).length, 1)
+})
+
+test('a provider charge or subscription outside the agreed renewal is rejected', async () => {
+    for (const over of [{ charged_minor: 13 }, { days_added: 4 }, { subscription: subscription() },
+        { subscription: subscription({ status: 'frozen', end_date: quoted.end_date_after }) }]) {
+        const fetchImpl = fakeFetch([pricePlan, missingOperation, [quoteRoute, () => reply(200, quoted)],
+            [renewRoute, (_p, init) => reply(200, { success: true, custom_id: JSON.parse(init.body).custom_id,
+                charged_minor: 12, days_added: 3, subscription: subscription({ end_date: quoted.end_date_after }), ...over })]])
+        await assert.rejects(provider(fetchImpl).extend(renewal), { code: 'hex_response_unverified' })
+    }
+})
+
+test('after the old expiry an already-paid extension is recovered before making any more requests to buy', async () => {
+    const active = subscription({ end_date: quoted.end_date_after })
+    const fetchImpl = fakeFetch([pricePlan,
+        [/^GET \/subscriptions\/sub1$/, () => reply(200, { success: true, subscription: active })],
+        [/^GET \/operations\//, path => {
+            const id = path.split('/').pop()
+            const result = { success: true, custom_id: id, charged_minor: 12, days_added: 3, subscription: active }
+            return reply(200, { success: true, operation: { custom_id: id, status: 'done', result } })
+        }]
+    ])
+    const sub = await provider(fetchImpl).read(renewal)
+    assert.equal(sub.chargedUsdMinor, 12)
+    assert.equal(fetchImpl.calls.some(c => c[0] === 'POST'), false)
+})
+
+test('a different plan period cannot inflate renewal costs or change the initial purchase', async () => {
+    const fetchImpl = fakeFetch([[/^GET \/plans$/, () => reply(200, { success: true, currency: 'USD',
+        plans: [{ plan_uuid: PLAN, days: 14, devices: 5, price_minor: 116 }] })]])
+    const hex = provider(fetchImpl)
+    await assert.rejects(hex.issue(renewal), { code: 'hex_plan_unverified' })
+    await assert.rejects(hex.extend(renewal), { code: 'hex_plan_unverified' })
+    assert.equal(fetchImpl.calls.some(c => c[0] === 'POST'), false)
 })

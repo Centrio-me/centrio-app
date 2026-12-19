@@ -2,19 +2,27 @@
 // payment. An employee is entitled while their team has the VPN paid (lib/team-ultra-plan.js ultraEndsAt) and they
 // sit on a paid seat (lib/org.js getProSeatHolderIds). One TeamVpnAccess row per employee subscription:
 //   issuing  → the row exists, the provider subscription may or may not (an answer can be lost);
-//   active   → subscription open; it is extended in ≤ 30-day steps, a few days before it runs out, never past
-//              the team's paid VPN end;
+//   active   → Hex renewals are 3–30 days. Keep the actual provider expiry for future credit,
+//              but cap employee access at the paid team end;
 //   revoked  → frozen at the provider (left the team / lost the seat / the team stopped paying).
 // activeKey is unique while a row is issuing or active, so one employee never holds two subscriptions.
 
 const { ultraEndsAt } = require('./team-ultra-plan')
+const { MIN_STEP_DAYS, MAX_STEP_DAYS } = require('./team-vpn-hex')
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const EXTEND_BEFORE_MS = 3 * DAY_MS
-const MAX_STEP_DAYS = 30
 const STALE_ISSUING_MS = 60 * 60 * 1000
 
 const ORG_SELECT = { id: true, seatLimit: true, seatsExpiresAt: true, ultraUntil: true }
+
+function renewalDays(endsAt, expiresAt, now) {
+    const remaining = Math.ceil((endsAt.getTime() - Math.max(expiresAt.getTime(), now.getTime())) / DAY_MS)
+    if (remaining <= 0) return 0
+    if (remaining <= MAX_STEP_DAYS) return Math.max(MIN_STEP_DAYS, remaining)
+    // Leave at least one valid final step instead of paying for 30 + 3 to cover 31 or 32 days.
+    return Math.min(MAX_STEP_DAYS, remaining - MIN_STEP_DAYS)
+}
 
 function createTeamVpnAccess({ prisma, hex, getProSeatHolderIds, clock = () => new Date(), log = console }) {
     const mode = hex.mode
@@ -56,40 +64,57 @@ function createTeamVpnAccess({ prisma, hex, getProSeatHolderIds, clock = () => n
         }
     }
 
-    const saveSubscription = (row, sub, charged = 0) => prisma.teamVpnAccess.update({
-        where: { id: row.id },
-        data: {
-            status: 'active', subscriptionId: sub.id, subscriptionUrl: sub.subscriptionUrl, expiresAt: sub.expiresAt,
-            chargedUsdMinor: { increment: charged }, lastError: null
+    // The app and the periodic job can receive the same successful operation concurrently.
+    // Only the first writer for this expiry can increment cost. Never reopen a revoked row.
+    const version = row => ({ id: row.id, activeKey: row.activeKey, status: row.status, expiresAt: row.expiresAt })
+    async function saveSubscription(row, sub, charged = 0) {
+        try {
+            return await prisma.teamVpnAccess.update({
+                where: version(row),
+                data: {
+                    status: 'active', subscriptionId: sub.id, subscriptionUrl: sub.subscriptionUrl, expiresAt: sub.expiresAt,
+                    chargedUsdMinor: { increment: charged }, lastError: null
+                }
+            })
+        } catch (error) {
+            if (error?.code !== 'P2025') throw error
+            const current = await prisma.teamVpnAccess.findUnique({ where: { activeKey: row.activeKey } })
+            return current?.id === row.id && current.status === 'active' ? current : null
         }
-    })
+    }
 
     async function closeRow(row, status = 'revoked') {
         return prisma.teamVpnAccess.update({ where: { id: row.id }, data: { status, activeKey: null } })
     }
 
-    /** Opens or extends the row's subscription so it is active and runs up to the paid end (or 30 days more). */
+    /** Buy only an outstanding paid period within the renewal window. */
     async function settle(row, endsAt) {
         if (row.status === 'issuing') {
             const sub = await hex.issue({ accessId: row.id, userId: row.userId })
             row = await saveSubscription(row, sub, sub.chargedUsdMinor)
+            if (!row) return null
         }
         const now = clock()
         if (row.expiresAt <= now) {
             // Ran out at the provider (it should not, we extend ahead): read it back before deciding.
-            const current = await hex.read({ userId: row.userId, subscriptionId: row.subscriptionId })
-            if (current.status !== 'active' || current.expiresAt <= now) {
-                await closeRow(row, 'revoked')
-                return null
+            const current = await hex.read({
+                userId: row.userId, subscriptionId: row.subscriptionId, accessId: row.id, expiresAt: row.expiresAt
+            })
+            if (current.status === 'active' && current.expiresAt > now) {
+                row = await saveSubscription(row, current, current.chargedUsdMinor)
+                if (!row) return null
+            } else if (current.status !== 'expired') {
+                throw Object.assign(new Error('team_vpn_inactive'), { code: 'team_vpn_inactive' })
             }
-            row = await saveSubscription(row, current)
+            // If expired, renew this same subscription. Closing the row would cause a fresh
+            // 30-day purchase in reconcile() even with only one paid day left.
         }
         const short = row.expiresAt.getTime() - now.getTime() < EXTEND_BEFORE_MS
-        if (short && endsAt > row.expiresAt) {
-            const days = Math.min(MAX_STEP_DAYS, Math.ceil((endsAt.getTime() - row.expiresAt.getTime()) / DAY_MS))
+        const days = short ? renewalDays(endsAt, row.expiresAt, now) : 0
+        if (days) {
             const sub = await hex.extend({
                 accessId: row.id, userId: row.userId, subscriptionId: row.subscriptionId, days,
-                step: row.expiresAt.toISOString() + '+' + days
+                expiresAt: row.expiresAt
             })
             row = await saveSubscription(row, sub, sub.chargedUsdMinor)
         }
@@ -106,10 +131,12 @@ function createTeamVpnAccess({ prisma, hex, getProSeatHolderIds, clock = () => n
         const row = await openRow(entitled.org, userId)
         let settled
         try { settled = await settle(row, entitled.endsAt) } catch (error) {
-            await prisma.teamVpnAccess.update({ where: { id: row.id }, data: { lastError: String(error?.code || 'error').slice(0, 64) } }).catch(() => {})
-            throw error
+            const code = String(error?.code || 'error').slice(0, 64)
+            settled = await prisma.teamVpnAccess.update({ where: version(row), data: { lastError: code } }).catch(() => null)
+            // A failed advance renewal must not interrupt days that have already been paid for.
+            if (settled?.status !== 'active' || settled.expiresAt <= clock() || !code.startsWith('hex_')) throw error
         }
-        if (!settled?.subscriptionUrl) return null
+        if (!settled?.subscriptionUrl || settled.expiresAt <= clock() || entitled.endsAt <= clock()) return null
         const expiresAt = settled.expiresAt < entitled.endsAt ? settled.expiresAt : entitled.endsAt
         return { accountId: userId, subscriptionUrl: settled.subscriptionUrl, expiresAt: expiresAt.toISOString() }
     }

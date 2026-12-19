@@ -14,6 +14,10 @@ const PLAN_ID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 const OPAQUE_ID = /^[a-z0-9][a-z0-9_-]{0,127}$/i
 const UTC_DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|\+00:00)$/
 const PLAN_CACHE_MS = 10 * 60 * 1000
+const DAY_MS = 86400000
+const MIN_STEP_DAYS = 3 // /renew-custom minimum
+const MAX_STEP_DAYS = 30 // TEAM only commits up to one month at a time
+const validStep = days => Number.isSafeInteger(days) && days >= MIN_STEP_DAYS && days <= MAX_STEP_DAYS
 
 class TeamVpnError extends Error {
     constructor(code) {
@@ -118,7 +122,7 @@ function createTeamVpnHex({ mode, apiKey, planId, devices = 5, fetchImpl = globa
             ? result.payload.plans.filter(p => typeof p?.plan_uuid === 'string' && p.plan_uuid.toLowerCase() === plan)
             : []
         const p = found[0]
-        if (found.length !== 1 || p.devices !== devices || !Number.isSafeInteger(p.days) || p.days < 1 ||
+        if (found.length !== 1 || p.devices !== devices || p.days !== MAX_STEP_DAYS ||
             !Number.isSafeInteger(p.price_minor) || p.price_minor <= 0 || p.price_minor > MAX_PRICE_MINOR) {
             throw new TeamVpnError('hex_plan_unverified')
         }
@@ -167,9 +171,11 @@ function createTeamVpnHex({ mode, apiKey, planId, devices = 5, fetchImpl = globa
     }
 
     // A paid call: look for an earlier attempt first, submit, and on a lost answer look again.
-    async function submitPaid(path, body) {
+    async function submitPaid(path, body, prepare) {
         const prior = await lookupOperation(body.custom_id)
         if (prior?.result) return prior.result
+        if (prior && !prior.failed) throw new TeamVpnError('hex_response_unverified')
+        if (prepare) body = { ...body, ...await prepare() }
         let response
         try { response = await request(path, 'POST', body) } catch (error) {
             if (error.code === 'hex_sandbox_unverified') throw error
@@ -198,7 +204,8 @@ function createTeamVpnHex({ mode, apiKey, planId, devices = 5, fetchImpl = globa
         const { priceMinor } = await readPlan()
         const id = customId(accessId, 'create')
         const payload = await submitPaid('/subscriptions', {
-            external_user_id: externalUserId(userId), plan_uuid: plan, custom_id: id, max_charge_minor: priceMinor
+            external_user_id: externalUserId(userId), plan_uuid: plan, custom_id: id, max_charge_minor: priceMinor,
+            managed_devices: true
         })
         const chargedUsdMinor = paidResult(payload, id, priceMinor)
         const subscription = subscriptionFrom(payload.subscription, userId)
@@ -213,23 +220,70 @@ function createTeamVpnHex({ mode, apiKey, planId, devices = 5, fetchImpl = globa
         return subscriptionFrom(found.result.subscription, userId)
     }
 
-    /** Adds days to an employee's subscription. step names this extension (e.g. the target date), for idempotency. */
-    async function extend({ accessId, userId, subscriptionId, days, step }) {
-        if (!Number.isSafeInteger(days) || days < 1 || days > 400) throw new TeamVpnError('invalid_access')
-        const { priceMinor, days: planDays } = await readPlan()
-        const cap = Math.ceil(priceMinor * days / planDays) + 1
-        const id = customId(accessId, 'extend:' + step)
-        const payload = await submitPaid('/subscriptions/' + subscriptionId + '/renew-custom', { custom_id: id, days, max_charge_minor: cap })
+    const renewalId = (accessId, expiresAt) => customId(accessId, 'extend:' + expiresAt.toISOString())
+
+    function renewalResult(payload, id, plan, userId, subscriptionId, expiresAt, quote) {
+        // A recovered operation can legitimately have been for fewer days than today's request.
+        const added = payload?.days_added
+        if (!validStep(added) || (quote && added !== quote.days)) throw new TeamVpnError('hex_response_unverified')
+        const cap = quote?.amount ?? Math.ceil(plan.priceMinor * added / plan.days)
         const chargedUsdMinor = paidResult(payload, id, cap)
-        if (payload.days_added !== days) throw new TeamVpnError('hex_response_unverified')
-        return { ...subscriptionFrom(payload.subscription, userId, subscriptionId), chargedUsdMinor }
+        const sub = subscriptionFrom(payload.subscription, userId, subscriptionId)
+        const base = sub.expiresAt.getTime() - added * DAY_MS
+        if (sub.status !== 'active' || base < expiresAt.getTime() || base > Math.max(expiresAt.getTime(), clock() + 60000) ||
+            (quote && Math.abs(sub.expiresAt.getTime() - quote.end) > 60000)) throw new TeamVpnError('hex_response_unverified')
+        return { ...sub, chargedUsdMinor }
     }
 
-    async function read({ userId, subscriptionId }) {
+    /** One operation per stored expiry, even if another team payment changes the shortfall during a retry. */
+    async function extend({ accessId, userId, subscriptionId, days, expiresAt }) {
+        if (!validStep(days) || !(expiresAt instanceof Date) || !Number.isFinite(expiresAt.getTime()) ||
+            typeof subscriptionId !== 'string' || !OPAQUE_ID.test(subscriptionId) ||
+            typeof userId !== 'string' || !OPAQUE_ID.test(userId)) throw new TeamVpnError('invalid_access')
+        const id = renewalId(accessId, expiresAt)
+        const rate = await readPlan()
+        const maximum = Math.ceil(rate.priceMinor * days / rate.days)
+        const path = '/subscriptions/' + subscriptionId
+        let quote
+        const payload = await submitPaid(path + '/renew-custom', { custom_id: id, days }, async () => {
+            // Look up a possible previous payment before quoting: after a lost response Hex would
+            // quote a SECOND extension from the new end date.
+            const result = await request(path + '/renew-quote?days=' + days)
+            if (!result.ok) throw new TeamVpnError(failure(result))
+            const q = result.payload
+            if (q?.success !== true || q.subscription_id !== subscriptionId || q.days !== days ||
+                (q.currency !== undefined && q.currency !== 'USD') || !Number.isSafeInteger(q.charge_minor) ||
+                q.charge_minor <= 0 || q.charge_minor > maximum) throw new TeamVpnError('hex_quote_unverified')
+            const end = parseDate(q.end_date_after).getTime()
+            const base = end - days * DAY_MS
+            // An expired subscription may restart from the provider's current time.
+            const now = clock()
+            if (base !== expiresAt.getTime() && !(expiresAt <= now && Math.abs(base - now) <= 60000)) {
+                throw new TeamVpnError('hex_quote_unverified')
+            }
+            if (end <= now) throw new TeamVpnError('hex_quote_unverified')
+            quote = { days, end, amount: q.charge_minor }
+            return { max_charge_minor: quote.amount }
+        })
+        return renewalResult(payload, id, rate, userId, subscriptionId, expiresAt, quote)
+    }
+
+    async function read({ userId, subscriptionId, accessId, expiresAt }) {
         const response = await request('/subscriptions/' + subscriptionId)
         if (!response.ok) throw new TeamVpnError(failure(response))
         if (response.payload?.success !== true) throw new TeamVpnError('hex_response_unverified')
-        return subscriptionFrom(response.payload.subscription, userId, subscriptionId)
+        const sub = subscriptionFrom(response.payload.subscription, userId, subscriptionId)
+        if (accessId && sub.status === 'active' && sub.expiresAt > expiresAt) {
+            // If recovery crosses the previous expiry, preserve the cost as well as the new date.
+            const id = renewalId(accessId, expiresAt)
+            const prior = await lookupOperation(id)
+            if (prior?.result) {
+                const paid = renewalResult(prior.result, id, await readPlan(), userId, subscriptionId, expiresAt)
+                if (paid.expiresAt > sub.expiresAt) throw new TeamVpnError('hex_response_unverified')
+                return { ...sub, chargedUsdMinor: paid.chargedUsdMinor }
+            }
+        }
+        return sub
     }
 
     /** Stops an employee's subscription (left the team, team stopped paying). Frozen or expired already = done. */
@@ -252,4 +306,4 @@ function createTeamVpnHex({ mode, apiKey, planId, devices = 5, fetchImpl = globa
     return { mode, devices, issue, findIssued, extend, read, freeze, readPlan, readBalance }
 }
 
-module.exports = { createTeamVpnHex, TeamVpnError, externalUserId }
+module.exports = { createTeamVpnHex, TeamVpnError, externalUserId, MIN_STEP_DAYS, MAX_STEP_DAYS }
