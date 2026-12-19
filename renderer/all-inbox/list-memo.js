@@ -8,17 +8,20 @@
 function withListMemo(listScript, session) {
     return `(function () {
         var s = ${JSON.stringify(String(session))};
-        var memo = window.__ciListSent && window.__ciListSent.s === s ? window.__ciListSent : (window.__ciListSent = { s: s, k: {} });
+        var memo = window.__ciListSent && window.__ciListSent.s === s ? window.__ciListSent : (window.__ciListSent = { s: s, k: Object.create(null) });
         var list = ${listScript};
-        if (!list || typeof list.length !== 'number') return list;
-        for (var i = 0; i < list.length; i++) {
-            var c = list[i], v = c && c.avatar;
-            if (!v || typeof v !== 'string' || v.indexOf('data:') !== 0) continue;
-            var key = String(c.key);
-            if (memo.k[key] === v.length) c.avatar = '@' + key;
-            else memo.k[key] = v.length;
+        function compact(rows) {
+            if (!Array.isArray(rows)) return rows;
+            return rows.map(function(c) {
+                var v = c && c.avatar;
+                if (typeof v !== 'string' || v.indexOf('data:') !== 0) return c;
+                var key = String(c.key);
+                if (memo.k[key] === v) return Object.assign({},c,{avatar:'@'+key});
+                memo.k[key] = v;
+                return c;
+            });
         }
-        return list;
+        return list && typeof list.then === 'function' ? list.then(compact) : compact(list);
     })()`
 }
 

@@ -1,0 +1,129 @@
+/* The layout and the selected theme are independent. Keep the sky behind the chrome
+   and opaque colours inside inputs, popovers and messenger pages. */
+html[data-studio][data-fx] :is(body,.titlebar,.main-container,#activityBar,.statusbar,.content-area) {
+    background:transparent!important;
+}
+html[data-studio][data-fx] :is(.split-tool,.st-webbar,.content-area .st-web) {border-color:transparent;background-clip:padding-box}
+html[data-studio][data-fx] #rightPanel {background:var(--fx-panel)!important}
+html[data-studio][data-fx] .split-tool {background-color:var(--fx-panel)}
+html[data-studio][data-fx] .split-tool :is(.split-tool-body,.right-panel-section,.notes-window-dialog,.notes-panel,.notes-list-view,.all-inbox-panel,.aic-head) {background:transparent!important}
+html[data-studio][data-fx] .split-tool .aic[data-bg="plain"] {background:color-mix(in srgb,var(--bg-primary) 72%,transparent)}
+html[data-studio][data-fx] {--text-muted:color-mix(in srgb,var(--text-primary) 68%,transparent)}
+html[data-studio][data-fx] .titlebar {--text-secondary:color-mix(in srgb,var(--text-primary) 92%,transparent)}
+html[data-studio][data-fx] .titlebar .st-nav {background:color-mix(in srgb,var(--bg-primary) 48%,transparent);border-radius:13px;padding:3px}
+html[data-studio][data-fx][data-theme=light] {--st-ink:color-mix(in srgb,var(--accent) 70%,black)}
+html[data-studio][data-theme=dock] #activityBar {background:var(--sidebar-bg)!important;border-radius:20px;margin:2px 9px 5px}
+html[data-studio][data-theme=dock] .main-container {background:var(--bg-primary)!important}
+html[data-studio][data-theme=dock] .activity-btn.active {box-shadow:0 6px 24px var(--accent-glow)}
+/* Miniature layouts are shared by the first-run question and Appearance. */
+#studioIntro {
+    width:min(622px,92vw); max-height:90vh; padding:32px; border-radius:24px;
+    margin:auto; box-sizing:border-box; border:1px solid var(--border-light); background:var(--bg-secondary);
+    color:var(--text-primary); box-shadow:0 24px 120px #0005; overflow:auto;
+}
+#studioIntro[open] {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+#studioIntro::backdrop {background:#08091799;backdrop-filter:blur(12px)}
+#studioIntro :is(h2,p,.design-brand,.design-confirm) {grid-column:1/-1}
+#studioIntro h2 {margin:10px 0 0;font-size:26px;line-height:1.16;font-weight:650;letter-spacing:-.8px}
+#studioIntro p {margin:0 0 9px;color:var(--text-secondary);font-size:14px;line-height:1.45}
+.design-brand {display:flex;align-items:center;gap:8px;font-size:16px;letter-spacing:-.6px;font-weight:650}
+.design-brand img {width:23px;height:23px}
+html[data-theme=light] .design-brand img {filter:brightness(.2)}
+#studioIntro .design-confirm {justify-self:end;padding:0 25px;height:42px;border:0;border-radius:12px;background:var(--accent);font-size:14px;font-weight:600;color:white;margin-top:12px;cursor:pointer}
+#studioIntro .design-confirm:hover {filter:brightness(1.09)}
+#settingsModal #studioChoice.settings-group {
+    display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;
+    padding:0!important;gap:10px!important;border:none;background:none
+}
+#studioChoice h3 {grid-column:1/-1;font-size:15px;letter-spacing:-.25px}
+#settingsModal #studioChoice .design-card,#studioIntro .design-card {
+    display:flex;align-items:center;justify-content:flex-start;gap:12px;padding:12px 14px!important;
+    width:100%;height:auto;border-radius:15px;background:var(--bg-secondary);border:1px solid var(--border-light);
+    color:var(--text-primary);text-align:left;white-space:normal;line-height:1.25;position:relative
+}
+#settingsModal #studioChoice .design-card[aria-pressed=true],#studioIntro .design-card[aria-pressed=true] {
+    border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--bg-secondary));
+    box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 10%,transparent)
+}
+#settingsModal #studioChoice .design-card:hover,#studioIntro .design-card:hover {border-color:color-mix(in srgb,var(--accent) 72%,var(--border-light))}
+.design-card .design-copy {display:flex;flex-direction:column;gap:4px;min-width:0}
+.design-copy strong {font-weight:620;font-size:14px;letter-spacing:-.25px}
+.design-copy small {font-size:12px;font-weight:430;color:var(--text-secondary)}
+.design-mark {display:grid;place-items:center;flex:none;width:16px;height:16px;border:1px solid var(--text-muted);border-radius:50%;margin-left:auto}
+.design-card[aria-pressed=true] .design-mark {background:var(--accent);border-color:var(--accent)}
+.design-card[aria-pressed=true] .design-mark:after {content:"";width:7px;height:4px;border-left:1.6px solid white;border-bottom:1.6px solid white;transform:translateY(-1px) rotate(-45deg)}
+.design-card .design-diagram {
+    --mini:color-mix(in srgb,var(--text-primary) 15%,var(--bg-secondary));
+    width:64px;aspect-ratio:1.48;flex:none;position:relative;background:var(--bg-primary);
+    border-radius:7px;border:1px solid var(--border-light)
+}
+.design-diagram:before,.design-diagram:after,.design-diagram>* {content:"";display:block;position:absolute;border-radius:2px;background:var(--mini)}
+.design-diagram:before {top:8%;left:5%;height:7%;width:23%;background:var(--text-muted)}
+.design-diagram:after {top:8%;left:63%;height:7%;width:31%;background:var(--accent)}
+.design-diagram i {inset:23% 86% 9% 5%;background:repeating-linear-gradient(to bottom,var(--accent) 0% 19%,transparent 19% 27%)}
+.design-diagram b {inset:23% 36% 9% 19%}
+.design-diagram em {inset:23% 6% 46% 68%;background:color-mix(in srgb,var(--accent) 42%,var(--mini))}
+.design-diagram em:last-child {top:61%;bottom:9%;background:var(--mini)}
+.design-diagram.classic b {right:19%}
+.design-diagram.classic em {inset:23% 5% 9% 86%;background:var(--mini)}
+.design-diagram.classic em:last-child {display:none}
+#studioIntro .design-card {flex-direction:column;align-items:stretch;padding:16px!important}
+#studioIntro .design-diagram {width:100%;border-radius:12px;aspect-ratio:1.86}
+#studioIntro .design-diagram>* {border-radius:5px}
+#studioIntro .design-copy {padding:3px 20px 2px 2px}
+#studioIntro .design-mark {position:absolute;bottom:40px;right:14px}
+/* Keep the structure of the original settings shell and all of its native controls. */
+html[data-studio] #settingsModal .modal-content.sx {
+    --sx-card:var(--st-paper);--sx-muted:var(--text-secondary);--sx-gap:18px;
+    width:min(1090px,94vw)!important;max-width:min(1090px,94vw)!important;height:min(766px,91vh);
+    border-radius:22px!important;border:1px solid var(--st-divider);
+    box-shadow:0 24px 120px #0004,0 8px 26px #0002
+}
+html[data-studio] #settingsModal .sx .settings-sidebar {
+    background:color-mix(in srgb,var(--st-paper) 50%,var(--st-bg));width:244px;
+    padding:24px 14px 14px;gap:5px;border-color:var(--st-divider)
+}
+html[data-studio] .sx-rail-head {gap:19px;padding:0 6px 11px}
+html[data-studio] .sx-rail-title {font-size:22px;letter-spacing:-.8px;font-weight:650}
+html[data-studio] .sx-search {background:var(--st-control);border-radius:12px;border:1px solid var(--st-divider);height:40px}
+html[data-studio] #settingsModal .settings-nav-item {min-height:43px;gap:13px;border-radius:12px;letter-spacing:-.15px}
+html[data-studio] #settingsModal .settings-nav-item.active {border-color:transparent;color:var(--st-ink)!important}
+html[data-studio] #settingsModal .settings-nav-item.active svg {color:var(--st-ink)}
+html[data-studio] .sx-head {height:76px;border-color:var(--st-divider)}
+html[data-studio] .sx-head-text {flex-direction:column;gap:4px}
+html[data-studio] .sx-title {font-size:21px;letter-spacing:-.65px;font-weight:640}
+html[data-studio] .sx-sub {font-size:12px;font-weight:440;max-width:100%}
+html[data-studio] #settingsModal .sx .settings-content {padding:22px 28px 30px;background:none}
+html[data-studio] #settingsModal .sx .settings-group {padding:16px 19px;border-radius:16px;border-color:var(--st-divider)}
+html[data-studio] #settingsModal .sx .settings-group-title {font-size:15px;letter-spacing:-.26px;font-weight:620;margin:0 0 10px}
+html[data-studio] #settingsModal .sx .settings-row {padding:12px 0}
+html[data-studio] #settingsModal .sx .settings-hint {font-size:12.5px!important;line-height:1.5!important}
+html[data-studio] #settingsModal .sx .settings-row :is(input:not([type=checkbox],[type=range],[type=radio]),select,textarea) {border-radius:10px;border-color:var(--st-divider)}
+html[data-studio] #settingsModal .sx .settings-group:has(>.theme-picker) {background:none;border:none;padding:0}
+html[data-studio] #settingsModal .sx .theme-picker {grid-template-columns:repeat(3,minmax(0,1fr));gap:11px}
+html[data-studio] #settingsModal .sx .theme-item {border-radius:15px;background:var(--st-paper);padding:9px 9px 11px}
+html[data-studio] #settingsModal .sx .theme-item.active {background:color-mix(in srgb,var(--accent) 10%,var(--st-paper));border-color:var(--accent)}
+html[data-studio] #settingsModal .sx .theme-item:focus-visible {outline:2px solid var(--accent);outline-offset:2px}
+html[data-studio] #settingsModal .sx .theme-preview {height:80px;border-radius:10px}
+html[data-studio] #settingsModal .sx .theme-item span {font-size:13.5px;margin:9px 4px 2px;letter-spacing:-.15px}
+html[data-studio] #settingsModal .sx .theme-desc {font-size:12px;line-height:1.32;margin:0 4px;color:var(--sx-muted)}
+html[data-studio] #settingsModal .sx .modal-close {width:32px;height:32px;border-radius:10px;background:var(--st-control)}
+html[data-studio][data-fx] #settingsModal .modal-content.sx {background:color-mix(in srgb,var(--bg-primary) 86%,transparent)!important;backdrop-filter:blur(25px)}
+html[data-studio][data-fx] #settingsModal .sx .settings-sidebar {background:var(--fx-side)}
+html[data-studio] #settingsModal #studioChoice.sx-hidden {display:none!important}
+@media(max-width:990px) {
+    #settingsModal #studioChoice .design-diagram {display:none}
+    html[data-studio] #settingsModal .sx .settings-sidebar {width:216px}
+    html[data-studio] #settingsModal .sx .settings-content {padding:18px}
+    html[data-studio] #settingsModal .sx .theme-picker {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:790px) {
+    #settingsModal #studioChoice.settings-group {grid-template-columns:minmax(0,1fr)!important}
+    html[data-studio] #settingsModal .sx .settings-sidebar {width:190px}
+    html[data-studio] #settingsModal .sx .settings-nav-item {padding-inline:7px;gap:6px}
+}
+@media(max-width:850px) {html[data-studio] #studioWindow {display:none}}
+@media(prefers-reduced-motion:no-preference) {
+    #studioIntro[open] {animation:studio-arrive 200ms ease-out}
+    @keyframes studio-arrive {from{opacity:0;transform:translateY(7px)}}
+}

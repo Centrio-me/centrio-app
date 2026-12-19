@@ -67,6 +67,7 @@ view.id = 'webview-tg'
 view.className = 'active'
 tabsContent.append(view)
 view.getURL = () => 'https://web.telegram.org/k/'
+let photoAvailable = false
 view.executeJavaScript = async () =>
     [
         ['Дизайн продукта', 'Готова новая версия макетов', 2],
@@ -76,7 +77,10 @@ view.executeJavaScript = async () =>
         ['Роман', 'Принял, спасибо!'],
         ['Мария', 'Позвоню после обеда'],
         ['Общий чат', 'Во сколько созвон сегодня?']
-    ].map(([title, preview, unread], i) => ({ title, preview, unread, time: '1' + (7 - i) + ':15', key: 'key' + i }))
+    ].map(([title, preview, unread], i) => ({
+        title, preview, unread, time: '1' + (7 - i) + ':15', key: 'key' + i,
+        avatar: i === 0 && photoAvailable ? 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#5843b8"/><path d="M32 9 54 32 32 55 10 32Z" fill="#bcb6ff"/><circle cx="32" cy="32" r="13" fill="#fcfaff"/></svg>') : ''
+    }))
 byId('splitBtn').style.display = 'flex'
 const s = createSplitApi({
     state,
@@ -155,8 +159,8 @@ window.splitCheck = (async () => {
     check(todos.getItems().length === 1, 'new task')
 
     const r = byId('contentArea').getBoundingClientRect()
-    byId('splitHandle').dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: r.left + r.width * 0.5 }))
-    document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: r.left + r.width * 0.6 }))
+    byId('splitHandle').dispatchEvent(new MouseEvent('mousedown', { bubbles: true, buttons: 1, clientX: r.left + r.width * 0.5 }))
+    document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, buttons: 1, clientX: r.left + r.width * 0.6 }))
     document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
     check(Math.abs(document.querySelector('.split-tool').getBoundingClientRect().width - r.width * 0.4) < 6, 'drag')
     check(Math.abs(store.get('split.saved').splitLeftPct - 60) < 1, 'persist drag')
@@ -314,8 +318,11 @@ window.splitCheck = (async () => {
     check(s.tools.has('todos'), 'missing tasks')
     click('.st-heading button')
     click('.split-tool[data-tool=notes] .st-expand')
-    check(document.querySelector('.split-tool.st-max').offsetWidth >= contentArea.offsetWidth - 1, 'maximize')
+    const expanded = document.querySelector('.split-tool.st-max')
+    await Promise.all(expanded.getAnimations().map(anim => anim.finished.catch(() => {})))
+    check(expanded.offsetWidth >= contentArea.offsetWidth - 1, 'maximize '+expanded.offsetWidth+'/'+contentArea.offsetWidth+' '+document.documentElement.className)
     click('.st-max .st-expand')
+    await Promise.all(expanded.getAnimations().map(anim => anim.finished.catch(() => {})))
     check(!document.querySelector('.st-max'), 'restore')
     await Promise.resolve()
     click('.split-tool[data-tool=inbox] .split-tool-change')
@@ -380,6 +387,12 @@ window.splitCheck = (async () => {
         s,
         state,
         click,
+        async loadPhoto() {
+            check(!document.querySelector('.aic-ava .contact-photo'), 'photo loaded before fixture')
+            photoAvailable = true
+            await inbox.refresh()
+            await waitFor('.aic-ava .contact-photo')
+        },
         openChat() {
             const read = view.executeJavaScript
             view.executeJavaScript = async (code) => {

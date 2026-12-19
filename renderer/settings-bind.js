@@ -4,6 +4,7 @@ function bindSettingsUi({
     tGet,
     openSettings,
     collectSettings,
+    applyTheme,
     applySettings,
     resetPinSetup,
     setActivePinBlock,
@@ -197,13 +198,31 @@ function bindSettingsUi({
     settingsModal?.addEventListener('input', scheduleSave)
 
     document.querySelectorAll('.theme-item').forEach((item) => {
+        item.tabIndex = 0
+        item.setAttribute('role','button')
+        const reflect = () => item.setAttribute('aria-pressed',String(item.classList.contains('active')))
+        new MutationObserver(reflect).observe(item,{attributes:true,attributeFilter:['class']})
+        reflect()
+        item.addEventListener('keydown', (event) => {
+            if (event.key !== 'Enter' && event.key !== ' ') return
+            event.preventDefault()
+            item.click()
+        })
         item.addEventListener('click', () => {
             const theme = item.dataset.theme
             if (theme !== 'dark') {
                 if (requirePro && !requirePro('themes')) return
             }
+            if (item.classList.contains('active')) return
             document.querySelectorAll('.theme-item').forEach((i) => i.classList.remove('active'))
             item.classList.add('active')
+            // A theme can be picked before the native startup checkbox has finished loading.
+            const settings = { ...store.get('settings', {}), theme }
+            store.set('settings', settings)
+            applyTheme(theme)
+            if (savedSnapshot !== null) {
+                savedSnapshot = JSON.stringify({ ...JSON.parse(savedSnapshot), theme })
+            }
         })
     })
 

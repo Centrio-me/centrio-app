@@ -99,7 +99,12 @@
 .split-tool .all-inbox-panel { width: 100% !important; min-width: 0; margin: 0; border-radius: 0; box-shadow: none; animation: none; }
 .split-tool .ai-resize, .split-tool .ai-close { display: none; }
 .split-tool .aic { border-radius: 0; box-shadow: none; right: 0; }
-.content-area.split-inbox-first .tabs-content webview.active { opacity: 0 !important; pointer-events: none !important; }
+.content-area.split-inbox-first .tabs-content :is(webview,.detached-pane,.chat-widget-pane).active { opacity: 0 !important; pointer-events: none !important; }
+.content-area .tabs-content .detached-pane {pointer-events:auto;overflow:auto}
+.content-area.split-grid :is(.detached-pane,.chat-widget-pane).split-grid-tile {display:flex;pointer-events:auto}
+.content-area.split-grid .detached-pane {padding:12px}
+.content-area.split-grid .detached-card {margin:auto;min-width:0}
+.content-area.split-grid .detached-actions {flex-wrap:wrap;justify-content:center}
 body.all-inbox-chat-open:not(:has(.split-has-inbox)) .split-tool { visibility: hidden; }
 @container split-pane (min-width: 720px) {
     .split-tool-body:has(> .aic:not([hidden])) > .all-inbox-panel {

@@ -1,4 +1,5 @@
 'use strict'
+const { PHOTO_HELPER } = require('./telegram-photo')
 // «Все мессенджеры» (3.8): how each messenger's web page shows its chat list. Every adapter has
 //   match(url)      — whether a tab is this messenger
 //   LIST            — a page script that returns [{ key, title, preview, time | at, unread, muted, avatar, icon }]
@@ -60,18 +61,19 @@ function __ciSmooth(src, size) {
     return out;
 }
 function __ciAvatar(key, img) {
-    if (!img || !img.src) return '';
-    if (/^https?:/i.test(img.src)) return img.src;
-    if (__ciAv[key] && __ciAv[key].src === img.src) return __ciAv[key].data;
+    if (!img) return '';
+    var src = img.currentSrc || img.src || '';
+    if (!src && img.tagName !== 'CANVAS') return '';
+    if (src && __ciAv[key] && __ciAv[key].src === src) return __ciAv[key].data;
     try {
         // a picture drawn anew and not loaded yet (a list re-drawn on scroll gets new blob: addresses): the copy made before
-        if (!img.complete || !img.naturalWidth) return __ciAv[key] ? __ciAv[key].data : '';
+        if (img.tagName !== 'CANVAS' && (!img.complete || !img.naturalWidth)) return __ciAv[key] ? __ciAv[key].data : (/^https:/i.test(src) ? src : '');
         var c = __ciSmooth(img, ${AVATAR_PX});
         if (!c) return '';
         var data = c.toDataURL('image/jpeg', 0.9);
-        __ciAv[key] = { src: img.src, data: data };
+        __ciAv[key] = { src: src, data: data };
         return data;
-    } catch (e) { return ''; }
+    } catch (e) { return /^https:/i.test(src) ? src : ''; }
 }
 // Emoji drawn as pictures (MAX, Telegram) become their characters, so names and texts keep them
 function __ciEmojiText(root) {
@@ -118,6 +120,7 @@ const telegram = {
     // Telegram's own dialog store has every chat (the page renders only the ~20 on screen); the rendered list is
     // the fallback when the store is not there (another Telegram client, an update that renamed it).
     LIST: `(function () {${AVATAR_HELPER}
+        ${PHOTO_HELPER}
         function fromDom() {
             var rows = document.querySelectorAll('.chatlist a.chatlist-chat[data-peer-id]');
             var out = [], seen = {};
@@ -135,7 +138,7 @@ const telegram = {
                     time: __ciText(a.querySelector('.message-time, .row-title-right .time')),
                     unread: badge ? __ciText(badge) : 0,
                     muted: !!a.querySelector('.dialog-subtitle-badge-muted, .is-muted'),
-                    avatar: __ciAvatar('tg' + key, a.querySelector('img.avatar-photo'))
+                    avatar: __ciAvatar('tg' + key, a.querySelector('img.avatar-photo, .avatar-photo img, .avatar img, .avatar-photo canvas, canvas.avatar-photo'))
                 });
             }
             return out;
@@ -163,12 +166,12 @@ const telegram = {
             if (have && have.id === id) return have.data;
             if (!loadingAv[peerId] && Object.keys(loadingAv).length < ${TELEGRAM_AVATARS_AT_ONCE}) {
                 loadingAv[peerId] = 1;
-                Promise.resolve(m.appAvatarsManager.loadAvatar(peerId, photo, 'photo_small'))
-                    .then(function (url) { return typeof url === 'string' ? fetch(url).then(function (r) { return r.blob(); }) : null; })
+                __ciPhotoBlob(m.appAvatarsManager, peerId, photo)
                     .then(function (blob) { return blob ? createImageBitmap(blob) : null; })
                     .then(function (bmp) {
                         if (!bmp) return;
                         var c = __ciSmooth(bmp, ${AVATAR_PX});
+                        if (bmp.close) bmp.close();
                         if (c) avatars[peerId] = { id: id, data: c.toDataURL('image/jpeg', 0.9) };
                     })
                     .catch(function () {})

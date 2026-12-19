@@ -10,6 +10,7 @@ const { createRoundPlayer } = require('./round-player')
 const { sharedDrafts } = require('./drafts')
 const { firstUnreadId } = require('./first-unread')
 const { createComposer } = require('./composer')
+const { contactPhoto } = require('./contact-photo')
 const { readBackground, saveBackground, createBackgroundMenu } = require('./chat-backgrounds')
 const { createLightbox, galleryOf } = require('./lightbox')
 const { pictureFileMime } = require('./picture-file')
@@ -454,7 +455,7 @@ function createChatView({ onReloadTab = null, onNewest = () => {}, onDismissPend
         // in the PDF reader as a PDF made from it (3.15.1, Oleg: «свой jpg, отправленный файлом, открывается как PDF»)
         const mime = pictureFileMime(name, got.data)
         if (mime && !root.hidden) {
-            let url = ''
+            let url
             try { url = dataToBlobUrl(got.data, mime) } catch { url = '' }
             if (url) {
                 const label = [m.out ? 'Вы' : (m.author || q('.aic-title').textContent), name].filter(Boolean).join(' · ')
@@ -679,6 +680,9 @@ function createChatView({ onReloadTab = null, onNewest = () => {}, onDismissPend
     function closeZoom() { lightbox.hide() }
 
     return {
+        updatePhoto(chat) {
+            if (!root.hidden && chat.id === chatId && !chat.icon) contactPhoto(q('.aic-ava'), chat.avatar, initials(chat.title))
+        },
         show(chat, service = '') {
             root.hidden = false
             openingFor = { chat, service }
@@ -709,7 +713,7 @@ function createChatView({ onReloadTab = null, onNewest = () => {}, onDismissPend
             ava.replaceChildren()
             ava.className = `aic-ava${chat.icon ? ` is-icon is-${chat.icon}` : ''}`
             if (chat.icon === 'saved') ava.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4.2L5 21V4a1 1 0 0 1 1-1z"/></svg>'
-            else if (chat.avatar) { const img = el('img'); img.src = chat.avatar; img.alt = ''; ava.append(img) } else ava.textContent = initials(chat.title)
+            else contactPhoto(ava, chat.avatar, initials(chat.title))
             if (chat.messengerIcon) { const mark = el('img', 'ai-service'); mark.src = chat.messengerIcon; mark.alt = ''; ava.append(mark) }
             chatId = chat.id
             chatIsSaved = chat.icon === 'saved'
@@ -735,7 +739,7 @@ function createChatView({ onReloadTab = null, onNewest = () => {}, onDismissPend
             sub.textContent = text
             sub.classList.toggle('is-typing', /печата|набира|записыва|typing|recording/i.test(text))
             // «в сети» in the accent, like Telegram
-            sub.classList.toggle('is-online', /^(в сети|online)/i.test(text))
+            sub.classList.toggle('is-online', /^(в сети|online)(?:$|[\s,·])/i.test(text))
         },
         update(rows, sig) {
             if (sig === lastSig) return

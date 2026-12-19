@@ -726,7 +726,7 @@ function createSplitApi ({
     }
 
     function _clearGridWebviewStyles () {
-        document.querySelectorAll('webview').forEach(wv => {
+        tabsContent.querySelectorAll('webview, .detached-pane, .chat-widget-pane').forEach(wv => {
             wv.classList.remove('split-grid-tile')
             wv.style.left = wv.style.top = wv.style.right = wv.style.bottom = ''
             wv.style.width = wv.style.height = ''
@@ -1202,7 +1202,18 @@ function createSplitApi ({
     // Choosing another account should keep a focused editor in place.
     // Explicit replacement goes through the tool header instead.
     function routeMessenger (id) {
-        if (!state.splitMode || !tools.active || _isLocked()) return
+        if (!state.splitMode || _isLocked()) return
+        // An open pane is a focus destination. Reassigning it would clear its old slot.
+        if (state.studioMode && state.splitLayout !== '2col') {
+            const index = state.splitZoneIds.indexOf(id)
+            if (index >= 0 && (index !== 0 || !Studio.primaryKey(state))) {
+                setGridZoneFocus(index)
+                _syncActiveIndicatorForGrid(index)
+                if (!state.detachedTabs?.has(id)) document.getElementById('webview-' + id)?.focus()
+                return true
+            }
+        }
+        if (!tools.active) return
         const two = state.splitLayout === '2col'
         const current = two ? (state.splitFocus === 'right' ? 1 : 0) : state.splitZoneFocus
         const members = two ? [state.activeTabId, state.splitTabId] : state.splitZoneIds
@@ -1858,6 +1869,7 @@ function createSplitApi ({
             state.splitZoneIds[0] = newPrimaryId
             _applyGridZoneWebview(0, newPrimaryId)
             renderGridZones()
+            _persistGridSplit()
             return
         }
 
@@ -1919,7 +1931,7 @@ function createSplitApi ({
         applyLeft(pct)
     })
 
-    document.addEventListener('mouseup', () => {
+    function finishColumnDrag () {
         if (!_dragging) return
         _dragging = false
         splitHandle?.classList.remove('dragging')
@@ -1942,7 +1954,7 @@ function createSplitApi ({
         // из сплита или нет, и подхватываем как дефолт при следующем входе
         // (см. чтение ниже, сразу после объявления createSplitApi).
         if (!_savePresetDividers()) store?.set?.('splitLeftPctPref', state.splitLeftPct || 50)
-    })
+    }
 
     // Double click on the divider puts it back in the middle.
     splitHandle?.addEventListener('dblclick', e => {
@@ -2017,7 +2029,7 @@ function createSplitApi ({
         }
     })
 
-    document.addEventListener('mouseup', () => {
+    function finishGridDrag () {
         const wasRow = _gridRowDragging, wasSide = _gridSideDragging, wasSide2 = _gridSide2Dragging
         if (!wasRow && !wasSide && !wasSide2) return
         _gridRowDragging = _gridSideDragging = _gridSide2Dragging = false
@@ -2026,7 +2038,7 @@ function createSplitApi ({
         document.body.style.userSelect = ''
         _restoreWebviewPointerEvents()
         _persistGridDividers()
-    })
+    }
 
     document.addEventListener('mousemove', e => {
         if (!_customDrag || !state.splitTree) return
@@ -2038,7 +2050,7 @@ function createSplitApi ({
         state.splitTree = Tree.setRatio(state.splitTree, path, pos)
         _reapplyGridLayout()
     })
-    document.addEventListener('mouseup', () => {
+    function finishCustomDrag () {
         if (!_customDrag) return
         _customDrag = null
         _customHandles.forEach(el => el.classList.remove('dragging'))
@@ -2046,7 +2058,19 @@ function createSplitApi ({
         document.body.style.userSelect = ''
         _restoreWebviewPointerEvents()
         _persistCustomTree()
-    })
+    }
+    // Losing the release outside the window must not leave the guests non-interactive.
+    function finishDividerDrag () {
+        finishColumnDrag()
+        finishGridDrag()
+        finishCustomDrag()
+    }
+    document.addEventListener('mouseup', finishDividerDrag)
+    window.addEventListener('blur', finishDividerDrag)
+    document.addEventListener('pointercancel', finishDividerDrag)
+    document.addEventListener('mousemove', e => {
+        if (!e.buttons && (_dragging || _gridRowDragging || _gridSideDragging || _gridSide2Dragging || _customDrag)) finishDividerDrag()
+    }, true)
 
     // Double click on a divider puts that divider back to its default place.
     function _resetGridDivider (which) {
@@ -2207,6 +2231,7 @@ function createSplitApi ({
     return {
         tools, removeTool, routeMessenger, openInboxPane, restoreSaved,
         enterWorkspace, rectangles, watchLayout: fn => { onLayout = fn },
+        refreshGrid: () => { if (state.splitMode && state.splitLayout !== '2col') _reapplyGridLayout() },
         renamePreset, hideLayoutPicker, hideZonePicker,
         enterSplitMode,
         enterGridSplitMode,

@@ -1,0 +1,348 @@
+'use strict'
+const { _electron } = require(process.env.PW_CORE || 'playwright-core')
+const http = require('node:http'),
+    fs = require('node:fs'),
+    path = require('node:path'),
+    os = require('node:os')
+const { strict: assert } = require('node:assert')
+const server = http.createServer((req, res) => {
+    res.setHeader('content-type', 'text/html;charset=utf-8')
+    const title = ['Telegram', 'WhatsApp', 'VK'][+req.url.slice(1)] || 'Test'
+    res.end(
+        '<title>' +
+            title +
+            '</title><style>body{background:#242431;color:white;font:16px sans-serif;display:grid;place-items:center;height:90%}button{padding:20px;position:fixed;left:50%;top:50%;transform:translate(-50%,-50%)}</style><button onclick="this.textContent=\'Clicked\'">' +
+            title +
+            '</button><input id="draft" placeholder="Draft">'
+    )
+})
+let app, page
+const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+const out = path.join(os.tmpdir(), 'centrio4-check')
+const shot = async (n) => {
+    await wait(320)
+    await page.screenshot({ path: path.join(out, 'qa-' + n + '.png'), timeout: 2200 })
+}
+async function nativeShot(name) {
+    const data = await app.evaluate(async ({ BrowserWindow }) => {
+        const win = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith('index.html'))
+        const img = await win.webContents.capturePage()
+        return img.resize({ width: 980 }).toPNG().toString('base64')
+    })
+    fs.writeFileSync(path.join(out, 'qa-' + name + '.png'), Buffer.from(data, 'base64'))
+}
+const ui = async () =>
+    await page.evaluate(() => ({
+        selected: document.querySelector('#studioNav button[aria-pressed=true]')?.title,
+        panes: [...document.querySelectorAll('.split-tool-bar')].map((b) => b.dataset.stMember || b.innerText),
+        visible: [...document.querySelectorAll('webview')]
+            .filter((e) => e.clientWidth && getComputedStyle(e).opacity !== '0')
+            .map((e) => e.id),
+        pop: document.querySelector('#studioPopup:not([hidden])')?.textContent.slice(0, 84),
+        top: document.elementFromPoint(innerWidth / 2, 120)?.className
+    }))
+async function click(q) {
+    console.log('click', q)
+    await page.locator(q).first().click({ timeout: 2200 })
+    await wait(140)
+}
+const work = '#studioNav button:nth-child(2)',
+    dash = '#studioNav button:nth-child(3)',
+    chats = '#studioNav button:first-child'
+const change = (k) => '.split-tool[data-tool="' + k + '"] .split-tool-change'
+const pick = (id) => '#studioPopup [data-member="' + id + '"]'
+const errors = []
+async function guest(index) {
+    const id = 'webview-test-' + index
+    const p = await page.locator('#' + id).evaluate((view) => {
+        const rect = view.getBoundingClientRect(),
+            x = rect.x + rect.width / 2,
+            y = rect.y + rect.height / 2
+        return { x, y, target: document.elementFromPoint(x, y)?.id }
+    })
+    assert.equal(p.target, id, 'overlay intercepted guest at ' + JSON.stringify(p))
+    await page.mouse.click(p.x, p.y)
+    await wait(140)
+    const content = await app.evaluate(async ({ webContents }, n) => {
+        const view = webContents
+            .getAllWebContents()
+            .find((w) => w.getType() === 'webview' && w.getURL().endsWith('/' + n))
+        return view?.executeJavaScript(
+            "(()=>{ const b=document.querySelector('button');const text=b.innerText;b.innerText=document.title;return text })()"
+        )
+    }, index)
+    assert.equal(content, 'Clicked', 'guest ' + index + ' did not receive mouse event')
+}
+async function run() {
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+    fs.mkdirSync(out, { recursive: true })
+    app = await _electron.launch({
+        executablePath: require('electron'),
+        args: [path.join(__dirname, 'desktop.cjs')],
+        env: {
+            ...process.env,
+            CENTRIO_DESKTOP_FIXTURE: '1',
+            CENTRIO_DESKTOP_URL: 'http://127.0.0.1:' + server.address().port
+        },
+        timeout: 12000
+    })
+    app.process().stderr.on('data', (d) => {
+        if (/(Exception|Error: |Uncaught|TypeError|ReferenceError)/.test(d.toString()))
+            console.log(d.toString().slice(-270))
+    })
+    page = await app.firstWindow({ timeout: 6500 })
+    page.on('pageerror', (e) => {
+        errors.push(e.message)
+        console.log('PAGE', e.stack.slice(0, 450))
+    })
+    page.on('console', (m) => {
+        if (m.type() === 'error') console.log(m.text().slice(0, 145))
+    })
+    await page.waitForSelector('#studioNav', { timeout: 8500 })
+    await wait(850)
+    const single = process.env.CENTRIO_QA_SINGLE === '1'
+    if (single) {
+        await click('#studioIntro .design-card:nth-of-type(2)')
+        await click('#studioIntro .design-confirm')
+        assert.equal(await page.locator('html[data-studio]').count(), 0)
+        await click('#settingsBtn')
+        await click('.settings-nav-item[data-section="appearance"]')
+        await click('#studioChoice .design-card:first-of-type')
+        await click('#closeSettingsBtn')
+        await click(work)
+        await click('#studioPopup > button')
+        assert.equal((await ui()).panes.length, 2)
+        await click(change('notes'))
+        await click(pick('test-0'))
+        await guest(0)
+        await click('.st-webbar .st-expand')
+        await wait(340)
+        await guest(0)
+        await click(work)
+        await wait(340)
+        await guest(0)
+        await click(dash)
+        assert.equal((await ui()).panes.length, 4)
+        await click(chats)
+        await click(work)
+        await guest(0)
+        assert.equal(errors.length, 0)
+        console.log('PASS single messenger with opt-in, tabs and classic start')
+        return
+    }
+    await shot('intro')
+    await click('#studioIntro .design-confirm')
+    if (process.env.CENTRIO_PANELS === '1') {
+        await app.evaluate(({ BrowserWindow }) => {
+            const main = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith('index.html'))
+            for (const [i, title] of ['Команда', 'Дизайн продукта'].entries()) {
+                main.webContents.send('app-notifs:item-update', {
+                    id: 'local-demo-' + i,
+                    title,
+                    messengerId: 'test-0',
+                    isRead: false,
+                    body: i ? 'Готовы новые макеты. Посмотрим вместе?' : 'Созвон перенесли на 11:00.',
+                    createdAt: new Date(Date.now() - 60000 * (6 + i)).toISOString()
+                })
+            }
+        })
+        await page.waitForFunction(
+            () => document.querySelector('#studioAlerts .st-counter')?.textContent === '2',
+            null,
+            { timeout: 3000 }
+        )
+        await click('#studioAlerts')
+        assert.ok(await page.locator('#appNotifPanel.active').count())
+        await wait(320)
+        await guest(0)
+        await nativeShot('alerts')
+        await page.locator('#appNotifSearchInput').fill('макеты')
+        await wait(400)
+        assert.equal(await page.locator('#appNotifList .app-notif-item').count(), 1)
+        await page.locator('#appNotifSearchInput').fill('')
+        await wait(400)
+        await click('#appNotifMarkAllRead')
+        assert.equal(await page.locator('#studioAlerts .st-counter').textContent(), '')
+        await click('.st-alert-close')
+        await click('#statusUnread')
+        assert.ok(await page.locator('#appNotifPanel.active').count())
+        await click('#studioAlerts')
+        await click('#statusMemory')
+        await wait(800)
+        await nativeShot('manager')
+        await click('.tm-x')
+        await click('.st-shelf button:last-child')
+        await click('#todosBtn')
+        await wait(320)
+        await guest(0)
+        await click('.st-shelf button:last-child')
+        await click('#todosBtn')
+        await wait(320)
+        await guest(0)
+        await click('#tqmToggleBtn')
+        await nativeShot('menu')
+        await click('#tqmToggleBtn')
+        await click('.st-shelf button:last-child')
+        await nativeShot('tools')
+        await click('#appNotifBtn')
+        await click('.st-alert-close')
+        await click('#allInboxBtn')
+        await wait(360)
+        await nativeShot('inbox')
+        await click('#allInboxBtn')
+        assert.equal(errors.length, 0)
+        console.log('PASS panels')
+        return
+    }
+    console.log(await ui())
+    await shot('start')
+    await click(work)
+    assert.equal((await ui()).panes.length, 2)
+    await shot('work')
+    await click(dash)
+    assert.equal((await ui()).panes.length, 4)
+    await click(work)
+    assert.equal((await ui()).panes.length, 2)
+    await click(change('notes'))
+    console.log(await ui())
+    await click(pick('test-1'))
+    console.log(await ui())
+    await shot('two')
+    const details = () =>
+        app.evaluate(async ({ webContents }) =>
+            Promise.all(
+                webContents
+                    .getAllWebContents()
+                    .filter((w) => w.getType() === 'webview')
+                    .map(async (v) => [
+                        v.getTitle(),
+                        await v.executeJavaScript('[document.body.innerText,innerWidth,innerHeight]')
+                    ])
+            )
+        )
+    console.log('guests', await details())
+    await guest(1)
+    await click('.st-webbar .st-detach')
+    await wait(600)
+    console.log(
+        'detached',
+        app.windows().map((w) => w.url().split('/').pop()),
+        await ui()
+    )
+    assert.ok(app.windows().some((w) => w.url().endsWith('detachedWindow.html')))
+    await shot('detached')
+    await click('.st-webbar .st-detach')
+    await wait(550)
+    assert.deepEqual((await ui()).visible, ['webview-test-1'])
+    await guest(1)
+    await click('.st-webbar .st-expand')
+    console.log(await ui())
+    await shot('zoom')
+    console.log('zoom view', await details())
+    await click('.st-webbar .st-expand')
+    await click('.st-webbar button:first-child')
+    await click(pick('test-2'))
+    console.log(await ui())
+    await guest(2)
+    await click(change('inbox'))
+    await click(pick('test-0'))
+    await wait(520)
+    await nativeShot('native')
+    await shot('pair')
+    console.log('pair', await ui())
+    await guest(0)
+    await guest(2)
+    const handle = page.locator('.split-handle:visible').first()
+    const box = await handle.boundingBox()
+    assert.ok(box)
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(box.x - 130, box.y + box.height / 2, { steps: 10 })
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')))
+    await page.mouse.up()
+    await wait(340)
+    assert.equal(await page.locator('.split-handle.dragging').count(), 0)
+    await guest(0)
+    await guest(2)
+    await click('#sidebar-test-0')
+    await click('#sidebar-test-2')
+    assert.equal((await ui()).visible.length, 2)
+    await click('[data-st-member="test-0"] .st-expand')
+    await wait(250)
+    assert.ok(await page.locator('html.st-zoom').count())
+    await click('#sidebar-test-2')
+    await wait(250)
+    assert.equal(await page.locator('html.st-zoom').count(), 0)
+    await guest(2)
+    await click(chats)
+    assert.equal((await ui()).panes.length, 0)
+    await click('#studioNav button:nth-child(2)')
+    await click('.st-top button:last-child')
+    await shot('settings')
+    for (const theme of ['dock', 'light', 'adaptive', 'aurora', 'daytime', 'embedded']) {
+        await click('.theme-item[data-theme=' + theme + ']')
+        await wait(340)
+        assert.equal(
+            await page.evaluate(() => document.documentElement.dataset.fx || document.documentElement.dataset.theme),
+            theme
+        )
+        await click('#closeSettingsBtn')
+        await shot('theme-' + theme)
+        await click('.st-top button:last-child')
+    }
+    await click('#studioChoice button:nth-of-type(2)')
+    await shot('classic-settings')
+    assert.equal(await page.locator('html[data-studio]').count(), 0)
+    await click('#studioChoice button:nth-of-type(1)')
+    await click('#closeSettingsBtn')
+    assert.ok(await page.locator('html[data-studio]').count())
+    await app.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows()
+            .find((w) => w.webContents.getURL().endsWith('index.html'))
+            .setSize(990, 720)
+    )
+    await wait(400)
+    await click(dash)
+    await shot('compact')
+    assert.equal((await ui()).panes.length, 4)
+    await click(chats)
+    assert.equal((await ui()).panes.length, 0)
+    await click(work)
+    assert.equal((await ui()).visible.length, 2)
+    await click('.st-webbar[data-st-member="test-2"] .st-detach')
+    await wait(560)
+    await guest(0)
+    await click('.st-webbar[data-st-member="test-2"] .st-detach')
+    await wait(700)
+    await guest(0)
+    await guest(2)
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await wait(1750)
+    console.log('after reload', await ui())
+    assert.equal(await page.locator('#studioIntro').count(), 0)
+    assert.equal((await ui()).visible.length, 2)
+    await guest(0)
+    await guest(2)
+    assert.equal(errors.length, 0)
+    console.log('PASS desktop')
+}
+const alarm = setTimeout(() => {
+    console.error('timeout')
+    app?.process().kill()
+    process.exit(1)
+}, 90000)
+run()
+    .catch(async (e) => {
+        console.error(String(e).slice(0, 1000))
+        process.exitCode = 1
+        await shot('failure').catch(() => {})
+    })
+    .finally(async () => {
+        server.close()
+        if (app) {
+            await app.evaluate(({ app }) => app.exit(0)).catch(() => {})
+            app.process().kill()
+        }
+        clearTimeout(alarm)
+        setTimeout(() => process.exit(process.exitCode || 0), 300)
+    })

@@ -71,13 +71,19 @@ function createDetachedApi({ state, invokeIpc, ipcRenderer, tGet, tabsContent, g
         if (!m || (isChatWidgetMessenger && isChatWidgetMessenger(m))) return false
         if (isDetached(id)) { focus(id); return true }
 
-        // A split holds its panes in the window: a messenger that leaves for its own window ends that split.
-        if (state.splitMode && getVisibleMessengerIds(state).includes(id)) getSplitApi()?.exitSplitMode?.()
-
         const result = await invokeIpc('detached:open', {
             id: m.id, name: m.name, icon: m.icon, url: m.url, zoomLevel: m.zoomLevel, forceDarkMode: m.forceDarkMode
         }).catch(() => null)
         if (!result || result.success !== true) return false
+        if (!getMessengerById(id)) {
+            invokeIpc('detached:close', id).catch(() => {})
+            return false
+        }
+        // Grid panes can show a placeholder in exactly the old slot. The legacy
+        // two-column view only accepts webviews. Leave it after a successful open.
+        if (state.splitMode && state.splitLayout === '2col' && getVisibleMessengerIds(state).includes(id)) {
+            getSplitApi()?.exitSplitMode?.()
+        }
 
         state.detachedTabs.add(id)
         state.sleepingTabs.delete(id)
@@ -91,6 +97,7 @@ function createDetachedApi({ state, invokeIpc, ipcRenderer, tGet, tabsContent, g
         }
         tabsContent.appendChild(buildPlaceholder(m, wasActive))
         markSidebar(id, true)
+        getSplitApi()?.refreshGrid?.()
         return true
     }
 
@@ -102,7 +109,10 @@ function createDetachedApi({ state, invokeIpc, ipcRenderer, tGet, tabsContent, g
         const m = getMessengerById(id)
         if (!m) return
         getAddWebview()(m)
-        if (state.activeTabId === id) getSwitchTab()(id)
+        if (state.splitMode && state.splitLayout !== '2col') {
+            if (state.activeTabId === id) document.getElementById(`webview-${id}`)?.classList.add('active')
+            getSplitApi()?.refreshGrid?.()
+        } else if (state.activeTabId === id) getSwitchTab()(id)
     }
 
     // The messenger was deleted while it had its own window.
@@ -127,7 +137,7 @@ function createDetachedApi({ state, invokeIpc, ipcRenderer, tGet, tabsContent, g
         setTimeout(reopenAfterRestart, REOPEN_DELAY_MS)
     }
 
-    return { detach, focus, restore, isDetached, onMessengerRemoved, bind }
+    return { detach, focus, restore, isDetached, bringBack: id => invokeIpc('detached:close', id), onMessengerRemoved, bind }
 }
 
 module.exports = { createDetachedApi }

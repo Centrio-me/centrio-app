@@ -47,7 +47,32 @@ app.whenReady()
                 fs.writeFileSync(path.join(dir, name + '.png'), (await web.capturePage()).toPNG())
             }
             await shot('duo')
-            await shot('chat', 'studioFixture.openChat()')
+            await shot('chat', 'studioFixture.openChat();studioFixture.loadPhoto()')
+            const viewed = await web.executeJavaScript(`(async () => {
+                const root = document.querySelector('.aic:not([hidden])')
+                const photo = root.querySelector('.aic-ava .contact-photo')
+                if (!photo || !photo.naturalWidth || !photo.offsetWidth) throw Error('missing header avatar')
+                if (!document.querySelector('.ai-ava .contact-photo')?.naturalWidth) throw Error('missing list avatar')
+                const bg = root.querySelector('.aic-bg')
+                const options = [...root.querySelectorAll('.aib-swatch')]
+                for (const fx of ['', 'aurora']) {
+                    if (fx) document.documentElement.dataset.fx=fx
+                    const seen = new Set()
+                    for (const b of options) {
+                        if(root.querySelector('.aib-menu').hidden) bg.click()
+                        b.click()
+                        if (root.dataset.bg !== b.dataset.bg || localStorage.getItem('centrio-all-inbox-bg') !== b.dataset.bg) throw Error('selection')
+                        seen.add(getComputedStyle(root).background)
+                    }
+                    if (seen.size !== 12) throw Error('distinct backgrounds ' + seen.size)
+                }
+                delete document.documentElement.dataset.fx
+                root.querySelector('.aib-swatch[data-bg="aurora"]').click()
+                if(!root.querySelector('.aib-menu').hidden) bg.click()
+                return options.length
+            })()`)
+            console.log('Avatar in list and header OK, backgrounds checked twice', viewed)
+            await shot('wallpaper')
             await shot('studio', "studioFixture.click('#studioSplit')")
             await shot('stack', "studioFixture.click('[data-st-mode=stack]');studioFixture.click('.st-heading button')")
             await shot(

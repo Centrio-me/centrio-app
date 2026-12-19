@@ -1,4 +1,5 @@
 'use strict'
+const { PHOTO_HELPER } = require('../telegram-photo')
 // «Все мессенджеры» 4.0, «данные вместо экрана»: the conversation of any Telegram chat is read from Telegram's own data in the
 // tab (rootScope.managers, the same store Telegram's page draws from), by the chat's id. Nothing is clicked and the tab stays
 // on its own chat: before, a chat was opened by a click in the tab and read from its bubbles, so choosing a chat here moved
@@ -26,6 +27,7 @@ const FILES_WAIT_MS = 100000
 
 // what every script here shares: the store, the cache of one chat, names, pictures and the reading of one message
 const DATA_HELPER = `
+${PHOTO_HELPER}
 var __M = window.rootScope && rootScope.managers;
 var __st = window.__ciTgData || (window.__ciTgData = { chats: {}, names: {}, pics: {}, loading: 0, av: {} });
 // one chat's cache; a topic of a group with topics has its own (its own window of history)
@@ -114,8 +116,8 @@ function __avatar(peerId) {
     Promise.resolve(get).then(function (p) {
         var photo = p && p.photo;
         if (!photo || !photo.photo_id || !__M.appAvatarsManager) return '';
-        return Promise.resolve(__M.appAvatarsManager.loadAvatar(peerId, photo, 'photo_small')).then(function (url) {
-            return typeof url === 'string' ? fetch(url).then(function (r) { return r.blob(); }).then(function (b) { return __shrink(b, ${AVATAR_PX}); }) : '';
+        return __ciPhotoBlob(__M.appAvatarsManager, peerId, photo).then(function (blob) {
+            return blob ? __shrink(blob, ${AVATAR_PX}) : '';
         });
     }).then(function (d) { have.data = d || ''; }, function () {}).then(function () { have.busy = false; });
     return '';

@@ -15,13 +15,13 @@ html[data-studio] {
     --st-head:48px;
     --st-font:'Geist','Inter','Segoe UI',sans-serif;
 }
-html[data-studio]:is([data-theme=dark],[data-theme=embedded],:not([data-theme])) {
+html[data-studio]:not([data-fx]):is([data-theme=dark],[data-theme=embedded],:not([data-theme])) {
     --st-bg:#101115;--st-paper:#1b1c23;--st-control:#25262f;--st-divider:#ffffff14;
     --bg-primary:#16171e;--bg-secondary:#1b1c23;--bg-tertiary:#25262f;--bg-hover:#ffffff0b;
     --text-primary:#f5f5fc;--text-secondary:#b3b4ca;--text-muted:#9899af;
     --border:var(--st-divider);--border-light:#ffffff21;--sidebar-bg:var(--st-bg);--titlebar-bg:var(--st-bg);
 }
-html[data-studio][data-theme=light] {
+html[data-studio][data-theme=light]:not([data-fx]) {
     --st-bg:#f0f1f7;--st-paper:#fff;--st-control:#f3f4f9;--st-divider:#19173718;
     --bg-primary:#f8f9fd;--bg-secondary:white;--bg-tertiary:#f2f3f8;
     --text-primary:#1d1b32;--text-secondary:#555971;--text-muted:#686d84;
@@ -122,15 +122,26 @@ html[data-studio] .split-tool-bar .split-tool-change svg:first-child {color:var(
 html[data-studio] .split-tool-bar :is(.split-tool-close,.st-expand) {color:var(--text-secondary);padding:0;width:30px;height:30px;justify-content:center;flex:none}
 html[data-studio] .split-tool-bar .app-notif-header-actions {margin-left:0}
 html[data-studio] .split-tool-bar .app-notif-header-actions:has(+.st-expand) {flex-shrink:0}
-html[data-studio] .st-webbar {position:absolute;z-index:5;max-height:var(--st-head);background:var(--st-paper);border-radius:var(--pane-r) var(--pane-r) 0 0;border:4px solid var(--st-bg);border-bottom:0}
+html[data-studio] .st-webbar {pointer-events:auto;position:absolute;z-index:5;max-height:var(--st-head);background:var(--st-paper);border-radius:var(--pane-r) var(--pane-r) 0 0;border:4px solid var(--st-bg);border-bottom:0}
 html[data-studio] .st-webbar button:first-child {margin-right:auto;min-width:0}
-html[data-studio] .content-area webview.st-web {
+html[data-studio] .content-area :is(webview,.detached-pane,.chat-widget-pane).st-web {
     margin-top:var(--st-head)!important;height:calc(var(--st-height) - var(--st-head) - 4px)!important;
     border-radius:0 0 var(--pane-r) var(--pane-r)!important;border-inline:4px solid var(--st-bg)
 }
-html.st-zoom :is(.split-handle,.split-zones,.split-tool:not(.st-max),.st-webbar:not(.st-max),webview.st-web:not(.st-max)) {visibility:hidden!important;pointer-events:none!important}
-html.st-zoom .content-area :is(.st-webbar,.split-tool,webview).st-max {left:0!important;top:0!important;width:100%!important;height:100%!important}
-html.st-zoom .content-area webview.st-web.st-max {height:calc(100% - var(--st-head))!important}
+html.st-zoom :is(.split-handle,.split-zones,.split-tool:not(.st-max),.st-webbar:not(.st-max),.st-web:not(.st-max)) {visibility:hidden!important;pointer-events:none!important}
+html.st-zoom .content-area :is(.st-webbar,.split-tool,.st-web).st-max {left:0!important;top:0!important;width:100%!important;height:100%!important}
+html.st-zoom .content-area .st-web.st-max {height:calc(100% - var(--st-head))!important}
+html[data-studio] .st-webbar :is(.st-expand,.st-detach,.split-tool-close) {flex:none;width:30px;height:30px;padding:0;color:var(--text-secondary)}
+html[data-studio] .st-webbar button:first-child {flex-shrink:1;overflow:hidden}
+html[data-studio] .st-webbar button:first-child span {overflow:hidden;text-overflow:ellipsis}
+html[data-studio] :is(#studioNav,#studioNav button,.st-top,.st-webbar button,.st-undo) {pointer-events:auto;-webkit-app-region:no-drag!important}
+html[data-studio] #studioNav button>* {pointer-events:none}
+html[data-studio] .st-undo {z-index:99999}
+@media(prefers-reduced-motion:no-preference) {
+    html[data-studio].st-motion .content-area :is(.st-webbar,.split-tool,.st-web) {
+        transition:width 180ms ease-out,height 180ms ease-out,top 180ms ease-out,left 180ms ease-out
+    }
+}
 .st-drop {position:absolute;inset:0;pointer-events:auto;z-index:700}
 .st-target {position:absolute;background:color-mix(in srgb,var(--accent) 28%,transparent);backdrop-filter:blur(9px);border:2px solid var(--accent);border-radius:var(--pane-r);display:grid;place-items:center;font-size:16px;font-weight:650;color:var(--text-primary);pointer-events:none}
 html[data-studio] :is(.all-inbox-panel,.aic-head,.split-tool-body,.right-panel-section,.notes-window-dialog,.notes-panel,.notes-list-view) {background:var(--st-paper)!important}
@@ -148,7 +159,7 @@ html[data-studio] .ai-preview {font-size:13px;color:var(--text-secondary)}
 html[data-studio] .aic {
     --in-bg:var(--st-control);--in-fg:var(--text-primary);--in-meta:var(--text-secondary);
     --out-bg:color-mix(in srgb,var(--accent) 89%,#393068);--out-fg:white;--out-meta:#fffd;
-    background:var(--bg-primary)!important;box-shadow:none
+    box-shadow:none
 }
 html[data-studio] .aic-head {height:64px;flex:none;padding:10px 16px}
 html[data-studio] .aic-title {font-size:15px;letter-spacing:-.28px}

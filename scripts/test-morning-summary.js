@@ -22,7 +22,7 @@ test('groups unread and the people who wrote since the last session, busiest fir
     })
     assert.equal(summary.totalUnread, 7)
     assert.deepEqual(summary.services.map((s) => s.id), ['tg', 'wa'])
-    assert.deepEqual(summary.services[0].senders, [{ name: 'Иван', count: 2 }, { name: 'Ольга', count: 1 }])
+    assert.deepEqual(summary.services[0].senders, [{ name: 'Иван', count: 2, last: '' }, { name: 'Ольга', count: 1, last: '' }])
     assert.equal(summary.openTodos, 3)
     assert.equal(summary.isEmpty, false)
 })
@@ -32,11 +32,15 @@ test('nothing new means an empty summary', () => {
     assert.equal(summary.isEmpty, true)
 })
 
-test('senders are capped and their text is never part of the summary', () => {
-    const notifications = Array.from({ length: 9 }, (_, i) => ({ messengerId: 'tg', title: `P${i}`, body: 'secret', createdAt: new Date(now - H).toISOString() }))
+test('local card shows six senders with bounded previews and excludes old or unrelated text', () => {
+    const notifications = Array.from({ length: 9 }, (_, i) => ({ messengerId: 'tg', title: `P${i}`, body: 'x'.repeat(160), createdAt: new Date(now - H).toISOString() }))
+    notifications.push({ messengerId: 'tg', title: 'P1', body: 'secret', createdAt: new Date(now - 3 * H).toISOString() })
+    notifications.push({ messengerId: 'other', title: 'P1', body: 'secret', createdAt: new Date(now - H).toISOString() })
     const summary = buildMorningSummary({ messengers, unread: { tg: 9 }, notifications, since: now - 2 * H, openTodos: 0 })
-    assert.equal(summary.services[0].senders.length, 5)
-    assert.equal(summary.services[0].moreSenders, 4)
+    assert.equal(summary.services[0].senders.length, 6)
+    assert.equal(summary.services[0].moreSenders, 3)
+    assert.equal(summary.services[0].senders[0].last, 'x'.repeat(140) + '…')
+    assert.equal(summary.messages.length, 9)
     assert.equal(JSON.stringify(summary).includes('secret'), false)
 })
 

@@ -18,7 +18,9 @@ const paths = {
     save: '<path d="M5 21V5q0-2 2-2h10q2 0 2 2v16l-7-5-7 5ZM9 9h6m-3-3v6"/>',
     dots: '<path stroke-width="3.4" d="M5 12h.1m6.9 0h.1m6.9 0h.1"/>',
     sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/>',
-    tick: '<path d="m4 12 5 5L20 6"/>'
+    tick: '<path d="m4 12 5 5L20 6"/>',
+    detach: '<path d="M13 4h7v7m0-7L10 14M9 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>',
+    restore: '<path d="M20 4 10 14m0-7v7h7M9 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>'
 }
 const svg = (key) =>
     paths[key]
@@ -50,7 +52,9 @@ function bindStudio({
     hasEffectivePro,
     requirePro,
     onExtensionToggle,
-    getCurrentLanguage
+    getCurrentLanguage,
+    detachedApi,
+    isChatWidgetMessenger
 }) {
     const tr = (ru, en) => (getCurrentLanguage() === 'ru' ? ru : en)
     const root = document.documentElement
@@ -345,12 +349,14 @@ function bindStudio({
             )
         })
     }
-    const chats = button('single', tr('Чаты', 'Chats'), () =>
-        showSingle(tools.enabled('inbox') ? toolId('inbox') : state.activeTabId)
-    )
+    const chats = button('single', tr('Чаты', 'Chats'), () => {
+        if (!state.activeTabId) return by('addMessengerBtn').click()
+        const inbox = tools.enabled('inbox') && !tools.inboxOpen()
+        showSingle(inbox ? toolId('inbox') : state.activeTabId)
+    })
     const office = button('duo', tr('Работа', 'Work'), () =>
         guard(() => {
-            if (state.splitMode && mode() !== 'quad') return panels()
+            if (state.splitMode && mode() !== 'quad') return zoom ? unzoom() : panels()
             if (work?.slots.every((id) => !id || tools.canUse(id))) return open(work)
             open({
                 mode: 'duo',
@@ -360,7 +366,7 @@ function bindStudio({
     )
     const overview = button('quad', tr('Обзор', 'Overview'), () =>
         guard(() => {
-            if (mode() === 'quad') return panels()
+            if (mode() === 'quad') return zoom ? unzoom() : panels()
             if (dashboard?.slots.every((id) => !id || tools.canUse(id))) return open(dashboard)
             const slots = current()
             if (!state.splitMode && tools.enabled('inbox')) slots[0] = toolId('inbox')
@@ -374,11 +380,102 @@ function bindStudio({
         true
     )
     const split = button('split', splitTitle, () => toggle(split, () => guard(panels)))
+    const detachTitle = tr('Вынести в отдельное окно', 'Open in separate window')
+    const returnTitle = tr('Вернуть в Centrio', 'Bring back to Centrio')
+    function updateDetach(b, id) {
+        const messenger = state.activeMessengers.find((m) => m.id === id)
+        b.hidden = !detachedApi || !messenger || !!isChatWidgetMessenger?.(messenger)
+        if (b.hidden) return
+        const back = detachedApi.isDetached(id)
+        const title = back ? returnTitle : detachTitle
+        if (b.title !== title) {
+            b.innerHTML = svg(back ? 'restore' : 'detach')
+            b.title = title
+            b.setAttribute('aria-label', title)
+        }
+    }
+    async function moveWindow(id, b) {
+        if (!detachedApi || b.disabled || !tools.canUse(id)) return
+        b.disabled = true
+        try {
+            if (zoom) unzoom()
+            const ok = await (detachedApi.isDetached(id) ? detachedApi.bringBack(id) : detachedApi.detach(id))
+            if (ok === false) throw Error('Window unavailable')
+        } catch {
+            popup(b, tr('Окно мессенджера', 'Messenger window'), () =>
+                pop.append(
+                    el(
+                        'p',
+                        'st-hint',
+                        tr(
+                            'Не удалось переместить мессенджер. Попробуйте ещё раз.',
+                            'Could not move the messenger. Try again.'
+                        )
+                    )
+                )
+            )
+        } finally {
+            b.disabled = false
+            if (b === windowButton) updateWindowButton()
+            else updateDetach(b, id)
+        }
+    }
+    const windowButton = button('detach', detachTitle, () => moveWindow(state.activeTabId, windowButton), true)
+    windowButton.id = 'studioWindow'
+    function updateWindowButton() {
+        updateDetach(windowButton, state.activeTabId)
+        if (state.splitMode || tools.inboxOpen()) windowButton.hidden = true
+    }
+    new MutationObserver(updateWindowButton).observe(by('tabsContent'), { childList: true })
+    new MutationObserver(updateWindowButton).observe(by('allInboxBtn'), {
+        attributes: true,
+        attributeFilter: ['class']
+    })
+    document.addEventListener('centrio-tab-switched', updateWindowButton)
     split.id = 'studioSplit'
     split.insertAdjacentHTML('beforeend', svg('replace'))
     nav.append(chats, office, overview, more)
+    const notice = by('appNotifBtn')
+    const badge = by('appNotifBadge')
+    const alerts = button('', tr('Уведомления', 'Notifications'), () => notice.click(), true)
+    alerts.id = 'studioAlerts'
+    alerts.setAttribute('aria-controls', 'appNotifPanel')
+    const counter = el('span', 'st-counter')
+    counter.setAttribute('aria-hidden', 'true')
+    alerts.append(notice.querySelector('svg').cloneNode(true), counter)
+    function syncAlerts() {
+        const n = badge.hidden || badge.style.display === 'none' ? '' : badge.textContent.trim()
+        counter.textContent = n
+        alerts.setAttribute('aria-expanded', String(notice.classList.contains('active')))
+        alerts.setAttribute('aria-label', n ? alerts.title + ' · ' + n : alerts.title)
+    }
+    const alertWatcher = new MutationObserver(syncAlerts)
+    alertWatcher.observe(badge, { attributes: true, childList: true, characterData: true, subtree: true })
+    alertWatcher.observe(notice, { attributes: true, attributeFilter: ['class'] })
+    syncAlerts()
+    const statusActions = [
+        [by('statusMemory'), tr('Диспетчер вкладок', 'Tab manager')],
+        [by('statusUnread'), alerts.title]
+    ]
+    for (const [node, title] of statusActions) {
+        node.setAttribute('aria-label', title)
+        node.addEventListener('keydown', (e) => {
+            if (enabled() && (e.key === 'Enter' || e.key === ' ')) {
+                e.preventDefault()
+                node.click()
+            }
+        })
+    }
+    by('statusUnread').addEventListener('click', () => {
+        if (enabled()) notice.click()
+    })
+    const closeAlerts = button('close', tr('Закрыть уведомления', 'Close notifications'), () => notice.click(), true)
+    closeAlerts.classList.add('st-alert-close')
+    by('appNotifPanel').querySelector('.app-notif-header-actions').append(closeAlerts)
     top.append(
+        windowButton,
         split,
+        alerts,
         button(
             'sun',
             tr('Внешний вид', 'Appearance'),
@@ -422,7 +519,15 @@ function bindStudio({
         shelf.append(proxy)
         proxies.push({ original, proxy })
     }
-    const extras = button('dots', tr('Все инструменты', 'All tools'), () => root.classList.toggle('st-extra'), true)
+    const extras = button(
+        'dots',
+        tr('Все инструменты', 'All tools'),
+        () => {
+            document.dispatchEvent(new CustomEvent('close-all-popups'))
+            root.classList.toggle('st-extra')
+        },
+        true
+    )
     shelf.append(extras)
     function syncProxies() {
         for (const { original, proxy } of proxies) {
@@ -440,7 +545,15 @@ function bindStudio({
         [...contentArea.querySelectorAll('.st-webbar,.split-tool-bar')].find((x) => x.dataset.stMember === id)
     const viewFor = (id) =>
         toolKey(id) ? contentArea.querySelector('.split-tool[data-tool="' + toolKey(id) + '"]') : by('webview-' + id)
+    let motionTimer
+    function animateBounds() {
+        if (!enabled() || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+        clearTimeout(motionTimer)
+        root.classList.add('st-motion')
+        motionTimer = setTimeout(() => root.classList.remove('st-motion'), 210)
+    }
     function unzoom() {
+        if (zoom) animateBounds()
         zoom = null
         root.classList.remove('st-zoom')
         contentArea.querySelectorAll('.st-max').forEach((x) => x.classList.remove('st-max'))
@@ -449,6 +562,8 @@ function bindStudio({
     function syncZoom() {
         for (const b of contentArea.querySelectorAll('.st-expand')) {
             const full = !!zoom && b.parentElement.dataset.stMember === zoom
+            if (b.dataset.expanded === String(full)) continue
+            b.dataset.expanded = String(full)
             b.innerHTML = svg(full ? 'shrink' : 'expand')
             b.title = full ? tr('Вернуть раскладку', 'Restore layout') : tr('Развернуть панель', 'Expand pane')
             b.setAttribute('aria-label', b.title)
@@ -459,6 +574,7 @@ function bindStudio({
         const view = viewFor(id)
         if (!view) return
         unzoom()
+        animateBounds()
         zoom = id
         view.classList.add('st-max')
         barFor(id)?.classList.add('st-max')
@@ -486,7 +602,7 @@ function bindStudio({
         if (!bar.querySelector('.st-expand')) {
             const expand = button('expand', '', () => maximize(id), true)
             expand.classList.add('st-expand')
-            bar.insertBefore(expand, bar.querySelector('.split-tool-close'))
+            bar.insertBefore(expand, bar.querySelector('.st-detach,.split-tool-close'))
             bar.ondblclick = (e) => {
                 if (!e.target.closest('button')) maximize(id)
             }
@@ -517,6 +633,7 @@ function bindStudio({
     function sync() {
         if (!enabled()) return
         const plan = snapshot()
+        updateWindowButton()
         if (zoom && (!state.splitMode || !plan.slots.includes(zoom) || !viewFor(zoom)?.classList.contains('st-max')))
             unzoom()
         if (state.studioMode && ['duo', 'trio', 'stack'].includes(plan.mode)) work = plan
@@ -558,6 +675,13 @@ function bindStudio({
                     bar.append(change, dismiss)
                     contentArea.append(bar)
                 }
+                let detach = bar.querySelector('.st-detach')
+                if (!detach) {
+                    detach = button('detach', detachTitle, () => moveWindow(id, detach), true)
+                    detach.classList.add('st-detach')
+                    bar.insertBefore(detach, bar.querySelector('.split-tool-close'))
+                }
+                updateDetach(detach, id)
                 view.classList.add('st-web')
                 view.style.setProperty('--st-height', r.height + '%')
                 position(bar, r)
@@ -678,6 +802,9 @@ function bindStudio({
             setTimeout(() => undo.remove(), 4500)
         }
     }
+    document.addEventListener('centrio-switch-request', (e) => {
+        if (zoom && zoom !== e.detail?.id) unzoom()
+    })
     document.addEventListener('dragend', stopDrag, true)
     document.addEventListener(
         'pointerdown',
@@ -688,7 +815,7 @@ function bindStudio({
         },
         true
     )
-    by('rightActivityBar').addEventListener('click', () => root.classList.remove('st-extra'))
+    by('rightActivityBar').addEventListener('click', () => root.classList.remove('st-extra'), true)
     document.addEventListener(
         'keydown',
         (e) => {
@@ -720,8 +847,8 @@ function bindStudio({
     )
     const modern = button('stack', 'Centrio 4.0', () => select(true))
     const classic = button('single', tr('Классический', 'Classic'), () => select(false))
-    choice.append(el('h3', '', tr('Интерфейс', 'Interface')), modern, classic)
     function select(next, persist = true) {
+        if (persist) document.dispatchEvent(new CustomEvent('close-all-popups'))
         close()
         stopDrag()
         root.classList.remove('st-extra')
@@ -731,11 +858,20 @@ function bindStudio({
             clearBars()
         }
         if (persist) localStorage.setItem('centrio.ui.generation', next ? '4' : 'classic')
+        for (const [node] of statusActions) {
+            if (next) {
+                node.tabIndex = 0
+                node.setAttribute('role', 'button')
+            } else {
+                node.removeAttribute('tabindex')
+                node.removeAttribute('role')
+            }
+        }
         modern.setAttribute('aria-pressed', String(next))
         classic.setAttribute('aria-pressed', String(!next))
         window.dispatchEvent(new Event('resize'))
         sync()
     }
-    select(localStorage.getItem('centrio.ui.generation') !== 'classic', false)
+    require('./studio-design').mountDesign({ modern, classic, choice, select, tr })
 }
 module.exports = { bindStudio }

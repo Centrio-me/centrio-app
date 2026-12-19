@@ -1793,7 +1793,7 @@ function switchTab(id) {
     }
     // In split mode route to the focused pane
     if (state.splitMode) {
-        splitApi?.routeMessenger(id)
+        if (splitApi?.routeMessenger(id)) return
         if (state.splitLayout !== '2col') {
             if (state.splitZoneFocus !== 0) {
                 splitApi?.switchGridZone(state.splitZoneFocus, id)
@@ -3702,6 +3702,7 @@ function applyTabZoom(level) {
         tGet,
         openSettings,
         collectSettings,
+        applyTheme,
         applySettings,
         resetPinSetup,
         setActivePinBlock,
@@ -4167,7 +4168,9 @@ function applyTabZoom(level) {
             el?.classList.toggle('active', k === key)
             rightPanelButtons[k]?.classList.toggle('active', k === key)
         })
-        document.dispatchEvent(new CustomEvent('popup-opened'))
+        // A docked panel stays open while a person works in the adjacent messenger.
+        // A popup shield here would eat clicks in the chat and the floating tools menu.
+        if (!document.documentElement.dataset.studio) document.dispatchEvent(new CustomEvent('popup-opened'))
     }
 
     function toggleRightPanel(key) {
@@ -4665,7 +4668,7 @@ function applyTabZoom(level) {
 
     require('./renderer/studio').bindStudio({
         state, splitApi, store, switchTab, contentArea, hasEffectivePro, requirePro,
-        onExtensionToggle, getCurrentLanguage
+        onExtensionToggle, getCurrentLanguage, detachedApi, isChatWidgetMessenger
     })
 
     // Обновляем уведомления после полной загрузки (на случай если при init токена ещё не было)

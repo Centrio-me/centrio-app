@@ -4,7 +4,7 @@ const { build, Platform, Arch } = require('electron-builder')
 const path = require('node:path')
 const pkg = require('../package.json')
 const name = 'Centrio Preview'
-const version = process.env.CENTRIO_PREVIEW_VERSION || '4.0.0-preview.1'
+const version = process.env.CENTRIO_PREVIEW_VERSION || '4.0.0-preview.2'
 if (!/^4\.0\.0-preview\.[1-9]\d*$/.test(version)) throw new Error('Expected a 4.0 preview version')
 const config = structuredClone(pkg.build)
 Object.assign(config, {

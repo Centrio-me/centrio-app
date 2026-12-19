@@ -5,6 +5,7 @@
 const { isAway, isHidden, onAttentionChange } = require('../window-attention')
 const { adapterFor } = require('./adapters')
 const { visibleMessengers } = require('../team-strict')
+const { contactPhoto } = require('./contact-photo')
 const { withListMemo, resolveListAvatars } = require('./list-memo')
 const { mergeInbox, filterInbox } = require('./merge')
 const { attachPanelResize } = require('./panel-resize')
@@ -271,7 +272,7 @@ function createAllInbox({ state, switchTab, tGet, ipcRenderer, canOpen, openInSp
                 if (state.sleepingTabs?.has(m.id)) return kept(m)
                 const view = webviewOf(m.id)
                 if (!view || typeof view.executeJavaScript !== 'function') return kept(m)
-                let url = ''
+                let url
                 // a tab reloading cannot say its address for a moment: its last chats stay (the list blinked)
                 try { url = view.getURL() } catch { return kept(m) }
                 const adapter = adapterFor(url)
@@ -285,6 +286,8 @@ function createAllInbox({ state, switchTab, tGet, ipcRenderer, canOpen, openInSp
                     // the very first read draws at once (see firstRead below): one clear sign-in page is enough there
                     if (s.signedOut || (said === true && !loadedOnce)) {
                         lastChats.delete(m.id)
+                        listSessions.delete(m.id)
+                        listAvatars.delete(m.id)
                         loadingSince.delete(m.id)
                         view.classList.remove(WARM_CLASS)
                         services.set(m.id, adapter.id)
@@ -351,16 +354,9 @@ function createAllInbox({ state, switchTab, tGet, ipcRenderer, canOpen, openInSp
         const ava = el('div', `ai-ava${chat.icon ? ` is-icon is-${chat.icon}` : ''}`)
         if (chat.icon && CHAT_ICONS[chat.icon]) {
             ava.innerHTML = CHAT_ICONS[chat.icon]
-        } else if (chat.avatar) {
-            const img = el('img')
-            img.src = chat.avatar
-            img.alt = ''
-            img.loading = 'lazy'
-            img.onerror = () => { img.remove(); ava.prepend(initials(chat.title)); ava.dataset.tone = toneOf(chat.title) }
-            ava.appendChild(img)
         } else {
-            ava.textContent = initials(chat.title)
             ava.dataset.tone = toneOf(chat.title)
+            contactPhoto(ava, chat.avatar, initials(chat.title))
         }
         if (chat.messengerIcon) {
             const mark = el('img', 'ai-service')
@@ -617,7 +613,8 @@ function createAllInbox({ state, switchTab, tGet, ipcRenderer, canOpen, openInSp
         const sigs = shown.map(rowSig)
         const sig = sigs.join(';') + '#' + loadedOnce + '#' + (list.length > shown.length ? list.length : '') + '#' + off.map((m) => m.id).join(',') +
             '#' + waiting.map((s) => s.messenger.id + ':' + s.loading).join(',')
-        if (sig === lastListSig) return
+        const photoChanged = shown.some(c => c.avatar !== rowCache.get(c.id)?.avatar)
+        if (sig === lastListSig && !photoChanged) return
         lastListSig = sig
         const keepScroll = listEl.scrollTop
         // where each chat stood before: a chat lifted by a new message slides to its place instead of jumping
@@ -643,8 +640,9 @@ function createAllInbox({ state, switchTab, tGet, ipcRenderer, canOpen, openInSp
         const frag = document.createDocumentFragment()
         shown.forEach((chat, i) => {
             const kept = rowCache.get(chat.id)
-            const row = kept && kept.sig === sigs[i] ? kept.row : rowFor(chat)
-            next.set(chat.id, { sig: sigs[i], row })
+            const row = kept && kept.sig === sigs[i] && kept.avatar === chat.avatar ? kept.row : rowFor(chat)
+            next.set(chat.id, { sig: sigs[i], row, avatar: chat.avatar })
+            if (chat.id === activeId && chat.avatar !== kept?.avatar) chats?.updatePhoto(chat)
             frag.append(row)
         })
         rowCache = next

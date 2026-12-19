@@ -602,7 +602,7 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
     // «Фото» or «Файл» (3.8.3): the messenger draws its zones while files are dragged over it; the drag starts over the
     // chat, the wanted zone is looked up, and the files are let go over it. A messenger without zones takes a plain drop.
     async function dropInto(w, point, paths, asFile, cur = current) {
-        let guestId = 0
+        let guestId
         try { guestId = w.getWebContentsId() } catch { return false }
         if (typeof cur.adapter.ZONE !== 'function') {
             return ipcRenderer.invoke('all-inbox:drop-files', { guestId, point, paths }).catch(() => false)
@@ -930,7 +930,7 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         onHidden(chat, why === 'tab' ? 'tab' : '')
     }
 
-    return { open, close, isOpen: () => !!current }
+    return { open, close, isOpen: () => !!current, updatePhoto: chat => view.updatePhoto(chat) }
 }
 
 module.exports = { createChatController, clickAt }

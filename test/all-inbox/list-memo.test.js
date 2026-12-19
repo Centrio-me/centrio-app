@@ -11,6 +11,27 @@ function runInTab(script, win) {
 
 const PIC = 'data:image/jpeg;base64,AAAA'
 
+test('equal-size replacement in an async list crosses once without mutating the source chat', async () => {
+    const win = { rows: [{ key: '17', avatar: PIC }] }
+    const script = withListMemo('Promise.resolve(window.rows)', 'one')
+    assert.equal((await runInTab(script, win))[0].avatar, PIC)
+    assert.equal((await runInTab(script, win))[0].avatar, '@17')
+    assert.equal(win.rows[0].avatar, PIC)
+    win.rows[0].avatar = PIC.replace('AAAA', 'BBBB')
+    assert.equal((await runInTab(script, win))[0].avatar, win.rows[0].avatar)
+})
+
+test('Telegram photos can arrive as a blob, a URL or queued download', async () => {
+    const { PHOTO_HELPER } = require('../../renderer/all-inbox/telegram-photo')
+    const read = new Function('fetch', PHOTO_HELPER + ';return __ciPhotoBlob')
+    const picture = new Blob(['a'])
+    const loader = read(async url => ({ blob: () => url === 'blob:demo' ? picture : null }))
+    for (const value of [picture, 'blob:demo', {url:'blob:demo'}, {loadPromise:Promise.resolve('blob:demo')}]) {
+        assert.equal(await loader({loadAvatar:()=>value},1,{}),picture)
+    }
+    assert.equal(await loader({loadAvatar:()=>undefined},1,{}),null)
+})
+
 test('an avatar crosses from the tab once; after that only its key comes', () => {
     const win = {}
     const script = withListMemo(`[{ key: "1", title: "A", avatar: ${JSON.stringify(PIC)} }]`, 's1')
