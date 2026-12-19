@@ -132,6 +132,11 @@ async function run() {
     }
     await shot('intro')
     await click('#studioIntro .design-confirm')
+    if (process.env.CENTRIO_FRAME === '1') {
+        await require('./frame.cjs')({ app, page, click, nativeShot, work, dash, chats, wait, ui })
+        assert.deepEqual(errors, [])
+        return
+    }
     if (process.env.CENTRIO_PANELS === '1') {
         await app.evaluate(({ BrowserWindow }) => {
             const main = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith('index.html'))

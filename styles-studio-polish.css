@@ -1,0 +1,239 @@
+/* Studio uses one continuous surface from the messenger header to the bottom
+   of its pane. Electron paints the guest on its own compositing layer. */
+html[data-studio] .content-area:not(.split-active) .tabs-content webview {
+    overflow: hidden;
+    border-radius: var(--pane-r);
+    clip-path: inset(0 round var(--pane-r));
+}
+html[data-studio] .content-area.split-active .st-webbar {
+    box-sizing: border-box;
+    border-radius: calc(var(--pane-r) + 4px) calc(var(--pane-r) + 4px) 0 0;
+    background-clip: padding-box;
+}
+html[data-studio] .content-area.split-active .tabs-content :is(webview, .detached-pane, .chat-widget-pane).st-web {
+    /* The existing 4px side borders make the gap between panes. */
+    clip-path: inset(0 4px round 0 0 var(--pane-r) var(--pane-r));
+    border-radius: 0 0 calc(var(--pane-r) + 4px) calc(var(--pane-r) + 4px) !important;
+}
+html[data-studio] .content-area.split-active .tabs-content webview.st-web {
+    overflow: hidden;
+}
+
+/* This drop target is only needed while a service or folder is being moved. */
+html[data-studio] #messengerList:not(:has(.dragging)) > .sidebar-root-drop-zone:not(.active),
+html[data-studio] #activityBar #messengerList:not(:has(> :not(.sidebar-root-drop-zone))) {
+    display: none;
+}
+html[data-studio] #activityBar .sidebar-root-drop-zone {
+    align-self: stretch;
+    border-color: var(--border-light);
+    margin-block: 0;
+}
+html[data-studio] #activityBar .sidebar-root-drop-zone.active { border-color: var(--accent) }
+html[data-studio] .main-container:not(.sidebar-top, .sidebar-bottom) #activityBar {
+    justify-content: flex-start;
+}
+html[data-studio] .main-container:not(.sidebar-top, .sidebar-bottom) #activityBar.sidebar-expanded {
+    .activity-top, #messengerList { flex: 0 1 auto; min-height: 0 }
+    .activity-bottom { margin-top: auto; flex: none }
+}
+html[data-studio] #activityBar .messenger-list {
+    overscroll-behavior: contain;
+}
+
+/* Dock in 4.0 follows the original workspace concept. Keep the accent chosen
+   in Settings, and leave the classic Dock theme untouched. */
+html[data-studio][data-theme=dock] {
+    --st-bg: #101115;
+    --st-paper: #1a1b22;
+    --st-control: #24252e;
+    --st-divider: #ffffff13;
+    --st-ink: color-mix(in srgb, var(--accent) 56%, #f6f5ff);
+    --st-tint: color-mix(in srgb, var(--accent) 14%, var(--st-paper));
+    --bg-primary: #16171e;
+    --bg-secondary: var(--st-paper);
+    --bg-tertiary: var(--st-control);
+    --bg-elevated: var(--st-paper);
+    --bg-active: var(--st-tint);
+    --bg-hover: #2a2b35;
+    --sidebar-bg: var(--st-bg);
+    --titlebar-bg: var(--st-bg);
+    --statusbar-bg: var(--st-bg);
+    --tab-active: var(--st-paper);
+    --tab-inactive: var(--st-bg);
+    --text-primary: #f4f4fa;
+    --text-secondary: #b6b7c8;
+    --text-muted: #989aac;
+    --border: var(--st-divider);
+    --border-light: #ffffff28;
+    --accent: #7964e7;
+    --accent-hover: #9785ff;
+    --accent-dim: #a18dff1e;
+    --accent-glow: #8977f82b;
+    --success: #73d7b6;
+
+    .main-container { background: var(--st-bg) !important }
+    .titlebar, .statusbar, #activityBar {
+        box-shadow: none;
+        backdrop-filter: none;
+    }
+    #activityBar {
+        margin: 0;
+        border: 0;
+        border-radius: 0;
+        color: var(--text-secondary);
+        --sb-font: var(--st-font);
+    }
+    #activityBar:not(.sidebar-expanded) {
+        .activity-btn, .messenger-item, .folder-header {
+            margin: 0;
+            border-radius: 14px;
+        }
+        .activity-divider {
+            width: 29px;
+            height: 1px;
+            margin: 4px auto;
+            background: var(--st-divider);
+        }
+        .messenger-list { gap: 7px }
+        .st-shelf { padding-top: 10px; gap: 6px }
+        #addMessengerBtn {
+            width: 35px !important;
+            height: 35px !important;
+            color: var(--text-muted) !important;
+            border: 1px dashed var(--border-light) !important;
+            border-radius: 12px !important;
+        }
+        #addMessengerBtn:hover { color: var(--st-ink) !important; border-color: var(--st-ink) !important }
+        .messenger-item.active::before {
+            display: block;
+            left: calc(22px - clamp(31px, 2.5vw, 37px));
+            height: 24px;
+            width: 3px;
+            background: var(--st-ink);
+            box-shadow: none;
+        }
+    }
+    #activityBar :is(.messenger-item, .folder-header, .activity-btn, .folder-icon-wrap, .messenger-icon) {
+        box-shadow: none;
+        filter: none;
+        transform: none;
+    }
+    #activityBar :is(.activity-btn, .folder-icon-wrap) { color: var(--text-secondary) }
+    #activityBar :is(.activity-btn, .messenger-item, .folder-header):hover {
+        background: var(--bg-hover);
+        color: var(--text-primary);
+    }
+    #activityBar :is(.activity-btn.active, .messenger-item.active, .folder-item.open .folder-header) {
+        color: var(--st-ink);
+        background: var(--st-tint);
+        box-shadow: none;
+    }
+    #activityBar :is(.activity-btn, .folder-header):hover,
+    #activityBar .messenger-item:hover .messenger-icon,
+    #activityBar .messenger-item.active .messenger-icon {
+        filter: none;
+        transform: none;
+    }
+    #activityBar .add-btn:hover, #activityBar .add-btn:active {
+        transform: none !important;
+        filter: none !important;
+    }
+    #activityBar .activity-btn:not(.all-inbox-btn) > svg { width: 20px; height: 20px }
+    #activityBar .messenger-badge { border-color: var(--st-bg); box-shadow: none }
+    .split-tool-bar .split-tool-change svg:first-child { color: var(--st-ink) }
+    .ai-row.is-active { background: color-mix(in srgb, var(--accent) 23%, var(--st-paper)) }
+    .aic { --in-bg: #282933; --out-bg: color-mix(in srgb, var(--accent) 90%, #393068) }
+    .aic .aic-bubble:not(.is-jumbo, .is-sticker) { box-shadow: inset 0 0 0 1px var(--st-divider) }
+}
+html[data-studio] .tp2.dock-preview {
+    --tp-bg: #101115;
+    --tp-side: transparent;
+    --tp-bar: #101115;
+    --tp-main: #1a1b22;
+    --tp-bubble-in: #282933;
+    --tp-bubble-out: #7964e7;
+    .tp2-side { background: transparent; box-shadow: none }
+    .tp2-main { border-radius: 7px }
+    .tp2-side .tg { box-shadow: 0 0 0 3px #7964e736 }
+}
+
+/* Low specificity preserves intentionally hidden scrollbars and resize grips.
+   The colours follow the effective base theme, including the daytime cycle. */
+html[data-studio] {
+    color-scheme: dark;
+    --st-scroll: color-mix(in srgb, var(--text-secondary) 39%, transparent);
+    --st-scroll-hover: color-mix(in srgb, var(--text-secondary) 68%, transparent);
+}
+html[data-studio][data-theme=light] { color-scheme: light }
+@media (forced-colors: none) {
+    :where(html[data-studio]) ::-webkit-scrollbar,
+    html[data-studio] :is(.right-panel-section, .notes-window, .split-tool) ::-webkit-scrollbar {
+        width: 9px;
+        height: 9px;
+    }
+    html[data-studio] ::-webkit-scrollbar-track,
+    html[data-studio] ::-webkit-scrollbar-corner { background: transparent }
+    html[data-studio] ::-webkit-scrollbar-thumb,
+    html[data-studio] .right-panel-section .app-notif-list::-webkit-scrollbar-thumb {
+        border: 2px solid transparent;
+        border-radius: 12px;
+        background: var(--st-scroll) padding-box;
+    }
+    html[data-studio] ::-webkit-scrollbar-thumb:hover,
+    html[data-studio] .right-panel-section .app-notif-list::-webkit-scrollbar-thumb:hover {
+        background-color: var(--st-scroll-hover);
+    }
+    /* Chromium ignores ::-webkit-scrollbar when scrollbar-width is thin. */
+    html[data-studio] :is(.ai-list, .aie-grid, .st-popup, .split-picker-list, .todos-tabs, .settings-content,
+        .quick-search-results, .assistant-messages, .notes-window, .notes-panel) {
+        scrollbar-width: auto;
+        scrollbar-color: auto;
+    }
+}
+html[data-studio] .notes-edit-meta {
+    flex-wrap: wrap;
+    row-gap: 6px;
+}
+html[data-studio] .notes-color-row {
+    flex-wrap: wrap;
+    padding-block: 2px;
+}
+html[data-studio] .notes-color-swatch { flex: none }
+@container split-pane (width < 340px) {
+    html[data-studio] .notes-edit-meta { padding-inline: 5px }
+    html[data-studio] .notes-folder-select { flex: 1 1 100%; max-width: 100%; min-width: 0 }
+    html[data-studio] .notes-fmt-bar { flex-wrap: wrap; padding-inline: 5px }
+}
+@container split-pane (width < 290px) {
+    html[data-studio] .split-tool-bar { padding-inline: 6px; gap: 1px }
+    html[data-studio] .split-tool-bar .split-tool-change { padding-inline: 3px; font-size: 13px }
+    html[data-studio] .split-tool-bar :is(.st-expand, .split-tool-close),
+    html[data-studio] .split-tool-bar .app-notif-header-actions button { width: 26px }
+}
+@container split-pane (width < 224px) {
+    /* Keep a recognisable icon and the picker arrow instead of a two-letter title. */
+    html[data-studio] .split-tool-bar .split-tool-change { gap: 2px; padding-inline: 1px; min-width: 32px }
+    html[data-studio] .split-tool-bar .split-tool-change span {
+        position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+    }
+    html[data-studio] .split-tool[data-tool] .split-tool-change svg:first-child { display: block }
+    html[data-studio] .split-tool-bar .app-notif-header-actions { gap: 0 }
+    html[data-studio] .split-tool-bar .app-notif-header-actions button { width: 24px }
+}
+@media (prefers-reduced-motion: no-preference) {
+    html[data-studio]:not(.theme-switching) #activityBar :is(.activity-btn, .messenger-item, .folder-header, .st-button),
+    html[data-studio]:not(.theme-switching) :is(.split-tool-bar button, .ai-row, .todo-item, .notes-item) {
+        transition: color 140ms ease, background-color 140ms ease, border-color 140ms ease, transform 140ms ease;
+    }
+    html[data-studio][data-theme=dock] #activityBar:not(.sidebar-expanded) .messenger-item:not(.dragging):hover .messenger-icon {
+        transform: translateY(-1px);
+        transition: transform 150ms ease-out;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    html[data-studio] #activityBar :is(.activity-btn, .messenger-item, .folder-header, .messenger-icon, .st-button),
+    html[data-studio] :is(.right-panel, .split-tool-bar button, .ai-row, .todo-item, .notes-item) {
+        transition: none !important;
+    }
+}

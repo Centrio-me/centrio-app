@@ -4253,7 +4253,7 @@ function applyTabZoom(level) {
             const css = getComputedStyle(node)
             return css.display !== 'none' && css.visibility !== 'hidden' && css.opacity !== '0'
         }
-        const BUSY = ['#startupSplash', '#lockScreen', '#onboardingTour', '.onb-screen', '.modal.show', '.ann-overlay']
+        const BUSY = ['#startupSplash', '#lockScreen', '#onboardingTour', '.onb-screen', '.modal.show', 'dialog[open]', '.ann-overlay']
         window.__centrioAnnouncements = require('./renderer/announcements').createAnnouncements({
             store,
             invokeIpc,
@@ -4668,7 +4668,7 @@ function applyTabZoom(level) {
 
     require('./renderer/studio').bindStudio({
         state, splitApi, store, switchTab, contentArea, hasEffectivePro, requirePro,
-        onExtensionToggle, getCurrentLanguage, detachedApi, isChatWidgetMessenger
+        onExtensionToggle, getCurrentLanguage, detachedApi, isChatWidgetMessenger, applySettings
     })
 
     // Обновляем уведомления после полной загрузки (на случай если при init токена ещё не было)

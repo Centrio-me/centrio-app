@@ -213,7 +213,7 @@ function createSettingsUiApi({
     // вешаем — только перестановка DOM (harmless no-op при position='left').
     function applySidebarPosition(position) {
         const mainContainer = document.querySelector('.main-container')
-        const activityBar = document.querySelector('.activity-bar')
+        const activityBar = document.getElementById('activityBar')
         const contentArea = document.querySelector('.content-area')
 
         if (!mainContainer || !activityBar || !contentArea) return
@@ -314,11 +314,12 @@ function createSettingsUiApi({
         document.dispatchEvent(new CustomEvent('centrio-settings-applied'))
     }
 
+    // Only the editable controls in this modal. Download folder and prompt
+    // have dedicated handlers in downloads.js, startup lives in the OS.
     function collectSettings() {
         const currentSettings = getSettings()
 
         return {
-            ...currentSettings,
             language: document.getElementById('settingLanguage')?.value || currentSettings.language || 'ru',
             closeBehavior: document.getElementById('settingCloseBehavior')?.value || currentSettings.closeBehavior || 'tray',
             startMinimized: document.getElementById('settingStartMinimized')?.checked || false,
@@ -340,17 +341,17 @@ function createSettingsUiApi({
             accentColor: document.querySelector('.accent-item.active')?.dataset.color || currentSettings.accentColor || '#7b68ee',
             density: document.querySelector('.density-item.active')?.dataset.density || currentSettings.density || 'normal',
             sidebarPosition: document.querySelector('.position-item.active')?.dataset.position || currentSettings.sidebarPosition || 'left',
-            downloadDir: currentSettings.downloadDir || '',
-            askDownload: document.getElementById('settingAskDownload')?.checked ?? (currentSettings.askDownload ?? true),
             pdfViewer: document.getElementById('settingPdfViewer')?.checked ?? (currentSettings.pdfViewer !== false),
             rememberSaveDir: document.getElementById('settingRememberSaveDir')?.checked ?? (currentSettings.rememberSaveDir !== false),
             adblockEnabled: document.getElementById('extAdblockToggle')?.checked ?? (currentSettings.adblockEnabled !== false)
         }
     }
 
+    let settingsOpen = 0
     async function openSettings() {
         const modal = document.getElementById('settingsModal')
         if (!modal) return
+        const currentOpen = ++settingsOpen
 
         modal.classList.add('show')
         document.body.classList.add('settings-open')
@@ -416,31 +417,10 @@ function createSettingsUiApi({
             item.classList.toggle('active', item.dataset.position === (settings.sidebarPosition || 'left'))
         })
 
-        const autoLaunchCheckbox = document.getElementById('settingAutoLaunch')
-        const autoLaunchWarning = document.getElementById('settingAutoLaunchWarning')
-        if (autoLaunchCheckbox) {
-            try {
-                // BUGFIX ("галочка 'запускать с системой' не сохраняет статус
-                // Включено"): main/ipc/autoLaunch.js's get-auto-launch handler
-                // returns a flat { openAtLogin, disabledByOS } object — it was
-                // never wrapped in { success, data }. This code expected that
-                // wrapper, so result.success was always undefined, data was
-                // always null, and the checkbox showed unchecked on every
-                // settings reopen no matter what the real (correctly-set) OS
-                // autostart state was.
-                const data = await invokeIpc('get-auto-launch')
-                autoLaunchCheckbox.checked = !!data?.openAtLogin
-                if (autoLaunchWarning) autoLaunchWarning.style.display = data?.disabledByOS ? '' : 'none'
-            } catch {
-                autoLaunchCheckbox.checked = false
-                if (autoLaunchWarning) autoLaunchWarning.style.display = 'none'
-            }
-        }
-
         const status = document.getElementById('settingsStatus')
         if (status) {
             status.textContent = ''
-            status.classList.remove('success')
+            status.classList.remove('success', 'error')
         }
 
         const sec = store.get('security', {}) || {}
@@ -479,6 +459,28 @@ function createSettingsUiApi({
         initProxySection()
         initSoundPicker()
         initCollapsibles()
+
+        // All local controls must be ready before the first await. Only the
+        // startup checkbox depends on this OS read, which may arrive late.
+        const autoLaunch = document.getElementById('settingAutoLaunch')
+        if (!autoLaunch || autoLaunch.dataset.saving) return
+        const warning = document.getElementById('settingAutoLaunchWarning')
+        if (warning) warning.style.display = 'none'
+        autoLaunch.disabled = true
+        try {
+            const data = await invokeIpc('get-auto-launch')
+            if (currentOpen !== settingsOpen || !modal.classList.contains('show')) return
+            autoLaunch.checked = !!data?.openAtLogin
+            autoLaunch.disabled = false
+            if (warning) warning.style.display = data?.disabledByOS ? '' : 'none'
+        } catch (error) {
+            // Leave this control disabled until a fresh read on the next open.
+            console.error('[settings] get-auto-launch failed:', error)
+            if (currentOpen === settingsOpen && status) {
+                status.textContent = tGet('autoLaunch.error')
+                status.classList.add('error')
+            }
+        }
     }
 
     let collapsiblesInited = false

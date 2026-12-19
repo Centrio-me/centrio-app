@@ -554,6 +554,7 @@ function bindOnboardingScreen({
         if (store.setAsync) store.setAsync('onboardingAuthSeen', true)
         else store.set('onboardingAuthSeen', true)
         onFinished?.()
+        document.dispatchEvent(new CustomEvent('centrio-setup-ready'))
     })
 
     document.body.classList.add('onb-active')

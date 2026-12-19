@@ -434,39 +434,8 @@ function createSplitApi ({
         splitLayoutPicker.style.zIndex   = '100000'
     }
 
-    // BUGFIX ("фиолетовая рамка вылезает поверх настроек" / "разделители
-    // вылезли на экран блокировки"), take 2: instead of permanently
-    // lowering z-index (which broke click/hover on the split UI — see
-    // comment above), hide these body-level fixed elements only while
-    // another full-screen overlay is open, and restore whatever display
-    // value they had before. Covers both .modal (class toggle) and
-    // #lockScreen (plain style.display toggle, see renderer/lock.js) —
-    // watching both class AND style attributes, not just class, is what
-    // actually catches the lock screen case.
-    const _splitFixedEls = [splitHandle, gridRowHandle, gridSideHandle, gridSide2Handle, splitPicker, splitLayoutPicker, splitZones, splitZonePicker].filter(Boolean)
-    const _splitFixedPrevDisplay = new Map()
-    function _isOverlayOpen () {
-        if (document.querySelector('.modal.show')) return true
-        const lockScreen = document.getElementById('lockScreen')
-        if (lockScreen && lockScreen.style.display !== 'none' && lockScreen.style.display !== '') return true
-        return false
-    }
-    function _syncSplitUiVisibilityWithModals () {
-        const overlayOpen = _isOverlayOpen()
-        _splitFixedEls.forEach(el => {
-            if (overlayOpen) {
-                if (el.style.display !== 'none') {
-                    _splitFixedPrevDisplay.set(el, el.style.display)
-                    el.style.display = 'none'
-                }
-            } else if (_splitFixedPrevDisplay.has(el)) {
-                el.style.display = _splitFixedPrevDisplay.get(el)
-                _splitFixedPrevDisplay.delete(el)
-            }
-        })
-    }
-    new MutationObserver(_syncSplitUiVisibilityWithModals)
-        .observe(document.body, { attributes: true, attributeFilter: ['class', 'style'], subtree: true })
+    // styles-studio-frame.css masks the whole split layer during popups, including
+    // custom handles created after startup. Inline geometry stays live during resizes.
 
     // splitZones — просто контейнер для плейсхолдеров/рамок зон, у самих
     // плейсхолдеров position:absolute (см. .split-zone-placeholder в CSS).
@@ -860,7 +829,7 @@ function createSplitApi ({
         const two = state.splitLayout === '2col'
         const current = two ? state.splitTabId : state.splitZoneIds[zoneIndex]
         tools.picker(splitZonePickerList, current, id => {
-            hideZonePicker()
+            document.dispatchEvent(new CustomEvent('close-all-popups'))
             if (two) switchSplitTab(id)
             else switchGridZone(zoneIndex, id)
         })
@@ -954,7 +923,7 @@ function createSplitApi ({
     splitLayoutPicker?.querySelectorAll('.split-layout-option').forEach(optionBtn => {
         optionBtn.addEventListener('click', () => {
             const layout = optionBtn.dataset.layout
-            hideLayoutPicker()
+            document.dispatchEvent(new CustomEvent('close-all-popups'))
             if (layout === 'custom') { openLayoutEditor(); return }
             // Уже в сплите — перестраиваем раскладку на месте, перенося
             // текущие назначения (см. switchSplitLayout), вместо того чтобы
@@ -2198,14 +2167,17 @@ function createSplitApi ({
     splitBtn?.addEventListener('click', () => {
         const isOpen = splitLayoutPicker && splitLayoutPicker.style.display !== 'none'
         if (isOpen) {
-            hideLayoutPicker()
+            document.dispatchEvent(new CustomEvent('close-all-popups'))
         } else {
             showLayoutPicker()
         }
     })
 
     splitCloseBtn?.addEventListener('click', () => exitSplitMode())
-    splitExitBtn?.addEventListener('click', () => { hideLayoutPicker(); exitSplitMode() })
+    splitExitBtn?.addEventListener('click', () => {
+        document.dispatchEvent(new CustomEvent('close-all-popups'))
+        exitSplitMode()
+    })
 
     // ── Focus tracking ────────────────────────────────────────────────────────
 

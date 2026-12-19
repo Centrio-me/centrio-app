@@ -194,6 +194,19 @@ function createMediaPlayerUiApi({ state, tGet, switchTab, mediaPlayerBtn }) {
 
     function positionPopup() {
         if (!popupEl || !mediaPlayerBtn) return
+        // The Studio toolbar is dismissed before the player opens. Anchor to
+        // its persistent trigger on either side of the window.
+        const tools = document.getElementById('studioTools')
+        if (document.documentElement.dataset.studio && tools?.offsetWidth) {
+            const anchor = tools.getBoundingClientRect()
+            const width = popupEl.offsetWidth
+            const height = popupEl.offsetHeight
+            const x = anchor.left < window.innerWidth / 2 ? anchor.right + 10 : anchor.left - width - 10
+            const y = anchor.top + (anchor.height - height) / 2
+            popupEl.style.top = Math.round(Math.max(60, Math.min(window.innerHeight - height - 38, y))) + 'px'
+            popupEl.style.right = Math.round(Math.max(8, window.innerWidth - Math.max(8, x) - width)) + 'px'
+            return
+        }
         const rect = mediaPlayerBtn.getBoundingClientRect()
         popupEl.style.top = `${Math.round(rect.top)}px`
         popupEl.style.right = `${Math.round(window.innerWidth - rect.left + 8)}px`
@@ -488,9 +501,9 @@ function createMediaPlayerUiApi({ state, tGet, switchTab, mediaPlayerBtn }) {
             return
         }
         renderPopup()
-        positionPopup()
         popupOpen = true
         ensurePopup().classList.add('show')
+        positionPopup()
     }
 
     // BUGFIX (2026-09-09, "Пусть иконка медиа показывается всегда, просто
@@ -502,7 +515,10 @@ function createMediaPlayerUiApi({ state, tGet, switchTab, mediaPlayerBtn }) {
     // message (see above) when nothing is playing instead of the button
     // disappearing.
     function render() {
-        if (popupOpen) renderPopup()
+        if (popupOpen) {
+            renderPopup()
+            positionPopup()
+        }
     }
 
     if (mediaPlayerBtn) {

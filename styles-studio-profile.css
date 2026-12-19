@@ -1,0 +1,110 @@
+/* Centrio 4.0 • profile. Keep the account scroller for expanded details and forms.
+   The charts use the space left by the actual plan banners, not fixed pixel heights. */
+html[data-studio] #cloudModal.modal .modal-content.profile-open {
+    width:min(1090px,94vw)!important;
+    max-width:min(1090px,94vw)!important;
+    height:min(714px,92vh);
+    max-height:92vh;
+    border-radius:21px!important;
+    border:1px solid var(--st-divider);
+    background:var(--st-paper);
+}
+html[data-studio] #cloudModal .profile-open .modal-close {
+    width:32px;height:32px;border-radius:10px;background:var(--st-control);
+}
+html[data-studio] #cloudProfileView > .lk {
+    --lk-gap:clamp(8px,calc(2vh - 4px),14px);
+    --lk-pad:clamp(14px,2vw,26px);
+    --lk-card:var(--st-paper);
+    --lk-muted:var(--text-secondary);
+    --lk-surface:color-mix(in srgb,var(--st-control) 44%,var(--st-paper));
+    background:var(--st-paper)!important;
+    font-variant-numeric:tabular-nums;
+    .lk-rail {
+        width:clamp(190px,22vw,242px);padding:20px 14px 14px;
+        background:color-mix(in srgb,var(--st-control) 28%,var(--st-paper));
+        border-color:var(--st-divider);overflow-y:auto;
+    }
+    .lk-nav-btn {border:0;border-radius:12px}
+    .lk-nav-btn.is-active {color:var(--st-ink);background:var(--st-tint)}
+    .lk-head {height:60px;padding-left:var(--lk-pad);border-color:var(--st-divider)}
+    .lk-title {font-size:21px;letter-spacing:-.6px;font-weight:650}
+    #cpScrollArea.lk-scroll:has(> :is([data-lk-panel=overview],[data-lk-panel=activity]):not([hidden])) {
+        padding:clamp(12px,2.1vh,20px) var(--lk-pad);
+    }
+    :is([data-lk-panel=overview],[data-lk-panel=activity]) {
+        .lk-card,.lk-stat {border-color:var(--st-divider);background:var(--lk-surface);border-radius:15px}
+        .lk-card,.lk-band,.lk-stat,.lk-telegram {padding:clamp(10px,1.7vh,16px) clamp(12px,1.45vw,20px)}
+        .lk-stat-val,.lk-band-big {font-size:clamp(18px,1.75vw,24px);letter-spacing:-.45px}
+        .lk-stat-val {white-space:normal;overflow-wrap:anywhere;overflow:visible}
+        .lk-stat-lbl {font-size:12px}
+        .lk-stats {grid-template-columns:1fr 1fr 1.2fr}
+        .lk-band {gap:12px}
+        .lk-band-main {overflow-wrap:anywhere}
+        .lk-band--team {background:var(--lk-surface);border-color:var(--st-divider)}
+        .lk-band--team.is-expiring {border-color:var(--warning)}
+        .lk-band--team.is-expired {border-color:var(--danger)}
+        #proSubSection {background:linear-gradient(115deg,var(--st-tint),var(--lk-surface));border-color:color-mix(in srgb,var(--accent) 32%,var(--st-divider))}
+        #lkLoginAccount {margin:0}
+        .lk-telegram {margin:0;order:1}
+        .lk-telegram .lk-card-title {margin:0 0 3px}
+        .lk-card-title,.lk-head-row {margin-bottom:10px}
+        .lk-head-row .lk-card-title {margin-bottom:0}
+        .cp-services-list {gap:0}
+        .cp-service-item-compact {padding-block:5px;min-height:32px;gap:9px}
+        .cp-service-item-compact::before {content:"";flex:none;width:7px;height:7px;border-radius:50%;background:var(--accent)}
+        .cp-service-item-compact:nth-child(2)::before {opacity:.68}
+        .cp-service-item-compact:nth-child(3)::before {opacity:.44}
+        .cp-service-item-compact + .cp-service-item-compact {border-top:1px solid var(--st-divider)}
+        .cp-chart-bars,.lk-card:has(> .cp-chart-bars) {display:flex;flex-direction:column}
+        .cp-chart-bars {flex:1}
+        .cp-chart-wrap {flex:1;min-height:80px}
+        .cp-chart-svg {position:absolute;inset:0;height:100%}
+        .cp-chart-day {font-size:11px}
+        .cp-chart-days {margin-top:11px}
+    }
+    #lkOverviewUsage {flex:1 0 auto;grid-template-columns:minmax(0,1.5fr) minmax(200px,1fr)}
+    #lkOverviewServices .cp-service-item-compact {min-height:clamp(34px,5.6vh,52px)}
+    #cpUsageStats {flex:1 0 auto}
+    #cpWeekChart {flex:1 0 auto}
+    #cpChartBars .cp-chart-svg {height:100%}
+}
+@media (max-width:1000px), (max-height:700px) {
+    html[data-studio] #cloudProfileView > .lk {
+        .lk-rail {padding:15px 9px 10px;gap:12px}
+        .lk-head {height:52px}
+        .lk-nav-btn {min-height:38px;gap:9px}
+        .lk-usage {grid-template-columns:repeat(4,minmax(0,1fr))}
+        :is([data-lk-panel=overview],[data-lk-panel=activity]) {
+            .lk-card,.lk-band,.lk-stat,.lk-telegram {padding:8px 12px}
+            .lk-band {gap:8px;flex-wrap:nowrap}
+            .lk-btn {min-height:34px;padding:0 12px;font-size:13px}
+            .lk-band-big {margin-top:3px;font-size:17px}
+            .lk-band-side,.lk-note {font-size:12px;line-height:1.35}
+            .lk-band-side {text-align:right}
+            .lk-telegram {gap:8px}
+            .lk-telegram-mark {width:31px;height:31px}
+            .lk-telegram-text {font-size:12px}
+            .cp-service-item-compact,#lkOverviewServices .cp-service-item-compact {min-height:29px}
+            .lk-card-title,.lk-head-row {margin-bottom:7px}
+            .lk-today {font-size:15px}
+        }
+        #lkOverviewUsage {grid-template-columns:minmax(0,1.38fr) minmax(182px,1fr)}
+    }
+    html[data-studio] #cloudModal .modal-content.profile-open .modal-header {top:10px;right:12px}
+}
+@media (max-width:790px) {
+    html[data-studio] #cloudProfileView > .lk {
+        .lk-rail {width:170px}
+        .lk-nav-btn {padding-inline:7px}
+        .lk-usage {grid-template-columns:repeat(2,minmax(0,1fr))}
+        [data-lk-panel=overview] :is(.lk-band,.lk-telegram) {flex-wrap:wrap}
+        .lk-telegram-copy {min-width:145px}
+    }
+}
+@media (max-width:680px) {
+    html[data-studio] #cloudProfileView > .lk {
+        #lkOverviewUsage,.lk-stats {grid-template-columns:minmax(0,1fr)}
+        .lk-band-main {min-width:135px}
+    }
+}

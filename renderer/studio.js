@@ -19,6 +19,7 @@ const paths = {
     dots: '<path stroke-width="3.4" d="M5 12h.1m6.9 0h.1m6.9 0h.1"/>',
     sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/>',
     tick: '<path d="m4 12 5 5L20 6"/>',
+    sidebar: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/>',
     detach: '<path d="M13 4h7v7m0-7L10 14M9 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>',
     restore: '<path d="M20 4 10 14m0-7v7h7M9 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>'
 }
@@ -54,6 +55,7 @@ function bindStudio({
     onExtensionToggle,
     getCurrentLanguage,
     detachedApi,
+    applySettings,
     isChatWidgetMessenger
 }) {
     const tr = (ru, en) => (getCurrentLanguage() === 'ru' ? ru : en)
@@ -519,16 +521,9 @@ function bindStudio({
         shelf.append(proxy)
         proxies.push({ original, proxy })
     }
-    const extras = button(
-        'dots',
-        tr('Все инструменты', 'All tools'),
-        () => {
-            document.dispatchEvent(new CustomEvent('close-all-popups'))
-            root.classList.toggle('st-extra')
-        },
-        true
-    )
+    const extras = button('dots', tr('Все инструменты', 'All tools'), null, true)
     shelf.append(extras)
+    const hideTools = require('./studio-frame').bindStudioFrame({ root, button, enabled, tr, extras })
     function syncProxies() {
         for (const { original, proxy } of proxies) {
             proxy.hidden =
@@ -811,11 +806,10 @@ function bindStudio({
         (e) => {
             if (!enabled()) return
             if (!pop.contains(e.target) && !anchor?.contains(e.target)) close()
-            if (!extras.contains(e.target) && !e.target.closest('#rightActivityBar')) root.classList.remove('st-extra')
+            if (!extras.contains(e.target) && !e.target.closest('#rightActivityBar')) hideTools()
         },
         true
     )
-    by('rightActivityBar').addEventListener('click', () => root.classList.remove('st-extra'), true)
     document.addEventListener(
         'keydown',
         (e) => {
@@ -825,8 +819,10 @@ function bindStudio({
             e.preventDefault()
             e.stopImmediatePropagation()
             if (!pop.hidden) close()
-            else if (root.classList.contains('st-extra')) root.classList.remove('st-extra')
-            else unzoom()
+            else if (root.classList.contains('st-extra')) {
+                hideTools()
+                extras.focus()
+            } else unzoom()
         },
         true
     )
@@ -851,7 +847,7 @@ function bindStudio({
         if (persist) document.dispatchEvent(new CustomEvent('close-all-popups'))
         close()
         stopDrag()
-        root.classList.remove('st-extra')
+        hideTools()
         if (next) root.dataset.studio = '4'
         else {
             delete root.dataset.studio
@@ -872,6 +868,16 @@ function bindStudio({
         window.dispatchEvent(new Event('resize'))
         sync()
     }
-    require('./studio-design').mountDesign({ modern, classic, choice, select, tr })
+    require('./studio-design').mountDesign({
+        modern,
+        classic,
+        choice,
+        select,
+        tr,
+        store,
+        hasEffectivePro,
+        onExtensionToggle,
+        applySettings
+    })
 }
 module.exports = { bindStudio }

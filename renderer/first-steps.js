@@ -38,7 +38,8 @@ function createFirstSteps({ store, tGet, milestones, cloudStore, cloudApi, openC
     }
 
     function pulse(selector) {
-        const target = selector && document.querySelector(selector)
+        const studioSplit = selector === '#splitBtn' && document.documentElement.dataset.studio === '4'
+        const target = selector && document.querySelector(studioSplit ? '#studioSplit' : selector)
         if (!target) return
         target.classList.add('fs-pulse')
         setTimeout(() => target.classList.remove('fs-pulse'), PULSE_MS)

@@ -77,125 +77,81 @@ function bindSettingsUi({
         })
     })
 
-    async function saveSettingsNow() {
-        const previousSettings = store.get('settings', {}) || {}
-        const settings = collectSettings()
-        const oldLang = (previousSettings.language || 'ru').trim()
-        const newLang = (settings.language || 'ru').trim()
-
-        // Используем setAsync чтобы гарантировать запись в main-процесс до reload
-        // The renderer's cache takes the new settings at once (store.setAsync fills it before it waits for the main
-        // process), so the screen is changed first and only then is the write awaited: on a slow computer the main
-        // process answers late, and the chosen theme used to appear seconds after the click.
-        const written = store.setAsync
-            ? store.setAsync('settings', settings)
-            : Promise.resolve(store.set('settings', settings))
-        try {
-            applySettings(settings)
-        } finally {
-            await written
-        }
-
-        const autoLaunch = document.getElementById('settingAutoLaunch')
-        const autoLaunchRequested = !!autoLaunch?.checked
-
-        // BUGFIX ("настройка 'запускать с системой' не работает"): this
-        // used to be pure fire-and-forget — 'auto-launch-result' was sent
-        // back from main/ipc/autoLaunch.js but nothing ever listened for
-        // it, so a failed OS-level registration was 100% silent. The user
-        // would see the generic "✓ Настройки применены" toast either way,
-        // then find the checkbox unchecked again next time they opened
-        // Settings (get-auto-launch correctly reporting the real,
-        // unchanged OS state) with zero indication why. Listen for the
-        // reply and surface failures explicitly instead of masking them.
-        // BUGFIX ("Не удалось применить настройку автозапуска" — always
-        // shown, even on real success): preload.js's once() wrapper calls
-        // listener(...args) with the IPC payload only (no synthetic event
-        // object — see preload.js, every other .on()/.once() listener in
-        // this codebase follows that shape). This listener was written as
-        // if it were raw ipcRenderer.once(channel, (event, result) => ...)
-        // — so `result` was always undefined and every attempt, success or
-        // not, hit the "!result?.success" failure branch.
-        ipcRenderer.once('auto-launch-result', (result) => {
-            if (!result?.success && autoLaunch) autoLaunch.checked = !autoLaunchRequested
-
-            const autoLaunchWarning = document.getElementById('settingAutoLaunchWarning')
-            if (autoLaunchWarning) {
-                // Same Windows StartupApproved gap as get-auto-launch (see
-                // main/ipc/autoLaunch.js) — surface it right away instead of
-                // waiting for the next Settings open.
-                autoLaunchWarning.style.display = result?.success && result?.disabledByOS ? '' : 'none'
-            }
-
-            const status = document.getElementById('settingsStatus')
-            if (status && !result?.success) {
-                // Показываем и реальную причину сбоя (result.error, из
-                // main/ipc/autoLaunch.js) — раньше был только общий текст,
-                // из-за чего диагностировать конкретную причину провала
-                // app.setLoginItemSettings() на машине пользователя было
-                // невозможно без доступа к его log-файлу.
-                const reason = result?.error ? ` (${result.error})` : ''
-                status.textContent = tGet('autoLaunch.error') + reason
-                status.classList.remove('success')
-                status.classList.add('error')
-                setTimeout(() => {
-                    status.textContent = ''
-                    status.classList.remove('error')
-                }, 8000)
-            }
-        })
-        ipcRenderer.send('set-auto-launch', autoLaunchRequested)
-
-        ipcRenderer.send('set-download-dir', settings.downloadDir || '')
-        ipcRenderer.send('set-ask-download', settings.askDownload ?? true)
-
-        if (newLang !== oldLang) {
-            // Перезагружаем рендерер — быстрее и надёжнее чем app.relaunch(),
-            // настройки уже сохранены в store, initI18n подхватит новый язык.
-            window.location.reload()
-            return
-        }
-
+    let statusTimer
+    function showStatus(message, failed = false) {
         const status = document.getElementById('settingsStatus')
-        if (status) {
-            status.textContent = tGet('settings.applied')
-            status.classList.add('success')
+        if (!status || !settingsModal?.classList.contains('show')) return
+        clearTimeout(statusTimer)
+        status.textContent = message
+        status.classList.toggle('success', !failed)
+        status.classList.toggle('error', failed)
+        statusTimer = setTimeout(() => {
+            status.textContent = ''
+            status.classList.remove('success', 'error')
+        }, failed ? 8000 : 3000)
+    }
 
-            setTimeout(() => {
-                status.textContent = ''
-                status.classList.remove('success')
-            }, 3000)
+    // Only the control that the user changed may overwrite a saved value.
+    // Other fields may have been updated by sync since the modal was opened.
+    async function saveField(key) {
+        if (!settingsModal?.classList.contains('show')) return
+        const fields = collectSettings()
+        if (!Object.hasOwn(fields, key)) return
+        const previous = store.get('settings', {}) || {}
+        if (previous[key] === fields[key]) return
+        const settings = { ...previous, [key]: fields[key] }
+        try {
+            // The renderer cache updates synchronously. Start the write in the
+            // change handler, before a quick close/reopen can reset the form.
+            const written = store.setAsync ? store.setAsync('settings', settings) : store.set('settings', settings)
+            applySettings(settings)
+            const result = await written
+            if (result?.success === false) throw new Error(result.error)
+            if (key === 'language') {
+                window.location.reload()
+                return
+            }
+            showStatus(tGet('settings.applied'))
+        } catch (error) {
+            console.error('[settings] failed to apply', key, error)
+            showStatus(tGet('chatWidget.saveError'), true)
         }
     }
 
-    // Настройки применяются сразу: сохраняем, как только значения на экране изменились
-    const SAVE_DELAY_MS = 250
-    const SNAPSHOT_DELAY_MS = 300
-    let savedSnapshot = null
-    let saveTimer = null
-    // Автозапуск хранится в Windows, а не в настройках, поэтому смотрим на галочку отдельно
-    const snapshot = () => JSON.stringify({ ...collectSettings(), autoLaunchChecked: !!document.getElementById('settingAutoLaunch')?.checked })
-    function scheduleSave() {
-        if (!settingsModal?.classList.contains('show') || savedSnapshot === null) return
-        clearTimeout(saveTimer)
-        saveTimer = setTimeout(() => {
-            const current = snapshot()
-            if (current === savedSnapshot) return
-            savedSnapshot = current
-            saveSettingsNow()
-        }, SAVE_DELAY_MS)
-    }
-    if (settingsModal) {
-        new MutationObserver(() => {
-            const isOpen = settingsModal.classList.contains('show')
-            // После чтения автозапуска из системы, иначе само открытие окна выглядело бы как изменение
-            if (isOpen && savedSnapshot === null) setTimeout(() => { savedSnapshot = snapshot() }, SNAPSHOT_DELAY_MS)
-            if (!isOpen) savedSnapshot = null
-        }).observe(settingsModal, { attributes: true, attributeFilter: ['class'] })
-    }
-    document.addEventListener('click', scheduleSave)
-    document.addEventListener('change', scheduleSave)
-    settingsModal?.addEventListener('input', scheduleSave)
+    // All form controls here are selects or checkboxes. No timer or initial
+    // snapshot is necessary. A programmatic .checked assignment emits no change.
+    settingsModal?.addEventListener('change', (event) => {
+        const id = event.target.id
+        if (id === 'settingAutoLaunch') return
+        if (id === 'extAdblockToggle') return saveField('adblockEnabled')
+        if (!/^setting[A-Z]/.test(id)) return
+        const name = id.slice('setting'.length)
+        saveField(name[0].toLowerCase() + name.slice(1))
+    })
+
+    const autoLaunch = document.getElementById('settingAutoLaunch')
+    autoLaunch?.addEventListener('change', () => {
+        if (autoLaunch.disabled || !settingsModal?.classList.contains('show')) return
+        const requested = autoLaunch.checked
+        autoLaunch.disabled = true
+        autoLaunch.dataset.saving = 'true'
+        // Preload delivers just the result. Allow one request at a time so
+        // that a response can never undo a more recent user action.
+        ipcRenderer.once('auto-launch-result', (result) => {
+            delete autoLaunch.dataset.saving
+            autoLaunch.disabled = false
+            if (!result?.success) {
+                autoLaunch.checked = !requested
+                const reason = result?.error ? ' (' + result.error + ')' : ''
+                showStatus(tGet('autoLaunch.error') + reason, true)
+                return
+            }
+            const warning = document.getElementById('settingAutoLaunchWarning')
+            if (warning) warning.style.display = result.disabledByOS ? '' : 'none'
+            showStatus(tGet('settings.applied'))
+        })
+        ipcRenderer.send('set-auto-launch', requested)
+    })
 
     document.querySelectorAll('.theme-item').forEach((item) => {
         item.tabIndex = 0
@@ -220,9 +176,6 @@ function bindSettingsUi({
             const settings = { ...store.get('settings', {}), theme }
             store.set('settings', settings)
             applyTheme(theme)
-            if (savedSnapshot !== null) {
-                savedSnapshot = JSON.stringify({ ...JSON.parse(savedSnapshot), theme })
-            }
         })
     })
 
@@ -239,6 +192,7 @@ function bindSettingsUi({
             }
             document.querySelectorAll('.accent-item').forEach((i) => i.classList.remove('active'))
             item.classList.add('active')
+            saveField('accentColor')
         })
     })
 
@@ -425,6 +379,7 @@ function bindSettingsUi({
             customItem.classList.add('active', 'has-color')
             customItem.dataset.color = color
             customItem.style.setProperty('--accent-custom-color', color)
+            saveField('accentColor')
         }
     }
 
@@ -462,6 +417,7 @@ function bindSettingsUi({
         item.addEventListener('click', () => {
             document.querySelectorAll('.density-item').forEach((i) => i.classList.remove('active'))
             item.classList.add('active')
+            saveField('density')
         })
     })
 
@@ -469,6 +425,7 @@ function bindSettingsUi({
         item.addEventListener('click', () => {
             document.querySelectorAll('.position-item').forEach((i) => i.classList.remove('active'))
             item.classList.add('active')
+            saveField('sidebarPosition')
         })
     })
 

@@ -22,7 +22,7 @@ function decorate(card, modern, tr) {
     card.replaceChildren(diagram, copy, mark)
 }
 
-function suggestDesign({ modern, classic, select, tr }) {
+function suggestDesign({ modern, classic, select, tr, afterDesign }) {
     if (!window.electronAPI || localStorage.getItem(generationKey)) return
     const dialog = document.createElement('dialog')
     dialog.id = 'studioIntro'
@@ -61,6 +61,7 @@ function suggestDesign({ modern, classic, select, tr }) {
         dialog.close()
         dialog.remove()
         select(next)
+        afterDesign()
     }
     done.onclick = () => finish(selected)
     dialog.addEventListener('cancel', (e) => {
@@ -104,13 +105,32 @@ function suggestDesign({ modern, classic, select, tr }) {
         watcher.observe(node, opts)
     check()
 }
-function mountDesign({ modern, classic, choice, select, tr }) {
+function mountDesign({
+    modern,
+    classic,
+    choice,
+    select,
+    tr,
+    store,
+    hasEffectivePro,
+    onExtensionToggle,
+    applySettings
+}) {
     decorate(modern, true, tr)
     decorate(classic, false, tr)
     const h = document.createElement('h3')
     h.textContent = tr('Интерфейс', 'Interface')
     choice.append(h, modern, classic)
     select(localStorage.getItem(generationKey) !== 'classic', false)
-    suggestDesign({ modern, classic, select, tr })
+    const afterDesign = require('./studio-guide').bindGuide({
+        choice,
+        tr,
+        store,
+        hasEffectivePro,
+        onExtensionToggle,
+        applySettings,
+        generationKey
+    })
+    suggestDesign({ modern, classic, select, tr, afterDesign })
 }
 module.exports = { mountDesign }
