@@ -9,7 +9,8 @@ const LOOPBACK = '127.0.0.1'
 const PROFILES_PER_BATCH = 32
 const MAX_NETWORK_WORKERS = 8
 const MAX_STARTUP_RETRIES = 12
-const PROBE_TIMEOUT_MS = 2800
+const WARMUP_TIMEOUT_MS = 4500
+const SAMPLE_TIMEOUT_MS = 1800
 const PREPARE_TIMEOUT_MS = 850
 const STARTUP_TIMEOUT_MS = 3500
 const PROTOCOLS = new Set(['vless', 'vmess', 'trojan', 'shadowsocks', 'hysteria2'])
@@ -128,6 +129,34 @@ function manageChild(child, engine, config) {
     }
 }
 
+// Keep one isolated connection for this route only. Consuming the small /health
+// response lets Chromium reuse it. Never score the initial SOCKS/TLS handshake.
+async function measureWarmLatency(partition, url, signal, clock = () => performance.now()) {
+    async function request(limit) {
+        const timeout = AbortSignal.any([signal, AbortSignal.timeout(limit)])
+        const start = clock()
+        const response = await partition.fetch(url, {
+            cache: 'no-store', credentials: 'omit', redirect: 'error', signal: timeout
+        })
+        const elapsed = clock() - start
+        if (!response.ok || response.redirected || Number(response.headers?.get('content-length')) > 16384) {
+            await response.body?.cancel()
+            return null
+        }
+        await response.arrayBuffer()
+        return timeout.aborted || elapsed > limit ? null : Math.max(1, Math.round(elapsed))
+    }
+    if (signal.aborted || await request(WARMUP_TIMEOUT_MS).catch(() => null) === null) return null
+    const times = []
+    for (let i = 0; i < 3 && !signal.aborted; i++) {
+        const ms = await request(SAMPLE_TIMEOUT_MS).catch(() => null)
+        if (ms !== null) times.push(ms)
+    }
+    if (signal.aborted || times.length < 2) return null
+    times.sort((a, b) => a - b)
+    return times.length === 3 ? times[1] : Math.round((times[0] + times[1]) / 2)
+}
+
 function createVpnTunnelLatency({ getEnginePath, probeUrl, session, lookup = systemLookup, spawnProcess = spawn } = {}) {
     const target = new URL(probeUrl)
     if (target.protocol !== 'https:' || target.username || target.password || target.hash) {
@@ -144,14 +173,7 @@ function createVpnTunnelLatency({ getEnginePath, probeUrl, session, lookup = sys
             const proxy = LOOPBACK + ':' + port
             await partition.setProxy({ mode: 'fixed_servers', proxyRules: 'socks5://' + proxy, proxyBypassRules: '<-loopback>' })
             if (await partition.resolveProxy(target.href) !== 'SOCKS5 ' + proxy || signal.aborted) return null
-            const startedAt = performance.now()
-            const response = await partition.fetch(target.href, {
-                cache: 'no-store', credentials: 'omit', redirect: 'error',
-                signal: AbortSignal.any([signal, AbortSignal.timeout(PROBE_TIMEOUT_MS)]),
-            })
-            const elapsed = Math.max(1, Math.round(performance.now() - startedAt))
-            await response.body?.cancel()
-            return response.ok && !signal.aborted && elapsed <= PROBE_TIMEOUT_MS ? elapsed : null
+            return await measureWarmLatency(partition, target.href, signal)
         } catch { return null }
         finally {
             try { await partition.closeAllConnections() } catch {}
@@ -297,4 +319,4 @@ function createVpnTunnelLatency({ getEnginePath, probeUrl, session, lookup = sys
     return measureProfiles
 }
 
-module.exports = { createVpnTunnelLatency }
+module.exports = { createVpnTunnelLatency, measureWarmLatency }

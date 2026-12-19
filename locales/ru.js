@@ -395,7 +395,7 @@ module.exports = {
         vpnPingMs:        '{ms} мс',
         vpnPingFail:      '—',
         vpnPingUnavailable: 'Замер задержки не получен',
-        vpnPingThroughTunnel: 'Время HTTPS-запроса через сервер',
+        vpnPingThroughTunnel: 'Медиана времени ответов Centrio через VPN после установки соединения',
         vpnPingLastMeasured: 'Последний успешный замер',
         vpnAddLink:       'Добавить ссылку',
         vpnAppsTitle:     'VPN для приложений',

@@ -6,7 +6,8 @@ const MAX_INITIAL_ATTEMPTS = 3
 const PAID_RECHECK_MS = 30000
 const PAID_LEASE_MS = 90000
 const MAX_HEALTH_AGE_MS = 360000
-const AUTO_PING_BUDGET_MS = 2200
+const ACTIVE_CHECK_MS = 75000
+const AUTO_PING_BUDGET_MS = 4500
 const PING_BUDGET_MS = 14000
 const MAX_PING_AGE_MS = 180000
 const MAX_PING_SERVERS = 128
@@ -27,9 +28,9 @@ function currentHealthyKeys(access, previous) {
     return access.healthyKeys ?? (previous?.healthyKeys === undefined ? undefined : new Set())
 }
 
-function restrictServers(servers, healthyKeys) {
+function restrictServers(servers, healthyKeys, activeId) {
     return healthyKeys === undefined ? servers : new Map(
-        [...servers].filter(([, server]) => allowedByHealth(healthyKeys, server.parsed))
+        [...servers].filter(([id, server]) => id === activeId || allowedByHealth(healthyKeys, server.parsed))
     )
 }
 
@@ -147,6 +148,9 @@ function createManagedSignupVpn({ accountId, readAccess, readPaidAccess, current
 
     async function stopActive({ alreadyStopped = false, lost = false } = {}) {
         if (!active) return
+        // A locally verified exception is valid only for this running tunnel.
+        const current = catalog?.servers.get(active.id)
+        if (current && !allowedByHealth(catalog.healthyKeys, current.parsed)) catalog.servers.delete(active.id)
         const recover = lost && catalog?.source === active.source && catalog.owner === accountId()
             && deadline(catalog) > now() && !isAutostartBlocked(catalog.owner)
             ? { owner: catalog.owner, source: active.source } : null
@@ -274,6 +278,25 @@ function createManagedSignupVpn({ accountId, readAccess, readPaidAccess, current
         armExpiry()
     }
 
+    async function checkRunningRoute(route, missing) {
+        if (!engineActive()) return false
+        if (!missing && now() - route.checkedAt < ACTIVE_CHECK_MS) return true
+        // A shared monitor and the user's ISP can see different routes. Check
+        // the existing local proxy in isolation, without touching messenger tabs.
+        for (let attempt = 0; attempt < 2; attempt++) {
+            if (attempt) await new Promise(resolve => setTimeout(resolve, 400))
+            if (active !== route || !engineActive()) return false
+            const result = await probe(route.port, missing).catch(() => false)
+            if (active !== route || !engineActive()) return false
+            if (result === true || result === 'limited') {
+                route.checkedAt = now()
+                if (missing) route.limited = result === 'limited'
+                return true
+            }
+        }
+        return false
+    }
+
     async function list(token, preferredSource, { replaceTrial = false, forceRefresh = false } = {}) {
         const owner = accountId()
         const revision = generation
@@ -309,11 +332,20 @@ function createManagedSignupVpn({ accountId, readAccess, readPaidAccess, current
         const healthyKeys = currentHealthyKeys(access, sameCatalog ? previous : null)
         const existing = new Map(sameCatalog
             ? [...previous.servers.values()].map(server => [server.link, server]) : [])
+        const running = sameCatalog && active ? previous.servers.get(active.id) : null
+        let confirmed = false
+        if (running && items.some(item => item.link === running.link)) {
+            const route = active
+            confirmed = await checkRunningRoute(route, !allowedByHealth(healthyKeys, running.parsed))
+            if (catalog !== previous || active !== route || owner !== accountId() ||
+                revision !== generation || deadline(access) <= now()) return failure('VPN_MANAGED_UNAVAILABLE')
+        }
         const servers = new Map()
         const seen = new Set()
         for (const { link, parsed } of items) {
             if (typeof link !== 'string' || typeof parsed?.name !== 'string' || !parsed.outbound ||
-                seen.has(link) || !allowedByHealth(healthyKeys, parsed)) continue
+                seen.has(link)) continue
+            if (link === running?.link ? !confirmed : !allowedByHealth(healthyKeys, parsed)) continue
             seen.add(link)
             const old = existing.get(link)
             const id = old?.id ?? randomUUID()
@@ -351,7 +383,7 @@ function createManagedSignupVpn({ accountId, readAccess, readPaidAccess, current
         const healthyKeys = currentHealthyKeys(access, catalog)
         const requested = catalog.servers.get(serverId)
         if (requested) setAutostartDisabled(owner, false)
-        const servers = restrictServers(catalog.servers, healthyKeys)
+        const servers = restrictServers(catalog.servers, healthyKeys, active?.id)
         catalog = { ...catalog, healthyKeys, servers, expiresAt: Math.min(catalog.expiresAt, access.expiresAt), verifiedUntil: access.verifiedUntil }
         armExpiry()
         if (active && !servers.has(active.id)) {
@@ -383,7 +415,7 @@ function createManagedSignupVpn({ accountId, readAccess, readPaidAccess, current
                 return { error: failure('VPN_MANAGED_UNAVAILABLE') }
             }
             const healthyKeys = currentHealthyKeys(access, catalog)
-            const servers = restrictServers(catalog.servers, healthyKeys)
+            const servers = restrictServers(catalog.servers, healthyKeys, active?.id)
             catalog = { ...catalog, healthyKeys, servers, expiresAt: Math.min(catalog.expiresAt, access.expiresAt), verifiedUntil: access.verifiedUntil }
             armExpiry()
             if (active && !servers.has(active.id)) {
@@ -415,7 +447,7 @@ function createManagedSignupVpn({ accountId, readAccess, readPaidAccess, current
         if (owner !== accountId() || revision !== generation) return failure('VPN_MANAGED_UNAVAILABLE')
         if (engineActive() || isAutostartBlocked(owner)) return result
 
-        // The server that worked last time is tried first, without waiting for a fresh latency scan (2.2 s).
+        // The server that worked last time is tried first, without waiting for a fresh latency scan.
         let lastLink = null
         try { lastLink = lastServer(owner) } catch { /* no saved server */ }
         const remembered = typeof lastLink === 'string'
@@ -473,10 +505,11 @@ function createManagedSignupVpn({ accountId, readAccess, readPaidAccess, current
         const server = catalog?.servers.get(serverId)
         const isCurrent = () => revision === generation && owner === accountId() && deadline(catalog) > now() &&
             (!automatic || !isAutostartBlocked(owner))
-        if (!server || !isCurrent() || !allowedByHealth(catalog.healthyKeys, server.parsed)) {
+        if (!server || !isCurrent()) {
             return failure('VPN_MANAGED_UNAVAILABLE')
         }
         if (active?.id === serverId && engineActive()) return snapshot()
+        if (!allowedByHealth(catalog.healthyKeys, server.parsed)) return failure('VPN_MANAGED_UNAVAILABLE')
         // Telegram and WhatsApp are covered with «Подключаем VPN…» until the connect request ends (main/ipc/vpn.js).
         try { onStage('connecting') } catch { /* only the panel text */ }
         if (active) {
@@ -524,7 +557,7 @@ function createManagedSignupVpn({ accountId, readAccess, readPaidAccess, current
             try { await useProxy(null) } catch {} finally { await discard() }
             return failure('VPN_MANAGED_ROUTE_FAILED')
         }
-        active = { id: serverId, automatic, source: catalog.source, limited: verdict !== true }
+        active = { id: serverId, port, checkedAt: now(), automatic, source: catalog.source, limited: verdict !== true }
         if (verdict === true) {
             try { rememberServer(owner, server.link) } catch { /* the next start measures again */ }
         }

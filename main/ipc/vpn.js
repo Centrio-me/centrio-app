@@ -14,6 +14,7 @@ const { createManagedSignupVpn } = require('../services/managed-signup-vpn')
 const { createManagedCatalogCache } = require('../services/managed-vpn-catalog-cache')
 const { createPersonalVpn } = require('../services/personal-vpn')
 const { createVpnTunnelLatency } = require('../services/vpn-tunnel-latency')
+const { reachesMessenger } = require('../services/vpn-messenger-check')
 const path = require('node:path')
 const store = require('../services/store')
 const orgAssignedPartitions = require('../services/orgAssignedPartitions')
@@ -213,20 +214,6 @@ function registerVpnIpc ({ getMainWindow }) {
 
     // Messengers are checked as well (2026-12-07): servers with a Moscow exit open api.centrio.me but neither
     // Telegram nor WhatsApp, so a health check alone let the automatic pick land people on a dead chat.
-    // Any HTTP answer counts: a blocked route never gets one.
-    async function reachesMessenger(probeSession, url, signal) {
-        try {
-            const response = await probeSession.fetch(url, {
-                cache: 'no-store', credentials: 'omit', redirect: 'manual', signal
-            })
-            await response.body?.cancel().catch(() => {})
-            return true
-        } catch (error) {
-            traceManaged('messenger', new URL(url).host, error?.name, String(error?.message).slice(0, 120))
-            return false
-        }
-    }
-
     async function probeManagedTunnel(port, checkMessengers = true) {
         const healthUrl = managedHealthUrl
         const probeSession = session.fromPartition('centrio-managed-vpn-health')

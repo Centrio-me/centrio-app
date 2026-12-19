@@ -36,7 +36,10 @@ function fixture() {
         },
         fetchServers: cache.read, schedule: () => null, cancel: () => {},
         engineActive: () => state.running, startEngine: async () => { state.running = true; return 1080 },
-        stopEngine: async () => { state.running = false }, probe: async () => true,
+        stopEngine: async () => { state.running = false }, probe: async port => {
+            assert.equal(port, 1080)
+            return state.probe ? state.probe() : true
+        },
         changed: recovery => state.changes.push(recovery ?? null), useProxy: async () => {}
     })
     return { state, vpn, list: force => vpn.list('token', 'paid', force), connect: id => vpn.connect('token', id, 'paid') }
@@ -127,6 +130,65 @@ test('refresh cannot falsely report success or drop a working tunnel on a failed
     state.profiles = [state.fresh, state.old]
     assert.equal((await list(true)).data.activeServerId, id)
     state.verified = [state.old]
+    assert.equal((await list(true)).data.activeServerId, id)
+    assert.equal(state.running, true)
+    state.profiles = [state.old]
     assert.equal((await list(true)).data.activeServerId, null)
     assert.equal(state.running, false)
+})
+
+test('a monitor miss keeps only a working active route and never authorizes new connections', async () => {
+    const { state, list, connect, vpn } = fixture()
+    state.profiles = [state.fresh, state.old]
+    const id = (await list()).data.servers[0].id
+    await connect(id)
+    state.verified = []
+    let probes = 0
+    state.probe = () => ++probes > 1
+    state.now += 40000
+    const result = await list()
+    assert.equal(probes, 2)
+    assert.equal(result.data.activeServerId, id)
+    assert.deepEqual(result.data.servers.map(s => s.name), ['fresh'])
+    assert.equal(state.changes.some(change => change?.source === 'paid'), false)
+    await vpn.disconnect(state.owner)
+    assert.equal((await connect(id)).success, false)
+    assert.equal(state.running, false)
+    assert.equal((await list()).data.servers.length, 0)
+})
+
+test('a confirmed local failure triggers recovery even when the monitor still likes the route', async () => {
+    const { state, list, connect } = fixture()
+    state.profiles = [state.fresh]
+    const id = (await list()).data.servers[0].id
+    await connect(id)
+    let attempts = 0
+    state.probe = () => { attempts++; return false }
+    state.now += 80000
+    await list()
+    assert.equal(attempts, 2)
+    assert.equal(state.running, false)
+    assert.equal(state.changes.at(-1)?.source, 'paid')
+})
+
+test('loss of entitlement always closes a locally working tunnel', async () => {
+    const { state, list, connect } = fixture()
+    state.profiles = [state.fresh]
+    await connect((await list()).data.servers[0].id)
+    state.revoked = true
+    await list()
+    assert.equal(state.running, false)
+    assert.equal(state.changes.some(c => c?.source === 'paid'), false)
+})
+
+test('a late probe cannot put a route back after sign out', async () => {
+    const { state, list, connect, vpn } = fixture()
+    state.profiles = [state.fresh]
+    await connect((await list()).data.servers[0].id)
+    state.verified = []
+    state.probe = async () => { await vpn.invalidate(); return true }
+    const result = await list()
+    assert.equal(result.success, false)
+    assert.equal(state.running, false)
+    assert.equal(vpn.hasActive(), false)
 })
