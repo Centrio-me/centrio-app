@@ -159,7 +159,8 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         onReachEnd: () => {
             if (current?.readTarget) markRead(tab())
         },
-        canReply: () => !!(current && typeof current.adapter.REPLY === 'function'),
+        canReply: () => !!current && (typeof current.adapter.REPLY === 'function' ||
+            (current.adapter.data?.repliesById === true && current.canWrite === true)),
         // edit an own message and react (3.8.3)
         onEdit: (m, text) => edit(m, text),
         canEdit: (m, dayLabel) => !!(current && (typeof current.adapter.EDIT === 'function' || current.adapter.contextEdit)
@@ -276,7 +277,9 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
     // a messenger chosen by the person (sidebar, split pane) while our window is open: the window steps aside; our own
     // switch to the chat's messenger is not that (renderer.js switchTab sends centrio-switch-request first)
     document.addEventListener('centrio-switch-request', (e) => {
-        if (state.splitMode && host.classList?.contains('split-has-inbox')) return
+        // Studio temporarily clears splitMode to switch the layout's primary webview.
+        // The inbox stays mounted across that switch. Its own unmount handles removal.
+        if (host.classList?.contains('split-has-inbox')) return
         const id = e && e.detail && e.detail.id
         if (current && id && id !== current.chat.messengerId) close()
     })
@@ -386,9 +389,10 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         if (missingImages(data.messages, cur.images)) cur.script = withImageMemo(cur.adapter.data.HISTORY(cur.chat.key, cur.thread), newSession())
         cur.history = keepMediaSizes(cur.history || [], resolveImages(data.messages, cur.images))
         cur.atStart = data.atStart === true
+        cur.canWrite = data.canWrite !== false
         lastRows = buildTimeline(cur.history, Date.now())
         redraw()
-        view.setCanWrite(data.canWrite !== false)
+        view.setCanWrite(cur.canWrite)
         // A scroll may reach the end before the next poll. Keep the identity of
         // what was actually rendered, never a placeholder while history loads.
         cur.readTarget = data.messages.length && data.atEnd !== false ? data.readTarget : null
@@ -487,9 +491,11 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         if (typeof code !== 'string') return
         current.lastMarked = Date.now()
         current.markTarget = current.readTarget
-        const id = current.chat.messengerId
+        const cur = current, target = cur.readTarget, id = cur.chat.messengerId
         w.executeJavaScript(code).then(ok => {
-            if (tracked && ok === true && webviewOf(id) === w) onRead(id)
+            if (!tracked || ok !== true || webviewOf(id) !== w) return
+            if (current === cur && cur.readTarget === target) view.confirmRead()
+            onRead(id)
         }).catch(() => {})
     }
 
@@ -583,6 +589,8 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
             // only when the messenger's own sending is not there at all (an update renamed it) is the text typed into the
             // tab's field as before; a send that failed or took too long is not repeated (it may have gone)
             if (sent !== 'missing') return false
+            // A plain tab send would silently drop a data-only quote. Keep the draft for retry.
+            if (reply && typeof cur.adapter.REPLY !== 'function') return false
             if (current !== cur || typeof cur.adapter.COMPOSER !== 'string' || !(await bringTabTo(w, cur))) return false
             if (reply && typeof cur.adapter.REPLY === 'function') { if (!(await run(w, cur.adapter.REPLY(String(reply.id).split('+')[0])))) return false; await wait(FOCUS_SETTLE_MS) }
         }
@@ -863,6 +871,7 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
                     if (said !== 'failed' && said !== 'missing' && said !== false) return false
                 }
             }
+            if (reply && typeof cur.adapter.REPLY !== 'function') return false
             if (!(await bringTabTo(w, cur))) return false
             return sendFilesThroughTab(w, text, files, reply, asFile, cur)
         }

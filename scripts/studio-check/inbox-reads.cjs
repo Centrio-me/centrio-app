@@ -2,6 +2,7 @@
 // Run with CENTRIO_INBOX_READS=1. Real Centrio UI and guest scripts, two local pages.
 // Both deliberately leave their list badges stale after accepting a read.
 const assert = require('node:assert/strict')
+const { MAX_SOCKET } = require(require('node:path').resolve('renderer/all-inbox/data/max-socket'))
 
 function whatsapp() {
     document.body.id = 'pane-side'
@@ -26,21 +27,31 @@ function whatsapp() {
     }
 }
 
-function max() {
+function max(decode) {
     document.body.innerHTML = '<div class="scrollListContent"><div class="item"><button class="cell">' +
         '<span class="text">Second</span><span class="text">Тест</span><span class="counter">1</span></button></div></div>'
     const now = Date.now()
     window.reads = []
     window.__ciMxData = {
-        chats: { 7: { id: 7, type: 'CHAT', title: 'Second', newMessages: 1 } }, people: {}, me: '1',
+        chats: { 7: { id: 7, type: 'CHAT', title: 'Second', newMessages: 1 } },
+        people: { 2: { names: [{ name: 'Тестировщик' }] } }, me: '1',
         titles: { Second: 7 }, listAt: now, asking: {},
-        hist: { 7: { msgs: [{ id: 5, sender: 1, time: now, type: 'USER', text: 'Тест' }], at: now, atStart: true } }
+        hist: { 7: { msgs: [
+            { id: 4, sender: 1, time: now - 1000, type: 'USER', text: 'Мой текст' },
+            { id: 5, sender: 2, time: now, type: 'USER', text: 'Входящий текст' }
+        ], at: now, atStart: true } }
     }
+    window.testReplies = []
     window.__ciMx = {
         seq: 60000, wait: {}, ws: { readyState: 1, send(frame) {
             const seq = frame[2] * 256 + frame[3]
             const op = frame[4] * 256 + frame[5]
             if (op === 50) window.reads.push('Second')
+            if (op === 64) {
+                const { chatId, message } = decode(frame).payload
+                window.testReplies.push([chatId, message.link?.type, message.link?.messageId])
+                return window.__ciMx.wait[seq]({ payload: window.testReplies.length === 1 ? { error: 'offline' } : {} })
+            }
             window.__ciMx.wait[seq]({ payload: op === 50 ? {} : { error: 'unused' } })
         } }
     }
@@ -56,7 +67,9 @@ module.exports = async function check({ app, page, click }) {
             const v = document.getElementById('webview-test-' + i)
             await v.executeJavaScript(code)
             v.getURL = () => url
-        }, { i, url, code: '(' + init.toString() + ')()' })
+        }, { i, url, code: init === max
+            ? '(function () {' + MAX_SOCKET + ';(' + init.toString() + ')(__mxFrame)})()'
+            : '(' + init.toString() + ')()' })
     }
     const reads = i => page.evaluate(i => document.getElementById('webview-test-' + i).executeJavaScript('window.reads'), i)
     async function waitForRead(i, name) {
@@ -84,6 +97,7 @@ module.exports = async function check({ app, page, click }) {
     await badge(1)
     assert.equal(await folder.isHidden(), true)
     assert.equal(await page.locator('.ai-row.is-unread').count(), 1)
+    assert.equal(await page.locator('.aic-unread-bar').count(), 0, 'MAX divider still claims a read message is unread')
     console.log('PASS quick switch WhatsApp to MAX, stale counters cleared')
     await click(row('Long'))
     const scroll = page.locator('.aic-scroll')
@@ -93,6 +107,7 @@ module.exports = async function check({ app, page, click }) {
     }, null, { timeout: 3500 })
     assert.deepEqual(await reads(1), ['First'])
     await badge(1)
+    assert.equal(await page.locator('.aic-unread-bar').count(), 1)
     const focus = on => app.evaluate(({ BrowserWindow }, focused) => {
         const main = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().endsWith('index.html'))
         if (focused === 'hidden') main.webContents.send('app-hidden')
@@ -107,8 +122,71 @@ module.exports = async function check({ app, page, click }) {
     await focus(true)
     await badge(0)
     assert.deepEqual(await reads(1), ['First', 'Long'])
+    assert.equal(await page.locator('.aic-unread-bar').count(), 0)
     assert.deepEqual(await reads(0), ['Second'])
     assert.equal(await page.locator('.ai-unread, .ai-src-dot').count(), 0)
     assert.equal(await page.locator('[data-ai-filter="unread"] .ai-rail-n').isHidden(), true)
     console.log('PASS history and background stay unread, all chat, source, filter and folder counts updated')
+
+    await click('[data-ai-filter="all"]')
+    await click('#allInboxBtn')
+    await click('#studioNav button:nth-child(2)')
+    await click('.split-tool[data-tool="notes"] .split-tool-change')
+    await click('#studioPopup [data-member="test-2"]')
+    await click(row('Second'))
+    const pane = page.locator('.split-tool[data-tool="inbox"] .aic')
+    const input = pane.locator('.aic-input:not([aria-hidden="true"])')
+    await input.fill('Неотправленный черновик', { timeout: 3500 })
+    const original = await pane.elementHandle()
+    const replace = async (before, after) => {
+        await click('.st-webbar[data-st-member="' + before + '"] button:first-child')
+        await click('#studioPopup [data-member="' + after + '"]')
+        await page.locator('.st-webbar[data-st-member="' + after + '"]').waitFor({ timeout: 3000 })
+        assert.ok(await original.isVisible(), 'Changing the other pane closed the conversation')
+        assert.equal(await pane.locator('.aic-title').textContent(), 'Second')
+        assert.equal(await input.inputValue(), 'Неотправленный черновик')
+    }
+    await replace('test-2', 'test-1')
+    console.log('PASS replacing a web panel keeps the open MAX conversation and draft')
+    for (const text of ['Входящий текст', 'Мой текст']) {
+        await pane.locator('.aic-text').filter({ hasText: text }).click({ button: 'right', timeout: 2500 })
+        const reply = pane.getByRole('menuitem', { name: 'Ответить', exact: true })
+        assert.ok(await reply.isVisible(), 'No reply for ' + text)
+        await reply.click()
+        assert.equal(await pane.locator('.aic-replying-text').textContent(), text)
+        if (text === 'Входящий текст') await replace('test-1', 'test-2')
+        assert.equal(await pane.locator('.aic-replying-text').textContent(), text)
+        if (text === 'Входящий текст') await pane.locator('.aic-replying-x').click()
+    }
+    assert.equal(await pane.locator('.aic-answer').count(), 2)
+    console.log('PASS replies to incoming and own MAX messages, quote retained across panel changes')
+    // The guest is the loopback stub above. Reject one delivery, then accept the retry.
+    const submit = async () => {
+        await pane.locator('.aic-send').click({ timeout: 2000 })
+        await pane.locator('.aic-compose:not(.is-sending)').waitFor({ timeout: 4000 })
+    }
+    await submit()
+    assert.equal(await input.inputValue(), 'Неотправленный черновик')
+    assert.ok(await pane.locator('.aic-replying').isVisible())
+    await submit()
+    assert.equal(await input.inputValue(), '')
+    assert.ok(await pane.locator('.aic-replying').isHidden())
+    // Double-click the bubble outside the words. Double-clicking a word selects it for copying.
+    const incoming = pane.locator('.aic-row.is-in').filter({ hasText: 'Входящий текст' })
+    await incoming.locator('.aic-bubble').dblclick({ position: { x: 7, y: 19 } })
+    assert.ok(await pane.locator('.aic-replying').isVisible())
+    assert.equal(await pane.locator('.aic-replying-text').textContent(), 'Входящий текст')
+    await pane.locator('.aic-replying-x').click()
+    await incoming.hover()
+    await incoming.locator('.aic-answer').click({ timeout: 2000 })
+    assert.ok(await pane.locator('.aic-replying').isVisible())
+    await input.fill('Локальная проверка')
+    await submit()
+    const links = await page.evaluate(() => document.getElementById('webview-test-0').executeJavaScript('window.testReplies'))
+    assert.deepEqual(links, [[7, 'REPLY', 4], [7, 'REPLY', 4], [7, 'REPLY', 5]])
+    console.log('PASS quoted message IDs, double click, arrow, draft and reply restored after failure')
+    await click('.split-tool[data-tool="inbox"] .split-tool-change')
+    await click('#studioPopup [data-member="test-1"]')
+    assert.ok(!await original.isVisible(), 'Replacing the inbox itself should close the conversation')
+    console.log('PASS replacing the inbox still closes it')
 }

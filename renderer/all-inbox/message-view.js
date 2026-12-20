@@ -482,7 +482,7 @@ function renderMessage(m, ctx) {
     row.append(b)
 
     // answer this message: the round arrow next to it on hover, or a double click on it
-    if (ctx.onReply) {
+    if (ctx.onReply && !m.pending) {
         const answer = el('button', 'aic-answer')
         answer.tabIndex = -1
         answer.type = 'button'

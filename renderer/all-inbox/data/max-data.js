@@ -379,6 +379,8 @@ function maxData({ IMAGE_HELPER }) {
     })()`
 
     return {
+        // SEND and SEND_FILES carry the original id directly, without a click in MAX's tab.
+        repliesById: true,
         HISTORY: (key) => forChat(key, `${BUILD}
             var h = __mxd.hist[chatId] || (__mxd.hist[chatId] = { limit: ${FIRST_MESSAGES}, msgs: null, at: 0, stale: true, busy: false, busyAt: 0, atStart: false });
             if (!__mxd.listAt) __mxdList(false);

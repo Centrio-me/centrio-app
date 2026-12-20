@@ -331,7 +331,7 @@ function createChatView({ onReloadTab = null, onNewest = () => {}, onReachEnd = 
     let seenIds = new Set()
     let byId = new Map()
     // a chat with unread messages opens where they begin, under a «Непрочитанные сообщения» bar (3.8.3, like Telegram);
-    // the bar stays until the chat is opened again
+    // a confirmed read of the visible messages retires the divider
     // the day mark above each message («Сегодня», «3 сентября»): MAX gives no date of its own (edit-window.js)
     let dayOf = new Map()
     let unreadAtOpen = 0
@@ -392,7 +392,7 @@ function createChatView({ onReloadTab = null, onNewest = () => {}, onReachEnd = 
             }
             menu.append(row)
         }
-        if (canReply()) item('Ответить', ICON_REPLY, () => composer.replyTo(m))
+        if (!m.pending && canReply()) item('Ответить', ICON_REPLY, () => composer.replyTo(m))
         if (onEdit && m.out && m.text && canEdit(m, dayOf.get(m.id))) item('Изменить', ICON_EDIT, () => composer.edit(m))
         const selected = String(window.getSelection() || '').trim()
         if (selected || m.text) item(selected ? 'Копировать выделенное' : 'Копировать текст', ICON_COPY, () => navigator.clipboard.writeText(selected || m.text).catch(() => {}))
@@ -862,6 +862,12 @@ function createChatView({ onReloadTab = null, onNewest = () => {}, onReachEnd = 
         setOpening() {
             lastSig = null
             list.replaceChildren(openingMark(openingFor.chat, openingFor.service))
+        },
+        confirmRead() {
+            if (!startId) return
+            startId = ''
+            unreadAtOpen = 0
+            list.querySelector('.aic-unread-bar')?.remove()
         },
         setCanWrite(on) {
             const firstShow = on && !shownOnce
