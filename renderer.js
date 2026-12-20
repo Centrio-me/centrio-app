@@ -83,6 +83,9 @@ const { bindCloudUi } = require('./renderer/cloud-bind')
 const { bindOnboardingScreen } = require('./renderer/onboarding-auth')
 if (localStorage.getItem('centrio.ui.generation') !== 'classic') document.documentElement.dataset.studio = '4'
 window.electronAPI?.getAppVersion?.().then(version => {
+    const badge = document.getElementById('startupVersion')
+    const release = /^(\d+\.\d+)\.\d+(?:-(beta|preview)\.(\d+))?$/i.exec(version)
+    if (badge && release) badge.textContent = release[1] + (release[2] ? ' ' + release[2].toUpperCase() + ' ' + release[3] : '')
     if (!String(version).includes('-preview.')) return
     document.documentElement.dataset.previewBuild = 'true'
     for (const id of ['onbOauthTelegramBtn','onbRegTelegramBtn','oauthTelegramBtn']) {
@@ -442,29 +445,9 @@ function getStartupUi() {
 function setStartupStage(stageKey) {
     const { stageText, hintText } = getStartupUi()
     const stage = getStartupStage(stageKey)
-    if (!stage) return
-
-    if (stageText) {
-        stageText.style.opacity = '0.35'
-        stageText.style.transform = 'translateY(2px)'
-
-        setTimeout(() => {
-            stageText.textContent = stage.label
-            stageText.style.opacity = '1'
-            stageText.style.transform = 'translateY(0)'
-        }, 90)
-    }
-
-    if (hintText) {
-        hintText.style.opacity = '0.35'
-        hintText.style.transform = 'translateY(2px)'
-
-        setTimeout(() => {
-            hintText.textContent = stage.hint
-            hintText.style.opacity = '1'
-            hintText.style.transform = 'translateY(0)'
-        }, 90)
-    }
+    // Do not queue stale labels when two short phases finish in the same frame.
+    if (stageText) stageText.textContent = stage.label
+    if (hintText) hintText.textContent = stage.hint
 }
 
 function setStartupProgress(value) {
@@ -473,6 +456,7 @@ function setStartupProgress(value) {
 
     if (progressFill) {
         progressFill.style.width = `${safeValue}%`
+        progressFill.parentElement.setAttribute('aria-valuenow', String(safeValue))
     }
 
     if (progressText) {
@@ -565,6 +549,7 @@ async function advanceStartup(stageKey, percent, options = {}) {
 async function bootstrap() {
     // The language comes first: the splash (stages, hints, facts) must already speak it.
     await initI18n()
+    document.getElementById('startupSubtitle').textContent = tGet('startup.subtitle')
     startSplashFacts({ tGet })
     setStartupStage('boot')
     setStartupProgress(2)
@@ -687,8 +672,7 @@ async function bootstrap() {
 
     await initI18n()
     const _bootLanguage = getCurrentLanguage() // Сохраняем язык до loadData/cloud-sync
-    const _subtitleEl = document.querySelector('.startup-subtitle[data-i18n]')
-    if (_subtitleEl) _subtitleEl.textContent = tGet('startup.subtitle')
+    document.getElementById('startupSubtitle').textContent = tGet('startup.subtitle')
     await advanceStartup('i18n', 34, { minStepTime: 220 })
     // ==============================
     // НАЧАЛЬНОЕ СОСТОЯНИЕ
@@ -4642,14 +4626,9 @@ function applyTabZoom(level) {
     setInterval(pullListsFromPhone, 60 * 1000)
     window.addEventListener('online', updateStatusBar)
     window.addEventListener('offline', updateStatusBar)
-      await advanceStartup('data', 82, { minStepTime: 300 })
+    // Keep the generic hint. Account and messenger names must stay private before PIN entry.
+    await advanceStartup('data', 82, { minStepTime: 300 })
     // Slow creep so bar doesn't freeze at 82% during cloud sync
-    // Say WHAT is being loaded: the messengers of this account, by name
-    try {
-        const names = (store.get('messengers', []) || []).map((m) => m && m.name).filter(Boolean).slice(0, 5).join(', ')
-        const hintEl = document.getElementById('startupHintText')
-        if (names && hintEl) hintEl.textContent = tGet('startup.loadingMessengers', { names })
-    } catch {}
     let _dataProgress = 82
     const _dataCreep = setInterval(() => {
         if (_dataProgress < 91) { _dataProgress += 0.4; setStartupProgress(_dataProgress) }
@@ -4925,6 +4904,7 @@ function applyTabZoom(level) {
 // ЗАПУСК BOOTSTRAP
 // ==============================
 bootstrap().catch((err) => {
+    stopSplashFacts()
     console.error('Renderer bootstrap error:', err)
 
     const appRoot = document.getElementById('appRoot')

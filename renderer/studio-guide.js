@@ -225,6 +225,8 @@ function openGuide(deps, replay) {
         const label = el('label', 'sg-option')
         const input = el('input', '')
         input.type = 'checkbox'
+        input.setAttribute('role', 'switch')
+        input.setAttribute('aria-label', names[id][0])
         input.dataset.guideOption = id
         input.checked = draft[id]
         input.disabled = lockedPlan || inUse
@@ -233,9 +235,15 @@ function openGuide(deps, replay) {
             onChange?.()
         })
         const text = el('span', 'sg-option-text')
-        text.append(el('strong', '', names[id][0]))
-        if (lockedPlan) text.append(el('small', '', tr('Настройка доступна с PRO', 'Customisation requires PRO')))
-        else text.append(el('small', '', inUse ? tr('Сейчас открыто в сплите', 'In use in split view') : names[id][1]))
+        const description = el('small', '')
+        description.id = 'guideHint-' + id
+        description.textContent = lockedPlan
+            ? tr('Настройка доступна с PRO', 'Customisation requires PRO')
+            : inUse
+              ? tr('Сейчас открыто в сплите', 'In use in split view')
+              : names[id][1]
+        input.setAttribute('aria-describedby', description.id)
+        text.append(el('strong', '', names[id][0]), description)
         const icon = by(id + 'Btn')
             ?.querySelector('svg')
             ?.cloneNode(true)
@@ -346,6 +354,7 @@ function openGuide(deps, replay) {
             panel.append(example, hint)
             content.append(modes, panel, learn)
         }
+        content.scrollTop = 0
         dialog.scrollTop = 0
         title.focus({ preventScroll: true })
     }

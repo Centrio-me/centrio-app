@@ -66,7 +66,7 @@ function createSpellcheckTool({ invokeIpc, tGet, getLang }) {
         const words = el('div', 'sp-words')
         if (!state.words.length) words.append(el('span', 'sp-empty', tGet('vspell.empty')))
         for (const word of state.words) {
-            const item = el('span', 'sp-word', word)
+            const item = el('span', 'sp-word-chip', word)
             const remove = el('button', 'sp-word-x', '×')
             remove.type = 'button'
             remove.title = tGet('vspell.remove')

@@ -1,5 +1,6 @@
 const { getCurrentLanguage } = require('./i18n')
 const { DEFAULT_TAB, showCabinetTab } = require('./cloud-tabs')
+const { renderPlans } = require('./cloud-plans')
 const { profileAddressLine } = require('../shared/login-account')
 const { activeProUltraExpiry, visibleSignupVpnTrial } = require('../shared/vpn-default')
 
@@ -210,15 +211,6 @@ function createCloudUiApi({
         el.textContent = isTeamPro ? `${name} · ${tGet('cloud.teamBadgeSuffix') || 'КОМАНДА'}` : name
         el.classList.toggle('is-pro', PRO_PLANS.has(plan) || isTeamPro)
         el.classList.toggle('is-team-pro', !!isTeamPro)
-    }
-
-    // ── Подсветка текущего тарифа ─────────────────────────────────
-    function _updatePlanCards(plan, isUltra) {
-        ;['FREE', 'PRO', 'PRO_YEAR'].forEach(p => {
-            const idMap = { FREE: 'planCardFree', PRO: 'planCardPro', PRO_YEAR: 'planCardProYear' }
-            const el = document.getElementById(idMap[p])
-            if (el) el.classList.toggle('is-current', !isUltra && plan === p)
-        })
     }
 
     // ── Форматирование даты синхронизации ─────────────────────────
@@ -607,7 +599,6 @@ function createCloudUiApi({
         const locked      = document.getElementById('lkActivityLocked')
         const subSummary  = document.getElementById('lkSubSummary')
         const proSection  = document.getElementById('proSubSection')
-        const plansSection = document.querySelector('.cp-plans-section')
         const legacyToggle = document.getElementById('lkAutoRenewBtn')
         if (legacyToggle) {
             legacyToggle.hidden = isUltra
@@ -617,11 +608,12 @@ function createCloudUiApi({
 
         const hasTeam = _renderTeamSection(user)
         // Pro that comes only from a team seat has no personal subscription to show: the team block says it all
-        const personalPro = PRO_PLANS.has(plan)
+        const personalPro = plan === 'PRO' || plan === 'PRO_YEAR'
         _renderFreeBand(!isPro)
         if (locked) locked.style.display = isPro ? 'none' : 'flex'
         if (subSummary) subSummary.style.display = personalPro ? 'flex' : 'none'
-        if (plansSection) plansSection.style.display = (!isPro || personalPro) ? '' : 'none'
+        const trial = isUltra && !activeProUltraExpiry(user.proUltra)
+        renderPlans({ user, plan, ultra: isUltra, trial, tGet })
         if (isPro) {
             // Показываем статистику и блок подписки
             if (proSection)  proSection.style.display  = (hasTeam && !personalPro) ? 'none' : 'flex'
@@ -629,7 +621,9 @@ function createCloudUiApi({
 
             // Имя плана
             const planNameEl = document.getElementById('proSubPlanName')
-            const planName = isUltra ? PRO_ULTRA_LABEL : (plan === 'PRO_YEAR' ? `${tGet('cloud.planPro')} ${tGet('cloud.planYear')}` : tGet('cloud.planPro'))
+            const planName = plan === 'PRO_YEAR' && !isUltra
+                ? `${tGet('cloud.planPro')} ${tGet('cloud.planYear')}`
+                : _planLabel(plan, isUltra)
             if (planNameEl) planNameEl.textContent = planName
 
             // Дата окончания
@@ -652,15 +646,14 @@ function createCloudUiApi({
 
             // FEATURE (2026-09-21, one-click renew — see param doc above):
             // fire-and-forget, doesn't block the rest of the profile from
-            // rendering. Defaults the button back to "go to website" (the
-            // pre-existing behavior) unless/until this resolves with a
-            // saved card on file.
+            // rendering. Show the subscription tab until a saved payment
+            // method is confirmed for a standard personal PRO plan.
             const extendBtn = document.getElementById('proExtendBtn')
             if (extendBtn) {
                 extendBtn.dataset.canRenewNow = 'false'
-                extendBtn.textContent = tGet('cloud.extend')
+                extendBtn.textContent = tGet(isUltra ? 'cloud.tabSubscription' : 'cloud.extend')
                 _renderAutoRenew(null)
-                if (!isUltra) {
+                if (!isUltra && personalPro) {
                     getAutoRenewStatus().then((status) => {
                         if (renewalRenderId !== autoRenewRenderId) return
                         _renderAutoRenew(status)
@@ -686,7 +679,6 @@ function createCloudUiApi({
         const ultra = _personalUltra(user, plan)
         _applyPlanBadge(plan, isTeamPro, Boolean(ultra))
         _applyProRing(isPro, isTeamPro)
-        _updatePlanCards(plan, Boolean(ultra))
         _renderProSection(user, plan, isPro, ultra)
         return isPro
     }
@@ -709,7 +701,11 @@ function createCloudUiApi({
         if (content) content.classList.add('profile-open')
 
         // Повторный вызов после обновления данных с сервера не должен сбрасывать открытый раздел
-        if (!modal.classList.contains('show')) showCabinetTab(DEFAULT_TAB)
+        if (!modal.classList.contains('show')) {
+            const plans = document.getElementById('lkPersonalPlans')
+            if (plans) plans.dataset.period = 'annual'
+            showCabinetTab(DEFAULT_TAB)
+        }
         modal.classList.add('show')
         document.getElementById('cloudLoginView').style.display   = 'none'
         document.getElementById('cloudProfileView').style.display = 'flex'

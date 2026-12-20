@@ -73,31 +73,80 @@
 </div>
 
 <div id="startupSplash" class="startup-splash">
-    <div class="sp-mesh"></div>
-    <div class="sp-grain"></div>
-    <div class="sp-ring"></div>
-
     <div class="sp-main">
         <div class="sp-col">
             <div class="sp-brand">
-                <img src="assets/logo.png" alt="Centrio" class="sp-logo" width="44" height="44">
+                <img src="assets/logo.png" alt="" class="sp-logo" width="56" height="56">
                 <div class="sp-word">Centrio<span class="brand-period"></span></div>
+                <span id="startupVersion" class="sp-edition"></span>
             </div>
-
-            <div id="startupFact" class="sp-fact" aria-live="polite"></div>
-
+            <div id="startupSubtitle" data-i18n="startup.subtitle"></div>
             <div class="sp-progress">
                 <div class="sp-row">
-                    <div id="startupStageText" class="sp-stage">Initializing</div>
+                    <div id="startupStageText" class="sp-stage"></div>
                     <div id="startupProgressText" class="sp-pct">0%</div>
                 </div>
-                <div class="sp-bar"><div id="startupProgressFill" class="sp-fill"></div></div>
-                <div id="startupHintText" class="sp-hint">Starting core services...</div>
-                <div id="startupSlow" class="sp-slow"></div>
+                <div class="sp-bar" role="progressbar" aria-labelledby="startupStageText" aria-valuenow="0">
+                    <div id="startupProgressFill" class="sp-fill"></div>
+                </div>
+                <div id="startupHintText" class="sp-hint"></div>
+                <div id="startupSlow" class="sp-slow" role="status"></div>
             </div>
         </div>
+        <div class="sp-studio" aria-hidden="true">
+            <svg viewBox="0 0 480 388" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                    <linearGradient id="spWindow" x1="0" x2="1" y1="0" y2="1">
+                        <stop stop-color="#343450"/><stop offset="1" stop-color="#171825"/>
+                    </linearGradient>
+                    <linearGradient id="spPurple" x1="0" x2="1" y1="0" y2="1">
+                        <stop stop-color="#a594ff"/><stop offset=".95" stop-color="#6248df"/>
+                    </linearGradient>
+                    <linearGradient id="spPaper" x1="0" x2="1" y1="0" y2="1">
+                        <stop stop-color="#fcfaff"/><stop offset="1" stop-color="#dedafd"/>
+                    </linearGradient>
+                </defs>
+                <g class="sp-window">
+                    <rect x="44" y="46" width="384" height="296" rx="28" fill="url(#spWindow)" stroke="#8582c5"/>
+                    <path d="M97 47V341" stroke="#52526d"/>
+                    <image href="assets/logo.png" x="59" y="66" width="24" height="24"/>
+                    <rect x="52" y="107" width="38" height="38" rx="12" fill="#ffffff" opacity=".11"/>
+                    <image href="assets/logomessenger/telegram.png" x="59" y="114" width="24" height="24"/>
+                    <image href="assets/logomessenger/whatsapp.png" x="59" y="162" width="24" height="24"/>
+                    <image href="assets/logomessenger/vk.png" x="59" y="210" width="24" height="24"/>
+                    <path d="M65 269h12m-6-6v12" stroke="#a9a9c8" stroke-linecap="round" stroke-width="2"/>
+                    <g fill="#ababcf"><circle cx="64" cy="315" r="1.8"/><circle cx="71" cy="315" r="1.8"/><circle cx="78" cy="315" r="1.8"/></g>
+                    <rect x="111" y="62" width="301" height="264" rx="17" fill="#151626"/>
+                    <circle cx="141" cy="91" r="13" fill="#9e8cff"/>
+                    <path d="M166 87h72m-72 9h42" stroke="#8581ab" stroke-width="5" stroke-linecap="round"/>
+                    <path d="M114 116h297" stroke="#323246"/>
+                    <path d="M361 88h13m-13 6h13m11-10h13v13h-13z" stroke="#797896" stroke-width="2" stroke-linecap="round"/>
+                    <rect x="128" y="285" width="264" height="28" rx="14" fill="#27273e"/>
+                    <path d="M140 299h10m-5-5v10" stroke="#9696ad" stroke-width="2" stroke-linecap="round"/>
+                </g>
+                <g class="sp-bubble">
+                    <path d="M131 144q0-12 12-12h139q12 0 12 12v27q0 12-12 12H145l-14 7z" fill="#363650"/>
+                    <path d="M148 152h125m-125 12h74" stroke="#afafcc" stroke-width="5" stroke-linecap="round"/>
+                    <path d="M179 210q0-12 12-12h142q12 0 12 12v42l-12-5H191q-12 0-12-12z" fill="url(#spPurple)"/>
+                    <path d="M195 216h86m-86 12h57" stroke="#e4dcff" stroke-width="5" stroke-linecap="round"/>
+                </g>
+                <g class="sp-note">
+                    <rect x="316" y="172" width="146" height="170" rx="21" fill="url(#spPaper)" stroke="#fff"/>
+                    <path d="M339 202h55" stroke="#312c56" stroke-width="8" stroke-linecap="round"/>
+                    <path d="M364 234h72m-72 31h58m-58 31h66" stroke="#9590bd" stroke-width="6" stroke-linecap="round"/>
+                    <g fill="#7455dc"><circle cx="345" cy="234" r="10"/><circle cx="345" cy="265" r="10"/></g>
+                    <path d="M341 234l3 3 5-6m-8 34l3 3 5-6" stroke="white" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+                    <circle cx="345" cy="296" r="9" stroke="#aeaacd" stroke-width="2"/>
+                </g>
+                <g class="sp-send">
+                    <rect x="356" y="18" width="72" height="72" rx="22" fill="url(#spPurple)" stroke="#bcafff"/>
+                    <path d="M372 53l40-19-9 40-12-13-7 6 1-10z" fill="white"/>
+                    <path d="M385 57l17-12-11 16" fill="#bbaefb"/>
+                </g>
+            </svg>
+        </div>
     </div>
-    <div class="sp-foot"><div id="startupDots" class="sp-dots"></div></div>
+    <div id="startupFact" class="sp-fact"></div>
 </div>
 
 <div id="appRoot" class="app-root app-root-hidden"></div>
@@ -1248,36 +1297,26 @@
         <section class="cl-main" id="clMain" tabindex="-1"></section>
     </div>
     <div class="changelog-popup-body changelog-source" hidden aria-hidden="true">
-        <div class="changelog-entry" data-date="2026-12-20" data-hl="layout|Быстрая настройка|Выберите инструменты и попробуйте раскладки в новом уроке; layout|Тема Dock|Вернули тёмное оформление первой версии Centrio 4.0">
-            <div class="changelog-version">v4.0.0-preview.3</div>
+        <div class="changelog-entry" data-date="2026-12-20" data-hl="messages|Чаты, работа и обзор|Выберите одну панель, рабочую раскладку или четыре панели; note|Инструменты в сплите|Держите заметки и задачи рядом с перепиской; sparkles|Два интерфейса|Попробуйте новый вид или оставьте классический">
+            <div class="changelog-version">v4.0.0</div>
             <ul class="changelog-list">
-                <li>Исправлено Кнопки «Чаты», «Работа» и «Обзор» снова откликаются на нажатие, даже если вы скрыли вкладки и развернули окно на весь экран.</li>
-                <li>Улучшено В теме Dock вернули тёмное оформление первой версии Centrio 4.0. В сплите заголовок и чат образуют одну панель со скруглёнными углами.</li>
-                <li>Исправлено Разделители сплита больше не перекрывают настройки, меню и диспетчер вкладок. После закрытия окна можно сразу менять ширину панелей.</li>
-                <li>Улучшено Меню «…» открывается рядом с кнопкой. Развернуть панель мессенджеров можно кнопкой у логотипа Centrio. Убрали лишний отступ перед плюсом.</li>
-                <li>Улучшено Статистика в личном кабинете помещается в окне. В заметках и других инструментах полосы прокрутки теперь подстраиваются под тему.</li>
-                <li>Исправлено Настройки сохраняются, даже если вы сразу закрыли окно. Изменение темы и других параметров больше не затрагивает автозапуск Windows.</li>
-                <li>Добавлено После регистрации можно выбрать нужные инструменты, настроить вкладки и попробовать разные раскладки. Чтобы пройти урок ещё раз, откройте «Настройки» → «Внешний вид» → «Настроить с подсказками».</li>
-            </ul>
-        </div>
-        <div class="changelog-entry" data-date="2026-12-19" data-hl="layout|Сплит|Вынесите чат в отдельное окно и верните его обратно; layout|Внешний вид|Выберите новый или классический интерфейс при первом запуске">
-            <div class="changelog-version">v4.0.0-preview.2</div>
-            <ul class="changelog-list">
-                <li>Улучшено Уведомления снова под рукой. Нажмите на колокольчик вверху или на счётчик внизу. Обновили меню инструментов, нижнюю панель и диспетчер вкладок.</li>
-                <li>Исправлено Во «Всех мессенджерах» снова можно менять фон переписки. Если фото собеседника загрузилось позже, оно появится и в списке, и в открытом чате.</li>
-                <li>Добавлено При первом запуске можно выбрать Centrio 4.0 или классический интерфейс. Передумали? Откройте «Настройки» → «Внешний вид».</li>
-                <li>Добавлено Мессенджер можно вынести в отдельное окно и вернуть на прежнее место. Остальные панели останутся открытыми.</li>
-                <li>Исправлено В сплите снова работают кнопки в заголовке мессенджера. Если чат уже открыт рядом, нажатие на его значок слева переведёт вас в нужную панель.</li>
-                <li>Улучшено Панели плавнее разворачиваются и возвращаются на место. В новом интерфейсе снова видны фоны тем «Аврора» и «Время суток».</li>
-            </ul>
-        </div>
-        <div class="changelog-entry" data-date="2026-12-19" data-hl="layout|Новый вид|Вернуться к классическому можно в настройках внешнего вида; layout|Сплит|Открывайте чаты и инструменты рядом и меняйте их местами">
-            <div class="changelog-version">v4.0.0-preview.1</div>
-            <ul class="changelog-list">
-                <li>Добавлено В верхней панели появились «Чаты», «Работа» и «Обзор». Теперь можно быстро переключаться между перепиской и рабочей раскладкой.</li>
-                <li>Добавлено В сплите можно открыть все чаты, заметки, задачи и пароли. Достаточно одного подключённого мессенджера.</li>
-                <li>Улучшено Перетащите панель за заголовок, чтобы поменять её местами с соседней. Любую панель можно развернуть, а затем вернуться к прежней раскладке.</li>
-                <li>Улучшено Обновили внешний вид приложения. Если вам привычнее прежний интерфейс, выберите «Классический» в настройках внешнего вида.</li>
+                <li>Добавлено В Centrio 4.0 можно собрать рабочее окно из переписок и инструментов. Откройте чат рядом с заметкой, вынесите список задач в соседнюю панель или оставьте на экране сразу четыре сервиса.</li>
+                <li>Добавлено Вверху появились три режима. «Чаты» оставляют одну панель, «Работа» возвращает рабочую раскладку, а «Обзор» открывает сетку из четырёх панелей. Плюс рядом с ними открывает ваши раскладки.</li>
+                <li>Добавлено В сплите теперь доступны «Все мессенджеры», заметки, задачи и пароли. Выберите содержимое панели через её заголовок. Чтобы поменять панели местами, перетащите заголовок.</li>
+                <li>Добавлено Двойной щелчок по заголовку разворачивает панель. Для мессенджера есть и отдельная кнопка выноса в другое окно. Чат можно вернуть на прежнее место.</li>
+                <li>Добавлено При первом запуске после обновления можно выбрать Centrio 4.0 или классический вид. Переключиться в любой момент можно в «Настройках» → «Внешний вид».</li>
+                <li>Добавлено После регистрации появился короткий урок. Выберите инструменты, настройте вкладки и попробуйте режимы на примере. Пройти урок ещё раз можно по кнопке «Настроить с подсказками».</li>
+                <li>Улучшено Обновили заставку и тему Dock. Скругления теперь идут по внешнему контуру панели, а цвет полос прокрутки меняется вместе с темой.</li>
+                <li>Улучшено Убрали лишнее пространство между значками мессенджеров и плюсом. Кнопка у логотипа разворачивает боковую панель, а «…» открывает компактное меню рядом с собой.</li>
+                <li>Улучшено По колокольчику вверху и счётчику внизу открываются уведомления. Нажмите на показатель памяти, чтобы посмотреть, какие вкладки сейчас занимают больше всего ресурсов.</li>
+                <li>Улучшено Во «Всех мессенджерах» обновили список чатов и просмотр переписки. Если фотография собеседника загрузилась позже, она появится и в списке, и в заголовке. В чате снова можно сменить фон.</li>
+                <li>Улучшено В личном кабинете видны «Базовый», PRO и PRO Ultra. Сначала показана стоимость при оплате за год, включая пересчёт за месяц. Срок и тариф передаются на сайт при переходе к оформлению.</li>
+                <li>Улучшено График активности в личном кабинете подстраивается под высоту окна. В узких заметках инструменты переносятся на следующую строку.</li>
+                <li>Исправлено Windows больше не принимает нажатия на «Чаты», «Работа» и «Обзор» за попытку перетащить окно. Режимы работают и со скрытыми вкладками.</li>
+                <li>Исправлено Разделители сплита не перекрывают настройки, меню и диспетчер вкладок. После закрытия окна можно сразу менять ширину панелей.</li>
+                <li>Исправлено Если мессенджер уже открыт рядом, нажатие на его значок переводит фокус в нужную панель. Исправили выбор чата вместо заметок и возврат из отдельного окна.</li>
+                <li>Исправлено Переключатели в уроке выровнены при разном масштабе. Настройки сохраняются даже при быстром закрытии окна. Автозапуск Windows меняется только по своей галочке.</li>
+                <li>Исправлено На заставке больше не видны названия ваших аккаунтов до ввода PIN.</li>
             </ul>
         </div>
         <div class="changelog-entry" data-date="2026-12-19" data-hl="shield|Точнее пинг|Измеряем задержку по нескольким ответам уже после подключения; shield|Стабильнее связь|При сбое общей проверки Centrio проверяет связь с вашего устройства">
@@ -4806,42 +4845,62 @@
                             <button class="lk-link" id="lkCancelReasonSkip" data-i18n="cloud.cancelReasonSkip"></button>
                         </div>
 
-                        <div class="lk-plans cp-plans-section">
-                            <div class="lk-plan-card" data-plan="FREE" id="planCardFree">
-                                <div class="lk-plan-top"><span class="lk-plan-name" data-i18n="cloud.planFree"></span></div>
-                                <div><span class="lk-price" data-i18n="cloud.planFreePrice"></span><div class="lk-total"></div></div>
-                                <ul class="lk-feats">
-                                    <li data-i18n="cloud.planFreeF1"></li>
-                                    <li data-i18n="cloud.planFreeF2"></li>
-                                    <li data-i18n="cloud.planFreeF3"></li>
-                                    <li data-i18n="cloud.planFreeF4"></li>
-                                </ul>
-                                <div class="lk-plan-current" data-i18n="cloud.planCurrent"></div>
+                        <div id="lkPersonalPlans" class="cp-plans-section" data-period="annual">
+                            <div class="lk-plan-header">
+                                <h3 id="lkPlansTitle" class="lk-card-title" data-i18n="cloud.plansSection"></h3>
+                                <div class="lk-period-switch" role="group" aria-labelledby="lkPlansTitle">
+                                    <button type="button" data-term="monthly" aria-pressed="false" data-i18n="cloud.planMonth"></button>
+                                    <button type="button" data-term="annual" aria-pressed="true" data-i18n="cloud.planYear"></button>
+                                </div>
                             </div>
-                            <div class="lk-plan-card" data-plan="PRO" id="planCardPro">
-                                <div class="lk-plan-top"><span class="lk-plan-name" data-i18n="cloud.planPro"></span></div>
-                                <div><span class="lk-price" data-i18n="cloud.planProPrice"></span> <span class="lk-period" data-i18n="cloud.planPerMonth"></span><div class="lk-total"></div></div>
-                                <ul class="lk-feats">
-                                    <li data-i18n="cloud.planProF1"></li>
-                                    <li data-i18n="cloud.planProF2"></li>
-                                    <li data-i18n="cloud.planProF3"></li>
-                                    <li data-i18n="cloud.planProF4"></li>
-                                </ul>
-                                <button class="lk-btn" id="planBuyProBtn" data-i18n="cloud.planBuy"></button>
-                                <div class="lk-plan-current" data-i18n="cloud.planCurrent"></div>
+                            <div class="lk-plans">
+                                <article class="lk-plan-card" data-plan="FREE" id="planCardFree">
+                                    <div class="lk-plan-top">
+                                        <h4 class="lk-plan-name" data-i18n="cloud.planFree"></h4>
+                                        <span class="lk-plan-badge" data-i18n="cloud.planCurrent"></span>
+                                    </div>
+                                    <div><span class="lk-price" data-i18n="cloud.planFreePrice"></span><div class="lk-total" data-i18n="cloud.planUnlimited"></div></div>
+                                    <ul class="lk-feats">
+                                        <li data-i18n="cloud.planFreeF1"></li>
+                                        <li data-i18n="cloud.planFreeF3"></li>
+                                        <li data-i18n="cloud.planFreeTools"></li>
+                                        <li data-i18n="cloud.planFreeF4"></li>
+                                    </ul>
+                                </article>
+                                <article class="lk-plan-card" data-plan="PRO" id="planCardPro">
+                                    <div class="lk-plan-top">
+                                        <h4 class="lk-plan-name">PRO</h4>
+                                        <span class="lk-plan-badge" data-i18n="cloud.planCurrent"></span>
+                                    </div>
+                                    <div aria-live="polite" aria-atomic="true"><span class="lk-price"></span> <span class="lk-period"></span><div class="lk-total"></div></div>
+                                    <ul class="lk-feats">
+                                        <li data-i18n="cloud.planProF1"></li>
+                                        <li data-i18n="cloud.planProTools"></li>
+                                        <li data-i18n="cloud.planProF3"></li>
+                                        <li data-i18n="cloud.planProF2"></li>
+                                    </ul>
+                                    <button type="button" class="lk-btn lk-btn--ghost" id="planBuyProBtn"></button>
+                                </article>
+                                <article class="lk-plan-card" data-plan="ULTRA" id="planCardUltra">
+                                    <div class="lk-plan-top">
+                                        <h4 class="lk-plan-name">PRO Ultra</h4>
+                                        <span class="lk-plan-badge"></span>
+                                    </div>
+                                    <div aria-live="polite" aria-atomic="true"><span class="lk-price"></span> <span class="lk-period"></span><div class="lk-total"></div></div>
+                                    <ul class="lk-feats">
+                                        <li data-i18n="cloud.planUltraAll"></li>
+                                        <li data-i18n="cloud.planUltraServers"></li>
+                                        <li data-i18n="cloud.planUltraDevices"></li>
+                                        <li id="lkUltraTraffic"></li>
+                                    </ul>
+                                    <button type="button" class="lk-btn" id="planBuyUltraBtn"></button>
+                                </article>
                             </div>
-                            <div class="lk-plan-card lk-plan-card--year" data-plan="PRO_YEAR" id="planCardProYear">
-                                <div class="lk-plan-top"><span class="lk-plan-name"><span data-i18n="cloud.planPro"></span> <span data-i18n="cloud.planYear"></span></span><span class="lk-plan-badge" data-i18n="cloud.planBestValue"></span></div>
-                                <div><span class="lk-price" data-i18n="cloud.planProYearMonthPrice"></span> <span class="lk-period" data-i18n="cloud.planPerMonth"></span><div class="lk-total" data-i18n="cloud.planProYearTotal"></div></div>
-                                <ul class="lk-feats">
-                                    <li data-i18n="cloud.planProF1"></li>
-                                    <li data-i18n="cloud.planProF2"></li>
-                                    <li data-i18n="cloud.planProF3"></li>
-                                    <li data-i18n="cloud.planYearF1"></li>
-                                </ul>
-                                <button class="lk-btn" id="planBuyProYearBtn" data-i18n="cloud.planBuy"></button>
-                                <div class="lk-plan-current" data-i18n="cloud.planCurrent"></div>
-                            </div>
+                            <div id="lkPlanHint" class="lk-note" hidden></div>
+                        </div>
+                        <div id="lkTeamPlanHint" class="lk-card lk-summary" hidden>
+                            <div class="lk-summary-title"></div>
+                            <button type="button" class="lk-btn lk-btn--ghost" data-lk-goto="overview" data-i18n="cloud.tabOverview"></button>
                         </div>
 
                         <div class="lk-card" id="cpPromoSection">

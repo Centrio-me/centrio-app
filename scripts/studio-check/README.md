@@ -17,6 +17,8 @@ Remove-Item Env:CENTRIO_FRAME
 node scripts/studio-check/guide.cjs
 node scripts/studio-check/quick-settings.cjs
 node_modules/.bin/electron.cmd scripts/studio-check/profile.cjs
+node_modules/.bin/electron.cmd scripts/studio-check/plans.cjs
+node_modules/.bin/electron.cmd scripts/studio-check/splash.cjs
 $env:STUDIO_SHOTS = Join-Path $env:TEMP 'centrio4-check'
 node_modules/.bin/electron.cmd scripts/split-check/check.cjs
 Remove-Item Env:STUDIO_SHOTS

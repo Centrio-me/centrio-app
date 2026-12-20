@@ -1,6 +1,7 @@
 const { showTelegramWait, clearTelegramWait } = require('./telegram-wait')
 const { requireConsent } = require('./consent-ui')
-const { bindCabinetTabs } = require('./cloud-tabs')
+const { bindCabinetTabs, showCabinetTab } = require('./cloud-tabs')
+const { bindPlans } = require('./cloud-plans')
 const { bindAchievements } = require('./cloud-achievements')
 const { forgotPasswordAction } = require('../shared/login-account')
 
@@ -351,8 +352,6 @@ function bindCloudUi({
         cloudApi.logout()
     })
 
-    const DASHBOARD_URL = 'https://centrio.me/dashboard'
-
     const _doOpenUrl = (url) => {
         if (openUrl) openUrl(url)
         else window.electronAPI?.openExternal?.(url)
@@ -360,9 +359,7 @@ function bindCloudUi({
 
     bindCabinetTabs()
 
-    document.getElementById('planBuyProBtn')?.addEventListener('click', () => {
-        _doOpenUrl(DASHBOARD_URL)
-    })
+    bindPlans({ openUrl: _doOpenUrl, tGet })
 
     document.getElementById('cloudForgotPasswordLink')?.addEventListener('click', (e) => {
         e.preventDefault()
@@ -383,10 +380,6 @@ function bindCloudUi({
     // openCloudProfile(). Kept out of this file since it no longer touches
     // anything cloud-profile-related.
 
-    document.getElementById('planBuyProYearBtn')?.addEventListener('click', () => {
-        _doOpenUrl(DASHBOARD_URL)
-    })
-
     document.getElementById('teamManageBtn')?.addEventListener('click', (e) => {
         const url = e.currentTarget?.dataset?.url
         if (url) _doOpenUrl(url)
@@ -395,7 +388,7 @@ function bindCloudUi({
     document.getElementById('proExtendBtn')?.addEventListener('click', async (e) => {
         const btn = e.currentTarget
         if (btn.dataset.canRenewNow !== 'true') {
-            _doOpenUrl(DASHBOARD_URL)
+            showCabinetTab('subscription')
             return
         }
 

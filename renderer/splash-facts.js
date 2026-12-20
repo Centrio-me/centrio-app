@@ -10,7 +10,6 @@ let slowTimer = null
 
 function startSplashFacts({ tGet }) {
     const box = document.getElementById('startupFact')
-    const dots = document.getElementById('startupDots')
     const slow = document.getElementById('startupSlow')
     if (!box) return
 
@@ -26,29 +25,19 @@ function startSplashFacts({ tGet }) {
         const title = text(`startup.fact${n}Title`)
         if (!title) return
         box.textContent = ''
-        const tag = document.createElement('div')
-        tag.className = 'sp-eyebrow'
-        tag.textContent = text('startup.factTag')
         const h = document.createElement('h2')
         h.className = 'sp-fact-title'
         h.textContent = title
         const p = document.createElement('p')
         p.className = 'sp-fact-text'
         p.textContent = text(`startup.fact${n}Text`)
-        box.append(tag, h, p)
-        if (dots) {
-            dots.textContent = ''
-            for (let k = 0; k < FACT_COUNT; k += 1) {
-                const dot = document.createElement('i')
-                if (k === n - 1) dot.className = 'on'
-                dots.appendChild(dot)
-            }
-        }
+        box.append(h, p)
     }
 
-    render()
+    // A normal start finishes before a tip could be read.
     stopSplashFacts()
-    rotateTimer = setInterval(() => { index += 1; render() }, ROTATE_MS)
+    box.replaceChildren()
+    rotateTimer = setInterval(() => { render(); index += 1 }, ROTATE_MS)
     slowTimer = setTimeout(() => { if (slow) slow.textContent = text('startup.slow') }, SLOW_AFTER_MS)
 }
 
