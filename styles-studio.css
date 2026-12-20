@@ -123,7 +123,37 @@ html[data-studio] .split-tool-bar :is(.split-tool-close,.st-expand) {color:var(-
 html[data-studio] .split-tool-bar .app-notif-header-actions {margin-left:0}
 html[data-studio] .split-tool-bar .app-notif-header-actions:has(+.st-expand) {flex-shrink:0}
 html[data-studio] .st-webbar {pointer-events:auto;position:absolute;z-index:5;max-height:var(--st-head);background:var(--st-paper);border-radius:var(--pane-r) var(--pane-r) 0 0;border:4px solid var(--st-bg);border-bottom:0}
-html[data-studio] .st-webbar button:first-child {margin-right:auto;min-width:0}
+html[data-studio] .st-webbar {container:page-header / inline-size}
+html[data-studio] .st-webbar.st-page-only {cursor:default}
+html[data-studio] .st-webbar.st-page-only .st-page-nav {padding-right:0;border-right:none}
+html[data-studio] .st-webbar > button:first-child {margin-right:auto;min-width:0}
+html[data-studio] .st-webbar .st-page-nav {
+    display:flex;align-items:center;gap:1px;flex:none;
+    padding-right:7px;border-right:1px solid var(--st-divider)
+}
+html[data-studio] .st-webbar :is(.st-page-more,[data-page-action]) {
+    width:29px;height:29px;padding:0;flex:none;color:var(--text-secondary)
+}
+html[data-studio] .st-webbar .st-page-more {display:none}
+html[data-studio] .st-webbar [data-page-action]:enabled:hover {color:var(--text-primary)}
+html[data-studio] [data-page-action]:disabled {pointer-events:none;opacity:.36}
+html[data-studio] .st-popup.st-page-menu {width:min(224px,calc(100vw - 20px));padding:7px;border-radius:15px}
+.st-page-menu .st-heading {
+    display:block;position:relative;line-height:32px;padding:0 36px 0 11px;margin:0 0 4px;
+    font-weight:550;font-size:12px;letter-spacing:0;color:var(--text-secondary);
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-bottom:1px solid var(--st-divider)
+}
+.st-page-menu .st-heading button {position:absolute;right:0;top:0;height:30px}
+.st-page-menu > button.st-button {margin-top:0;font-size:13px;font-weight:450}
+@container page-header (max-width:390px) {
+    html[data-studio] .st-webbar .st-page-nav {display:none}
+    html[data-studio] .st-webbar .st-page-more {display:inline-flex}
+    html[data-studio] .st-webbar > button:first-child {gap:5px;padding-inline:5px}
+}
+@container page-header (max-width:270px) {
+    html[data-studio] .st-webbar > button:first-child svg:first-child {display:none}
+    html[data-studio] .st-webbar :is(.st-expand,.st-detach,.split-tool-close,.st-page-more).st-button {width:25px}
+}
 html[data-studio] .content-area :is(webview,.detached-pane,.chat-widget-pane).st-web {
     margin-top:var(--st-head)!important;height:calc(var(--st-height) - var(--st-head) - 4px)!important;
     border-radius:0 0 var(--pane-r) var(--pane-r)!important;border-inline:4px solid var(--st-bg)
@@ -132,8 +162,8 @@ html.st-zoom :is(.split-handle,.split-zones,.split-tool:not(.st-max),.st-webbar:
 html.st-zoom .content-area :is(.st-webbar,.split-tool,.st-web).st-max {left:0!important;top:0!important;width:100%!important;height:100%!important}
 html.st-zoom .content-area .st-web.st-max {height:calc(100% - var(--st-head))!important}
 html[data-studio] .st-webbar :is(.st-expand,.st-detach,.split-tool-close) {flex:none;width:30px;height:30px;padding:0;color:var(--text-secondary)}
-html[data-studio] .st-webbar button:first-child {flex-shrink:1;overflow:hidden}
-html[data-studio] .st-webbar button:first-child span {overflow:hidden;text-overflow:ellipsis}
+html[data-studio] .st-webbar > button:first-child {flex-shrink:1;overflow:hidden}
+html[data-studio] .st-webbar > button:first-child span {overflow:hidden;text-overflow:ellipsis}
 html[data-studio] :is(#studioNav,#studioNav button,.st-top,.st-webbar button,.st-undo) {pointer-events:auto;-webkit-app-region:no-drag!important}
 html[data-studio] #studioNav button>* {pointer-events:none}
 html[data-studio] .st-undo {z-index:99999}

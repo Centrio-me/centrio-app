@@ -30,6 +30,13 @@ const messengers = ['Telegram', 'WhatsApp', 'VK'].map((name, i) => ({
 }))
 const single = process.env.CENTRIO_QA_SINGLE === '1'
 if (single) messengers.splice(1)
+if (process.env.CENTRIO_SAVED_LAYOUTS === '1') {
+    const ids = messengers.map((m) => m.id)
+    store.set('splitPresets', [
+        { id: 'legacy2', name: 'Two', layout: '2col', memberIds: ids.slice(0, 2), leftPct: 72 },
+        { id: 'legacy3', name: 'Three', layout: '3col', memberIds: ids, zoneIds: ids }
+    ])
+}
 store.set({
     settings: { theme: 'embedded', onboardingSeen: true, language: 'ru', showTabs: single, autoLaunch: false },
     messengers,

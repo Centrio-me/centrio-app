@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 480">
+  <defs>
+    <linearGradient id="surface" x2=".8" y2=".84">
+      <stop stop-color="#2b2e34"/>
+      <stop offset=".6" stop-color="#171a20"/>
+      <stop offset="1" stop-color="#0e1016"/>
+    </linearGradient>
+    <linearGradient id="bevel" x1=".13" x2=".64" y2=".8">
+      <stop stop-color="#55585e"/>
+      <stop offset=".39" stop-color="#1b1e24"/>
+      <stop offset="1" stop-color="#0b0c11"/>
+    </linearGradient>
+    <radialGradient id="shine" cx="1" cy=".41" r=".39">
+      <stop stop-color="#53565c"/>
+      <stop offset="1" stop-color="#34373d" stop-opacity="0"/>
+    </radialGradient>
+    <path id="mark" d="M216 53A189 189 0 1 0 428 260A161 161 0 0 1 216 53ZM303 62A189 189 0 0 1 419 180A86 86 0 0 1 303 62Z"/>
+  </defs>
+  <use href="#mark" fill="url(#surface)" stroke="url(#bevel)" stroke-width=".92"/>
+  <use href="#mark" fill="none" stroke="url(#shine)" stroke-width=".78"/>
+</svg>

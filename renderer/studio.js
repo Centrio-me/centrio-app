@@ -2,8 +2,13 @@
 const Layout = require('./studio-layout')
 const { toolId, toolKey, keys } = require('./split-members')
 const { icon, label } = require('./split-tools')
+const { tGet } = require('./i18n')
 
 const paths = {
+    back: '<path d="M19 12H5m7-7-7 7 7 7"/>',
+    forward: '<path d="M5 12h14m-7-7 7 7-7 7"/>',
+    reload: '<path d="M20 5v6h-6m6 0a8 8 0 1 0-1.6 6"/>',
+    pageMore: '<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3.3"/>',
     single: '<rect x="2" y="4" width="20" height="16" rx="2"/>',
     duo: '<rect x="2" y="4" width="11" height="16" rx="2"/><rect x="16" y="4" width="6" height="16" rx="2"/>',
     stack: '<rect x="2" y="4" width="11" height="16" rx="2"/><rect x="16" y="4" width="6" height="6.5" rx="1.5"/><rect x="16" y="13.5" width="6" height="6.5" rx="1.5"/>',
@@ -111,11 +116,14 @@ function bindStudio({
         sidePct: state.gridSidePct
     })
     function close() {
+        if (anchor?.classList.contains('st-page-more')) anchor.setAttribute('aria-expanded', 'false')
+        pop.classList.remove('st-page-menu')
         pop.hidden = true
         pop.replaceChildren()
         anchor = null
     }
-    function popup(target, title, fill) {
+    function popup(target, title, fill, point) {
+        close()
         s.hideLayoutPicker()
         s.hideZonePicker()
         anchor = target
@@ -125,9 +133,10 @@ function bindStudio({
         fill()
         pop.hidden = false
         const r = target.getBoundingClientRect()
-        pop.style.left =
-            Math.max(10, Math.min(innerWidth - pop.offsetWidth - 10, r.right - pop.offsetWidth + 10)) + 'px'
-        pop.style.top = Math.max(8, Math.min(innerHeight - pop.offsetHeight - 8, r.bottom + 6)) + 'px'
+        const x = point ? point.clientX : r.right - pop.offsetWidth + 10
+        const y = point ? point.currentTarget.getBoundingClientRect().bottom + 4 : r.bottom + 6
+        pop.style.left = Math.max(10, Math.min(innerWidth - pop.offsetWidth - 10, x)) + 'px'
+        pop.style.top = Math.max(8, Math.min(innerHeight - pop.offsetHeight - 8, y)) + 'px'
     }
     function toggle(target, render) {
         if (target === anchor) close()
@@ -579,6 +588,95 @@ function bindStudio({
     function position(node, r) {
         for (const prop of ['left', 'width', 'top', 'height']) node.style[prop] = r[prop] + '%'
     }
+    // Each header owns its guest. The selected tab can be a different pane.
+    const pageActions = ['back', 'forward', 'reload']
+    function pageHistory(view) {
+        try {
+            return { back: view.canGoBack(), forward: view.canGoForward(), reload: true }
+        } catch {
+            // Electron exposes navigation only after the guest is attached.
+            return { back: false, forward: false, reload: false }
+        }
+    }
+    function syncPageActions(bar, view) {
+        const available = pageHistory(view)
+        const update = (b) => {
+            b.disabled = !available[b.dataset.pageAction]
+        }
+        bar.querySelectorAll('[data-page-action]').forEach(update)
+        if (bar.contains(anchor)) pop.querySelectorAll('[data-page-action]').forEach(update)
+    }
+    function pageButton(bar, action, compact) {
+        const b = button(
+            action,
+            tGet('pagemenu.' + action),
+            () => {
+                close()
+                if (!enabled() || !bar.isConnected) return
+                const view = viewFor(bar.dataset.stMember)
+                if (!view?.matches('webview.st-web') || !pageHistory(view)[action]) return
+                if (action === 'back') view.goBack()
+                else if (action === 'forward') view.goForward()
+                else view.reload()
+            },
+            compact
+        )
+        b.dataset.pageAction = action
+        return b
+    }
+    function setupPageNavigation(bar, view) {
+        const nav = el('div', 'st-page-nav')
+        const more = button('pageMore', tGet('foldersView.more'), () => toggle(more, () => show(more)), true)
+        more.classList.add('st-page-more')
+        more.setAttribute('aria-controls', pop.id)
+        more.setAttribute('aria-expanded', 'false')
+        function show(target, point) {
+            popup(
+                target,
+                labelOf(bar.dataset.stMember),
+                () => {
+                    pop.classList.add('st-page-menu')
+                    pop.append(...pageActions.map((action) => pageButton(bar, action, false)))
+                    syncPageActions(bar, viewFor(bar.dataset.stMember))
+                },
+                point
+            )
+            if (target === more) more.setAttribute('aria-expanded', 'true')
+            pop.querySelector('button[data-page-action]:enabled')?.focus({ preventScroll: true })
+        }
+        nav.append(...pageActions.map((action) => pageButton(bar, action, true)))
+        if (bar.classList.contains('st-page-only')) {
+            const title = bar.firstElementChild
+            title.onclick = () => toggle(title, () => show(title))
+        }
+        bar.firstElementChild.after(nav, more)
+        bar.oncontextmenu = (e) => {
+            e.preventDefault()
+            e.stopPropagation()
+            const target = e.target.closest('button') || bar.firstElementChild
+            show(target, e.clientX || e.clientY ? e : null)
+        }
+        syncPageActions(bar, view)
+    }
+    // Capture on the shared parent so resizing, zooming and rebuilding headers
+    // never attach more listeners to a long-lived messenger.
+    for (const name of [
+        'dom-ready',
+        'did-navigate',
+        'did-navigate-in-page',
+        'did-stop-loading',
+        'render-process-gone'
+    ]) {
+        contentArea.addEventListener(
+            name,
+            ({ target }) => {
+                if (!target.matches?.('webview.st-web')) return
+                const bar = barFor(target.id.slice(8))
+                if (bar) syncPageActions(bar, target)
+            },
+            true
+        )
+    }
     function wireBar(bar, id, index) {
         bar.dataset.stMember = id
         bar.draggable = true
@@ -617,8 +715,8 @@ function bindStudio({
         if (!enabled()) return
         const plan = snapshot()
         updateWindowButton()
-        if (zoom && (!state.splitMode || !plan.slots.includes(zoom) || !viewFor(zoom)?.classList.contains('st-max')))
-            unzoom()
+        const editable = !!(state.splitMode && (state.studioMode || plan.mode === 'quad'))
+        if (zoom && (!editable || !plan.slots.includes(zoom) || !viewFor(zoom)?.classList.contains('st-max'))) unzoom()
         if (state.studioMode && ['duo', 'trio', 'stack'].includes(plan.mode)) work = plan
         if (state.studioMode === 'quad') dashboard = plan
         chats.setAttribute('aria-pressed', String(!state.splitMode))
@@ -626,22 +724,43 @@ function bindStudio({
         office.setAttribute('aria-pressed', String(state.splitMode && plan.mode !== 'quad'))
         syncProxies()
         const rect = rects()
-        const editable = state.splitMode && (state.studioMode || plan.mode === 'quad')
+        // Old saved layouts keep their original pane order, locks and picker.
+        // They only need the page commands, without the Studio layout editor.
+        const showHeader = (id) =>
+            state.splitMode && plan.slots.includes(id) && (editable || viewFor(id)?.matches('webview'))
         for (const b of contentArea.querySelectorAll('.st-webbar')) {
-            if (!editable || !plan.slots.includes(b.dataset.stMember)) b.remove()
+            if (!showHeader(b.dataset.stMember) || b.classList.contains('st-page-only') === editable) {
+                if (b.contains(anchor)) close()
+                b.remove()
+            }
         }
         for (const v of contentArea.querySelectorAll('.st-web')) {
-            if (!editable || !plan.slots.includes(v.id.slice(8))) v.classList.remove('st-web')
+            if (!showHeader(v.id.slice(8))) {
+                v.classList.remove('st-web')
+                v.style.removeProperty('--st-height')
+            }
         }
-        if (!editable) {
-            if (contentArea.querySelector('.st-expand')) clearBars()
-            return
-        }
+        if (!editable && contentArea.querySelector('.st-expand')) clearBars()
+        if (!state.splitMode) return
         plan.slots.forEach((id, index) => {
             const r = rect[index]
             const view = id && viewFor(id)
             if (!view || !r) return
             let bar = barFor(id)
+            if (!editable) {
+                if (!view.matches('webview')) return
+                if (!bar) {
+                    bar = el('div', 'st-webbar split-tool-bar st-page-only')
+                    bar.dataset.stMember = id
+                    bar.append(button('single', labelOf(id)))
+                    contentArea.append(bar)
+                    setupPageNavigation(bar, view)
+                }
+                view.classList.add('st-web')
+                view.style.setProperty('--st-height', r.height + '%')
+                position(bar, r)
+                return
+            }
             if (toolKey(id)) bar = view.querySelector('.split-tool-bar')
             else {
                 if (!bar) {
@@ -657,6 +776,13 @@ function bindStudio({
                     dismiss.classList.add('split-tool-close')
                     bar.append(change, dismiss)
                     contentArea.append(bar)
+                }
+                const hasPage = view.matches('webview')
+                if (hasPage && !bar.querySelector('.st-page-nav')) setupPageNavigation(bar, view)
+                if (!hasPage && bar.querySelector('.st-page-nav')) {
+                    if (bar.contains(anchor)) close()
+                    bar.querySelectorAll('.st-page-nav,.st-page-more').forEach((n) => n.remove())
+                    bar.oncontextmenu = null
                 }
                 let detach = bar.querySelector('.st-detach')
                 if (!detach) {
@@ -806,14 +932,19 @@ function bindStudio({
             if (document.querySelector('.modal.show,.modal.active,#lockScreen[style*="display: flex"]')) return
             e.preventDefault()
             e.stopImmediatePropagation()
-            if (!pop.hidden) close()
-            else if (root.classList.contains('st-extra')) {
+            if (!pop.hidden) {
+                if (pop.classList.contains('st-page-menu')) anchor?.focus({ preventScroll: true })
+                close()
+            } else if (root.classList.contains('st-extra')) {
                 hideTools()
                 extras.focus()
             } else unzoom()
         },
         true
     )
+    window.addEventListener('resize', () => {
+        if (pop.classList.contains('st-page-menu')) close()
+    })
     window.addEventListener('blur', () => {
         stopDrag()
         close()

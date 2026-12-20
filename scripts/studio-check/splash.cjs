@@ -60,17 +60,19 @@ app.whenReady()
             "[...document.querySelectorAll('.sp-services img')].map(img => img.getAttribute('src'))"
         )
         assert.equal(services.length, 4)
-        assert.ok(await web.executeJavaScript(`(async () => {
+        assert.ok(
+            await web.executeJavaScript(`(async () => {
             const logo = document.querySelector('.sp-studio img.startup-logo')
             await logo.decode()
             if (getComputedStyle(logo).animationName !== 'none') return false
             return logo.naturalWidth >= 960 && document.querySelectorAll('.sp-studio :is(img, image)').length === 1
-        })()`))
+        })()`)
+        )
         for (const name of ['max', 'whatsapp', 'telegram', 'vk']) {
             const icon = 'assets/logomessenger/' + name + '.png'
             assert.ok(services.includes(icon) && fs.existsSync(path.join(root, icon)), name)
         }
-        assert.equal(await web.executeJavaScript("document.querySelector('.sp-services span').textContent"), 'MAX')
+        assert.equal(await web.executeJavaScript("document.querySelector('.sp-services img').alt"), 'MAX')
         const shots = process.env.STUDIO_SHOTS
         if (shots) fs.mkdirSync(shots, { recursive: true })
         for (const [w, h, lang, theme] of [
@@ -87,7 +89,9 @@ app.whenReady()
             [820, 512, 'it']
         ]) {
             win.setSize(w, h)
-            await web.executeJavaScript('document.documentElement.dataset.theme = ' + JSON.stringify(theme || 'embedded'))
+            await web.executeJavaScript(
+                'document.documentElement.dataset.theme = ' + JSON.stringify(theme || 'embedded')
+            )
             await web.executeJavaScript('window.testLaunch(' + JSON.stringify(lang) + ')')
             const dark = await web.executeJavaScript(
                 "getComputedStyle(document.getElementById('startupSplash')).backgroundColor.match(/[0-9]+/g).every(n => Number(n) < 60)"
@@ -95,13 +99,11 @@ app.whenReady()
             assert.ok(dark, 'splash stays dark even in light mode')
             await new Promise((resolve) => setTimeout(resolve, w === 1280 && h === 800 ? 1450 : 160))
             const ok = await web.executeJavaScript(`(() => {
-            const nodes=[...document.querySelectorAll('#startupSplash .sp-brand,#startupSubtitle,#startupStageText,#startupHintText,#startupSplash .sp-progress,#startupSplash .sp-studio img')]
+            const nodes=[...document.querySelectorAll('#startupSplash .sp-word,#startupVersion,#startupSubtitle,#startupStageText,#startupProgressText,#startupSplash .sp-progress,#startupSplash .sp-studio img,.sp-services')]
             return nodes.every(n=>{const r=n.getBoundingClientRect();return r.left>=0 && r.top>=0 && r.bottom<=innerHeight+1 && r.right<=innerWidth+1 && n.scrollWidth<=n.clientWidth+1}) && document.querySelector('#startupSubtitle').innerText.length>4
         })()`)
-            assert.ok(
-                await web.executeJavaScript(
-                    "document.querySelector('.sp-word').offsetHeight>=40 && document.querySelector('.sp-word').offsetHeight < 150"
-                )
+            const word = await web.executeJavaScript(
+                "({ height:document.querySelector('.sp-word').offsetHeight, viewport:innerHeight })"
             )
             web.invalidate()
             await web.executeJavaScript('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))')
@@ -112,6 +114,7 @@ app.whenReady()
                     path.join(shots, 'splash-' + w + '-' + (theme || lang) + '.png'),
                     (await web.capturePage()).toPNG()
                 )
+            assert.ok(word.height >= 40 && word.height < word.viewport * 0.19, JSON.stringify({ w, h, lang, word }))
             assert.ok(ok, [w, h, lang].join(' '))
         }
         await web.executeJavaScript("document.querySelector('#startupSplash').classList.add('hidden')")

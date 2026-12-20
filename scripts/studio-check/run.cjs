@@ -56,8 +56,12 @@ async function openBellNotification(messengerId) {
     await app.evaluate(({ BrowserWindow }, id) => {
         const main = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith('index.html'))
         main.webContents.send('app-notifs:item-update', {
-            id: 'local-split-' + id, messengerId: id, title: 'Команда',
-            body: 'Статус проекта', isRead: false, createdAt: new Date().toISOString()
+            id: 'local-split-' + id,
+            messengerId: id,
+            title: 'Команда',
+            body: 'Статус проекта',
+            isRead: false,
+            createdAt: new Date().toISOString()
         })
     }, messengerId)
     await click('#studioAlerts')
@@ -89,6 +93,55 @@ async function guest(index) {
         )
     }, index)
     assert.equal(content, 'Clicked', 'guest ' + index + ' did not receive mouse event')
+}
+async function checkPageNavigation() {
+    const header = '.st-webbar[data-st-member="test-0"]'
+    const bar = page.locator(header)
+    const menu = '#studioPopup.st-page-menu'
+    const action = (name) => ' [data-page-action="' + name + '"]'
+    const view = (n, script) =>
+        page.locator('#webview-test-' + n).evaluate((v, code) => v.executeJavaScript(code), script)
+    // A site may consume right clicks itself. Only the header belongs to Centrio.
+    await view(0, "document.oncontextmenu = e => e.preventDefault(); location.hash = 'sheet'")
+    await view(2, "document.getElementById('draft').value = 'unsaved'")
+    await guest(2)
+    await page.waitForSelector(header + action('back') + ':enabled', { state: 'attached', timeout: 3500 })
+    assert.ok(await bar.locator(action('forward')).isDisabled())
+    await bar.locator('button').first().click({ button: 'right' })
+    assert.equal(await page.locator(menu + ' [data-page-action]').count(), 3)
+    await shot('page-menu')
+    await click(menu + action('back'))
+    await page.waitForSelector(header + action('forward') + ':enabled', { state: 'attached', timeout: 3500 })
+    assert.equal(await view(0, 'location.hash'), '')
+    await click(header + ' .st-expand')
+    await wait(240)
+    await click(header + action('forward'))
+    assert.equal(await view(0, 'location.hash'), '#sheet')
+    await click(header + ' .st-expand')
+    await wait(240)
+    const oldWidth = await bar.evaluate((el) => {
+        const original = el.style.width
+        el.style.width = '245px'
+        return original
+    })
+    await wait(220)
+    assert.equal(await bar.locator(action('back')).isVisible(), false)
+    assert.ok(await bar.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+    await click(header + ' .st-page-more')
+    await page.keyboard.press('Escape')
+    assert.ok(await bar.locator('.st-page-more').evaluate((b) => document.activeElement === b))
+    await click(header + ' .st-page-more')
+    await view(0, "document.getElementById('draft').value = 'before reload'")
+    await click(menu + action('reload'))
+    await page.waitForFunction(() => !document.getElementById('webview-test-0').isLoading(), null, { timeout: 3500 })
+    assert.equal(await view(0, "document.getElementById('draft').value"), '')
+    assert.equal(await view(2, "document.getElementById('draft').value"), 'unsaved')
+    await bar.evaluate((el, width) => {
+        el.style.width = width
+    }, oldWidth)
+    await view(0, 'history.replaceState(null, "", location.pathname)')
+    await wait(240)
+    console.log('PASS page navigation, including zoom, context menu, narrow layout and isolated reload')
 }
 async function run() {
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -149,6 +202,48 @@ async function run() {
     }
     await shot('intro')
     await click('#studioIntro .design-confirm')
+    if (process.env.CENTRIO_SAVED_LAYOUTS === '1') {
+        // A shortcut bypasses the Studio picker. The same guest survives the
+        // change, but its expanded state must not hide the rest of the preset.
+        await click(work)
+        await click(change('inbox'))
+        await click(pick('test-0'))
+        await click(change('notes'))
+        await click(pick('test-1'))
+        await click('.st-webbar[data-st-member="test-0"] .st-expand')
+        await wait(260)
+        assert.equal(await page.locator('html.st-zoom').count(), 1)
+        await page.evaluate(() =>
+            document.dispatchEvent(new CustomEvent('centrio-shortcut', { detail: { action: 'splitPreset', index: 0 } }))
+        )
+        await wait(340)
+        assert.equal(await page.locator('.st-page-only').count(), 2)
+        assert.equal(await page.locator('html.st-zoom,.st-max').count(), 0, 'old preset must restore both panes')
+        await guest(0)
+        await guest(1)
+        await click(chats)
+        for (const [label, count] of [
+            ['Two', 2],
+            ['Three', 3]
+        ]) {
+            await click('#studioNav button:last-child')
+            await click('#studioPopup .st-line button:has-text("' + label + '")')
+            await wait(340)
+            const bars = page.locator('.st-page-only')
+            assert.equal(await bars.count(), count)
+            await bars.last().click({ button: 'right' })
+            assert.ok(await page.locator('#studioPopup [data-page-action=reload]').isEnabled())
+            await shot('saved-' + count)
+            await page.evaluate(() => window.dispatchEvent(new Event('resize')))
+            assert.ok(await page.locator('#studioPopup').isHidden())
+            for (let n = 0; n < count; n++) await guest(n)
+            await click(chats)
+            assert.equal(await page.locator('.st-page-only,.st-web').count(), 0)
+        }
+        assert.deepEqual(errors, [])
+        console.log('PASS saved layouts')
+        return
+    }
     if (process.env.CENTRIO_FRAME === '1') {
         await require('./frame.cjs')({ app, page, click, openAppearance, nativeShot, work, dash, chats, wait, ui })
         assert.deepEqual(errors, [])
@@ -292,6 +387,7 @@ async function run() {
     console.log('pair', await ui())
     await guest(0)
     await guest(2)
+    await checkPageNavigation()
     const handle = page.locator('.split-handle:visible').first()
     const box = await handle.boundingBox()
     assert.ok(box)
@@ -326,7 +422,9 @@ async function run() {
     await click('#studioNav button:nth-child(2)')
     await openAppearance()
     await shot('settings')
-    await page.evaluate(() => { window.__centrioMorningSummary.showNow() })
+    await page.evaluate(() => {
+        window.__centrioMorningSummary.showNow()
+    })
     const summary = page.locator('.ai-bubble.shown:not(.leaving)')
     await summary.waitFor({ state: 'attached', timeout: 2500 })
     assert.equal(await summary.isVisible(), false, 'summary covers settings')

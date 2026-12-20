@@ -4920,14 +4920,16 @@ bootstrap().catch((err) => {
     const appRoot = document.getElementById('appRoot')
     const splash = document.getElementById('startupSplash')
     const stageText = document.getElementById('startupStageText')
-    const hintText = document.getElementById('startupHintText')
+    const status = document.getElementById('startupSlow')
+    document.getElementById('startupFact')?.replaceChildren()
+    document.getElementById('startupHintText')?.replaceChildren()
 
     if (stageText) {
         stageText.textContent = 'Ошибка запуска'
     }
 
-    if (hintText) {
-        hintText.textContent = 'Произошла ошибка при инициализации. Открываем интерфейс...'
+    if (status) {
+        status.textContent = 'Не удалось завершить загрузку. Открываем интерфейс…'
     }
 
     setStartupProgress(100)

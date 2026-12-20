@@ -199,58 +199,76 @@
 
 #cloudLoginBtn { width: 100%; box-sizing: border-box; }
 
-/* Only the brand mark moves. Boot and reduced-motion mode never wait on animation. */
+/* Graphite launch screen. Only the small mark moves and boot never waits for it. */
 #startupSplash {
-    --sp-ink:#f7f9ff;--sp-muted:#a4b0ca;
-    display:grid;place-items:center;isolation:isolate;color:var(--sp-ink);
+    --sp-muted:#b1b2b6;
+    display:block;isolation:isolate;color:#fafafa;
     font-family:'Geist','Golos Text',system-ui,sans-serif;
-    background:
-        radial-gradient(ellipse 27% 38% at 73% 50%, #43538642, transparent),
-        radial-gradient(ellipse 37% 80% at 92% 102%, #53387936, transparent),
-        radial-gradient(ellipse 36% 65% at 66% -22%, #6f8ba229, transparent),
-        linear-gradient(115deg,#0d0e12 10%,#10131c 64%,#10101b),#0d0e12;
+    background:linear-gradient(124deg,#2c2f35,#171a20 52%,#090c12 94%),#0e1016;
 }
-#startupSplash .sp-main {
-    display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);
-    gap:clamp(16px,3vw,64px);align-items:center;width:min(78vw,1190px)
+#startupSplash::before {
+    content:"";position:absolute;z-index:-2;width:min(154vh,131vw);aspect-ratio:1;
+    top:52%;left:50%;transform:translate(-50%,-50%);
+    background:url('./assets/centrio-relief.svg') center / contain no-repeat;
+    filter:drop-shadow(-.9vh -1.3vh 1.25vh #dbe2ed16) drop-shadow(1.3vh 2.8vh 1.4vh #03050ad6)
 }
-#startupSplash .sp-col {min-width:0}
-#startupSplash .sp-brand {display:flex;align-items:baseline;gap:clamp(12px,1.4vw,25px)}
+#startupSplash::after {
+    content:"";position:absolute;inset:0;z-index:-1;background:url('./assets/centrio-grain.svg');opacity:.043
+}
+#startupSplash .sp-main {width:100%;height:100%;position:relative;text-align:center}
+#startupSplash .sp-col {position:absolute;inset:48% 0 auto}
+#startupSplash .sp-brand {display:inline-flex;align-items:center;position:relative;vertical-align:top}
 #startupSplash .sp-word {
-    font-size:clamp(56px,8.35vw,130px);font-weight:655;letter-spacing:-.069em;line-height:1.04;
-    min-width:0;margin-inline:0;color:var(--sp-ink)
+    font-size:min(15.4vh,16vw,202px);font-weight:655;letter-spacing:-.038em;line-height:1;
+    margin-inline:0;color:#fff;text-shadow:0 .025em .09em #0005;white-space:nowrap
 }
-#startupSplash .sp-word.is-team-name {font-size:clamp(36px,4.6vw,68px)}
-#startupSplash .brand-period {display:inline-block;width:.112em;height:.112em;margin-left:.05em;border-radius:50%;background:#a5a9ff}
+#startupSplash .sp-word.is-team-name {font-size:min(10vh,9vw,100px);max-width:60vw;line-height:1.55}
+#startupSplash .brand-period {
+    display:inline-block;width:.164em;height:.164em;margin-left:.06em;
+    border-radius:50%;background:var(--accent,#ff572e)
+}
 #startupSplash .sp-edition {
-    color:var(--sp-muted);font-size:clamp(10px,.87vw,14px);align-self:flex-end;margin-bottom:1.15em;
-    font-weight:550;letter-spacing:.085em;white-space:nowrap;font-variant-numeric:tabular-nums
+    position:absolute;left:96%;top:11%;font-size:clamp(10px,min(2.42vh,2.4vw),30px);
+    font-weight:550;letter-spacing:-.015em;white-space:nowrap;color:#a6a4a3
 }
-#startupSplash .sp-edition:empty {display:none}
+#startupSplash .is-team-name + .sp-edition {left:calc(100% + 10px)}
 #startupSplash #startupSubtitle {
-    margin-top:clamp(13px,1.8vh,22px);min-height:1.4em;font-size:clamp(16px,1.62vw,25px);
-    line-height:1.38;letter-spacing:-.028em;font-weight:450;text-wrap:balance;color:#d9def1
+    margin:1.2vh auto 0;max-width:92vw;font-size:clamp(13px,min(3.1vh,3.55vw),42px);
+    line-height:1.22;letter-spacing:-.02em;color:#c0bfc1;text-wrap:balance
 }
-#startupSplash .sp-services {display:flex;align-items:center;flex-wrap:wrap;gap:11px clamp(13px,1.65vw,27px);margin-top:clamp(19px,3vh,30px)}
-#startupSplash .sp-services span {display:flex;align-items:center;gap:7px;color:#c1cbe1;font-size:clamp(11px,1vw,15px);font-weight:500}
-#startupSplash .sp-services img {width:1.64em;height:1.64em;border-radius:28%;object-fit:contain}
-#startupSplash .sp-progress {position:relative;margin-top:clamp(34px,7.8vh,77px);max-width:418px}
-#startupSplash .sp-row {display:flex;align-items:baseline;justify-content:space-between;gap:12px;font-size:14px;line-height:1.4;font-weight:530}
-#startupSplash .sp-pct {color:#b7caff;font-variant-numeric:tabular-nums}
-#startupSplash .sp-bar {height:3px;margin:12px 0;border-radius:4px;background:#252e42}
-#startupSplash .sp-fill {height:100%;width:0;border-radius:inherit;background:linear-gradient(95deg,#8780ff,#8cb4ff 82%,#c2edff);box-shadow:0 0 11px #558fff45}
-#startupSplash .sp-hint,#startupSplash .sp-slow {font-size:13px;line-height:1.45;color:var(--sp-muted)}
-#startupSplash .sp-hint {min-height:2.9em}
-#startupSplash .sp-slow {position:absolute}
+#startupSplash .sp-progress {
+    position:absolute;left:50%;transform:translateX(-50%);top:29.5vh;
+    width:min(88vw,max(50vw,70vh,410px),1160px);color:var(--sp-muted)
+}
+#startupSplash .sp-row {
+    display:flex;align-items:baseline;justify-content:space-between;gap:12px;
+    font-size:clamp(12px,2.12vh,24px);line-height:1.3;letter-spacing:-.014em;text-align:left
+}
+#startupSplash .sp-pct {font-variant-numeric:tabular-nums}
+#startupSplash .sp-bar {height:clamp(3px,.68vh,10px);margin-bottom:1.6vh;border-radius:20px;background:#ffffff25}
+#startupSplash .sp-fill {
+    height:100%;width:0;border-radius:inherit;background:linear-gradient(95deg,#ada49c,#ffe9d7);
+    box-shadow:0 0 1.65vh #ffe0be61,0 0 .45vh #ffe0be38
+}
+#startupSplash .sp-hint {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+#startupSplash .sp-slow {font-size:clamp(11px,1.7vh,20px);line-height:1.35;margin-top:.7vh}
+#startupSplash .sp-services {
+    position:absolute;top:42.2vh;width:100%;display:flex;justify-content:center;gap:2.1vh
+}
+#startupSplash .sp-services img {width:clamp(21px,4.4vh,68px);aspect-ratio:1;object-fit:contain;border-radius:26%}
+#startupSplash .sp-services img[alt="Telegram"] {border-radius:50%}
+@media(min-height:721px) and (min-width:741px) {
+    #startupSplash:has(.sp-fact:not(:empty)) .sp-services {display:none}
+}
 #startupSplash .sp-fact {
-    position:absolute;inset:auto 8vw 5vh;margin:auto;max-width:70ch;text-align:center;text-wrap:balance;
-    font-size:14px;line-height:1.5;color:var(--sp-muted)
+    position:absolute;inset:auto 6vw 2.2vh;margin:auto;max-width:76ch;text-align:center;text-wrap:balance;
+    font-size:clamp(12px,1.65vh,18px);line-height:1.35;color:var(--sp-muted)
 }
-#startupSplash .sp-fact-title {font-size:15px;margin:0 0 4px;color:var(--sp-ink);font-weight:600}
+#startupSplash .sp-fact-title {font-size:1.08em;margin:0 0 .25em;color:#fff;font-weight:600}
 #startupSplash .sp-fact-text {margin:0}
 #startupSplash .sp-studio {
-    position:relative;pointer-events:none;width:min(100%,62vh);aspect-ratio:1;justify-self:center;
-    filter:drop-shadow(0 26px 26px #0504138c)
+    position:absolute;top:31%;left:50%;translate:-50% -50%;width:min(33vh,42vw,445px);aspect-ratio:1;
+    pointer-events:none;filter:drop-shadow(.15vh .5vh .45vh #000a) drop-shadow(1.3vh 2vh 1.3vh #0009)
 }
 #startupSplash .startup-logo {
     display:block;width:100%;height:100%;object-fit:contain;filter:none;
@@ -258,32 +276,22 @@
 }
 #startupSplash .startup-logo.is-org-logo {padding:12%;border-radius:24%;box-sizing:border-box}
 @media(prefers-reduced-motion:no-preference) {
-    #startupSplash:not(.hidden) .sp-studio {animation:spFocus .56s cubic-bezier(.15,.64,.29,1) both}
+    #startupSplash:not(.hidden) .sp-fill {transition:width .18s ease-out}
+    #startupSplash:not(.hidden) .sp-studio {animation:spFocus .55s cubic-bezier(.15,.64,.29,1) both}
     #startupSplash:not(.hidden) .sp-studio:not(:has(.is-org-logo))::after {
         content:"";position:absolute;inset:0;
-        mask:url('./assets/centrio-start.png') center / contain no-repeat;
-        background:linear-gradient(112deg,transparent 37%,#a1eeff15 43%,#e0f6ff70 50%,#b4a1ff12 58%,transparent 63%) 100% 0 / 300% 100% no-repeat;
-        animation:spShine 1.65s cubic-bezier(.27,.58,.34,1) both
+        mask:url('./assets/centrio-start.svg') center / contain no-repeat;
+        background:linear-gradient(116deg,transparent 37%,#fff5eb0c 43%,#fffaf244 51%,#e0e3ff0b 58%,transparent 63%) 100% 0 / 300% 100% no-repeat;
+        animation:spShine 1.45s cubic-bezier(.27,.58,.34,1) both
     }
 }
-@keyframes spFocus {from{opacity:.64;transform:scale(.94)}}
+@keyframes spFocus {from{opacity:.55;transform:translateY(3%) scale(.94)}}
 @keyframes spShine {to{background-position:0 0}}
-
-@media(max-height:650px),(max-width:740px) {#startupSplash .sp-fact {display:none}}
-@media(max-width:1020px) {#startupSplash .sp-main {width:87vw;gap:2vw}}
-@media(max-width:740px) {
-    #startupSplash .sp-main {grid-template-columns:1fr;max-width:390px;gap:2vh}
-    #startupSplash .sp-studio {grid-row:1;width:clamp(112px,28vh,215px)}
-    #startupSplash .sp-word {font-size:clamp(48px,11vw,74px)}
-    #startupSplash .sp-word.is-team-name {font-size:36px}
-    #startupSplash .sp-progress {margin-top:22px}
-    #startupSplash .sp-services {margin-top:14px}
+@media(max-height:720px),(max-width:740px) {
+    #startupSplash .sp-fact {display:none}
+    #startupSplash:not(:has(.sp-slow:empty)) .sp-services {display:none}
+    #startupSplash .sp-col {top:46%}
 }
-@media(max-height:545px) {
-    #startupSplash .sp-progress {margin-top:22px}
-    #startupSplash #startupSubtitle {margin-top:8px;font-size:16px}
-}
-@media(max-height:500px) and (max-width:740px) {#startupSplash .sp-studio {display:none}}
 @media(prefers-reduced-motion:reduce) {#startupSplash {transition:none;transform:none}}
 
 /* ===== Экран блокировки 3.0: две колонки, часы с точками, карточка PIN (шрифты и логотип сайта centrio.me) ===== */

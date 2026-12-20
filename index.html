@@ -83,26 +83,26 @@
                 <span id="startupVersion" class="sp-edition"></span>
             </div>
             <div id="startupSubtitle" data-i18n="startup.subtitle"></div>
-            <div class="sp-services" aria-hidden="true">
-                <span><img src="assets/logomessenger/max.png" alt="">MAX</span>
-                <span><img src="assets/logomessenger/telegram.png" alt="">Telegram</span>
-                <span><img src="assets/logomessenger/whatsapp.png" alt="">WhatsApp</span>
-                <span><img src="assets/logomessenger/vk.png" alt="">VK</span>
-            </div>
             <div class="sp-progress">
+                <div class="sp-bar" role="progressbar" aria-labelledby="startupStageText" aria-valuenow="0">
+                    <div id="startupProgressFill" class="sp-fill"></div>
+                </div>
                 <div class="sp-row">
                     <div id="startupStageText" class="sp-stage"></div>
                     <div id="startupProgressText" class="sp-pct">0%</div>
                 </div>
-                <div class="sp-bar" role="progressbar" aria-labelledby="startupStageText" aria-valuenow="0">
-                    <div id="startupProgressFill" class="sp-fill"></div>
-                </div>
                 <div id="startupHintText" class="sp-hint"></div>
                 <div id="startupSlow" class="sp-slow" role="status"></div>
             </div>
+            <div class="sp-services">
+                <img src="assets/logomessenger/max.png" alt="MAX">
+                <img src="assets/logomessenger/telegram.png" alt="Telegram">
+                <img src="assets/logomessenger/whatsapp.png" alt="WhatsApp">
+                <img src="assets/logomessenger/vk.png" alt="VK">
+            </div>
         </div>
         <div class="sp-studio" aria-hidden="true">
-            <img class="startup-logo" src="assets/centrio-start.png" width="480" height="480" alt="" fetchpriority="high">
+            <img class="startup-logo" src="assets/centrio-start.svg" width="480" height="480" alt="" fetchpriority="high">
         </div>
     </div>
     <div id="startupFact" class="sp-fact"></div>
@@ -1259,9 +1259,10 @@
         <div class="changelog-entry" data-date="2026-12-20" data-hl="messages|Место для чатов|Кнопки в боковой панели подстраиваются под высоту окна;sparkles|Свободная шапка|Навигация и звук переехали в меню;note|Черновики заметок|При сбое сохранения можно повторить попытку">
             <div class="changelog-version">v4.0.0</div>
             <ul class="changelog-list">
+                <li>Добавлено В сплите у каждой страницы появились свои кнопки «Назад», «Вперёд» и «Обновить». В узкой панели они собраны под многоточием. Меню открывается и правым кликом по заголовку, даже если сам документ перехватывает нажатие.</li>
                 <li>Добавлено В «Настройках» → «Все мессенджеры» можно выбрать общий фон и задать свой для Telegram, MAX, WhatsApp, VK и Instagram. Кнопка «Как у всех» вернёт общий фон.</li>
                 <li>Добавлено У фона «В цвет темы» рисунок и оттенки меняются вместе с интерфейсом. Ещё шесть новых фонов включают варианты с логотипами Centrio и MAX. Выбранные ранее фоны сохранятся.</li>
-                <li>Улучшено На новой тёмной заставке крупнее видно название Centrio. По объёмному логотипу при запуске проходит мягкий блик.</li>
+                <li>Улучшено На графитовой заставке при запуске свет проходит по граням объёмного логотипа Centrio. Точка рядом с названием повторяет цвет акцента интерфейса.</li>
                 <li>Исправлено В интерфейсе 4.0 настройка плотности снова меняет размер значков и расстояние между ними. Выбранный мессенджер остаётся на виду и в длинной папке.</li>
                 <li>Исправлено В сплите фон переписки больше не выступает за скруглённый угол чата.</li>
                 <li>Исправлено При загрузке индикатор прогресса больше не идёт назад.</li>
