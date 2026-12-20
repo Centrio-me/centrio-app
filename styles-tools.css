@@ -207,7 +207,8 @@
     color: #f8f8ff;
     font-family: 'Geist', 'Golos Text', system-ui, sans-serif;
     background:
-        radial-gradient(ellipse 42% 60% at 75% 48%, #5849c64d, transparent),
+        radial-gradient(ellipse 32% 46% at 70% 42%, #7742e252, transparent),
+        radial-gradient(ellipse 29% 42% at 83% 56%, #4f74ff4d, transparent),
         radial-gradient(ellipse 36% 50% at 88% 73%, #465dee25, transparent),
         radial-gradient(ellipse 48% 65% at 0% 12%, #40317826, transparent),
         #101115;
@@ -264,6 +265,7 @@
 #startupSplash .sp-send {transform:translate(-18px,-8px) rotate(10deg);filter:drop-shadow(0 10px 12px #08071840)}
 #startupSplash .sp-window,#startupSplash .sp-bubble,#startupSplash .sp-note,#startupSplash .sp-send {transform-origin:center}
 #startupSplash .sp-note,#startupSplash .sp-send {transform-box:fill-box}
+#startupSplash .sp-typing {fill:#c7c0ee}
 #startupSplash .sp-fact {
     position:absolute;
     inset:auto 8vw 6vh;
@@ -307,6 +309,20 @@
 @media(prefers-reduced-motion:reduce) {
     #startupSplash {transition:none;transform:none}
 }
+@media(prefers-reduced-motion:no-preference) {
+    #startupSplash .sp-incoming {animation:spMessage .26s .07s ease-out both}
+    #startupSplash .sp-reply {animation:spMessage .25s .24s ease-out both}
+    #startupSplash .sp-typing {animation:spMessage .23s .43s ease-out both}
+    #startupSplash .sp-typing circle {animation:spDot 1.2s ease-in-out infinite}
+    #startupSplash .sp-typing circle:nth-of-type(2) {animation-delay:.14s}
+    #startupSplash .sp-typing circle:nth-of-type(3) {animation-delay:.28s}
+    #startupSplash .sp-checks path {stroke-dasharray:15;animation:spCheck .24s .32s ease-out backwards}
+    #startupSplash .sp-checks path + path {animation-delay:.49s}
+    #startupSplash .sp-orbits {animation:spTip .55s ease-out both}
+}
+@keyframes spMessage {from{opacity:0;transform:translateY(10px)}}
+@keyframes spDot {0%,45%,100%{opacity:.55}20%{opacity:1;transform:translateY(-2px)}}
+@keyframes spCheck {from{stroke-dashoffset:15}}
 
 /* ===== Экран блокировки 3.0: две колонки, часы с точками, карточка PIN (шрифты и логотип сайта centrio.me) ===== */
 #lockScreen { font-family: 'Geist', 'Golos Text', system-ui, sans-serif; }

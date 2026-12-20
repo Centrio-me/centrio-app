@@ -37,7 +37,7 @@ app.whenReady()
         window.testLaunch = function(lang) {
             setCurrentLanguage(lang)
             const el = (id)=> document.getElementById(id)
-            el('startupVersion').textContent='4.0 BETA 1'
+            el('startupVersion').textContent=${JSON.stringify(require('../../package.json').version.replace(/^(\d+\.\d+)\.\d+(?:-beta\.(\d+))?$/, (_, v, n) => (n ? v + ' BETA ' + n : v)))}
             el('startupSubtitle').textContent=tGet('startup.subtitle')
             el('startupStageText').textContent=tGet('startup.data.label')
             el('startupHintText').textContent=tGet('startup.data.hint')
@@ -56,6 +56,15 @@ app.whenReady()
             external: ['electron']
         }).outputFiles[0].text
         await web.executeJavaScript(setup)
+        const services = await web.executeJavaScript(
+            `[...new Set(Array.from(document.querySelectorAll('.sp-studio image'), e=>e.getAttribute('href')).filter(p=>p.includes('/logomessenger/')))]`
+        )
+        assert.equal(services.length, 4)
+        for (const name of ['max', 'whatsapp', 'telegram', 'vk']) {
+            const icon = 'assets/logomessenger/' + name + '.png'
+            assert.ok(services.includes(icon) && fs.existsSync(path.join(root, icon)), name)
+        }
+        assert.equal(await web.executeJavaScript("document.querySelector('.sp-studio text').textContent"), 'MAX')
         const shots = process.env.STUDIO_SHOTS
         if (shots) fs.mkdirSync(shots, { recursive: true })
         for (const [w, h, lang] of [
@@ -92,12 +101,18 @@ app.whenReady()
             assert.ok(ok, [w, h, lang].join(' '))
         }
         await web.executeJavaScript("document.querySelector('#startupSplash').classList.add('hidden')")
-        await new Promise((resolve) => setTimeout(resolve, 510))
-        assert.ok(
-            await web.executeJavaScript(
-                "document.querySelector('#startupSplash').getAnimations({subtree:true}).length===0 && getComputedStyle(document.querySelector('#startupSplash')).visibility==='hidden'"
-            )
-        )
+        // Hidden windows may paint at 1 fps. Await the actual end of the fade
+        // and reject any animation that would survive behind the workspace.
+        const end = await web.executeJavaScript(`(async () => {
+            const splash = document.querySelector('#startupSplash')
+            const running = () => splash.getAnimations({subtree:true})
+            await Promise.race([
+                Promise.allSettled(running().map(a=>a.finished)),
+                new Promise(resolve=>setTimeout(resolve,3000))
+            ])
+            return [getComputedStyle(splash).visibility, ...running().map(a => a.animationName || a.transitionProperty)]
+        })()`)
+        assert.deepEqual(end, ['hidden'])
         win.destroy()
         console.log('Splash OK at 8 sizes across 7 languages')
     })
