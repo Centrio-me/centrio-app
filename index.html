@@ -66,6 +66,7 @@
     <link rel="stylesheet" href="./styles-studio-frame.css">
     <link rel="stylesheet" href="./styles-studio-titlebar.css">
     <link rel="stylesheet" href="./styles-studio-rail.css">
+    <link rel="stylesheet" href="./styles-brand-surface.css">
 </head>
 <body>
 
@@ -78,11 +79,16 @@
     <div class="sp-main">
         <div class="sp-col">
             <div class="sp-brand">
-                <img src="assets/logo.png" alt="" class="sp-logo" width="56" height="56">
                 <div class="sp-word">Centrio<span class="brand-period"></span></div>
                 <span id="startupVersion" class="sp-edition"></span>
             </div>
             <div id="startupSubtitle" data-i18n="startup.subtitle"></div>
+            <div class="sp-services" aria-hidden="true">
+                <span><img src="assets/logomessenger/max.png" alt="">MAX</span>
+                <span><img src="assets/logomessenger/telegram.png" alt="">Telegram</span>
+                <span><img src="assets/logomessenger/whatsapp.png" alt="">WhatsApp</span>
+                <span><img src="assets/logomessenger/vk.png" alt="">VK</span>
+            </div>
             <div class="sp-progress">
                 <div class="sp-row">
                     <div id="startupStageText" class="sp-stage"></div>
@@ -96,77 +102,7 @@
             </div>
         </div>
         <div class="sp-studio" aria-hidden="true">
-            <svg viewBox="0 0 480 388" fill="none" xmlns="http://www.w3.org/2000/svg">
-                <defs>
-                    <linearGradient id="spWindow" x1="0" x2="1" y1="0" y2="1">
-                        <stop stop-color="#343450"/><stop offset="1" stop-color="#171825"/>
-                    </linearGradient>
-                    <linearGradient id="spPurple" x1="0" x2="1" y1="0" y2="1">
-                        <stop stop-color="#a594ff"/><stop offset=".95" stop-color="#6248df"/>
-                    </linearGradient>
-                    <linearGradient id="spPaper" x1="0" x2="1" y1="0" y2="1">
-                        <stop stop-color="#fcfaff"/><stop offset="1" stop-color="#dedafd"/>
-                    </linearGradient>
-                </defs>
-                <g class="sp-orbits" stroke-linecap="round">
-                    <ellipse cx="241" cy="197" rx="283" ry="152" transform="rotate(-26 241 197)" stroke="#ae96ff" stroke-opacity=".23"/>
-                    <ellipse cx="241" cy="197" rx="298" ry="161" transform="rotate(-26 241 197)" stroke="#ae96ff" stroke-opacity=".09"/>
-                    <path d="M22 76v22M11 87h22m427 18v12m-6-6h12M98 359v18m-9-9h18" stroke-width="2.4" stroke="#bcaeff"/>
-                    <circle cx="179" cy="19" r="3" fill="#c0acff"/>
-                    <circle cx="421" cy="367" r="4" fill="#9c8bff"/>
-                </g>
-                <g class="sp-window">
-                    <rect x="44" y="46" width="384" height="296" rx="28" fill="url(#spWindow)" stroke="#8582c5"/>
-                    <path d="M97 47V341" stroke="#52526d"/>
-                    <image href="assets/logo.png" x="59" y="66" width="24" height="24"/>
-                    <rect x="52" y="102" width="38" height="38" rx="12" fill="#a896ff" opacity=".2"/>
-                    <path d="M44 114v14" stroke="#b69aff" stroke-width="3" stroke-linecap="round"/>
-                    <image href="assets/logomessenger/max.png" x="58" y="108" width="26" height="26"/>
-                    <image href="assets/logomessenger/telegram.png" x="58" y="149" width="26" height="26"/>
-                    <image href="assets/logomessenger/whatsapp.png" x="58" y="190" width="26" height="26"/>
-                    <image href="assets/logomessenger/vk.png" x="58" y="231" width="26" height="26"/>
-                    <path d="M65 282h12m-6-6v12" stroke="#a9a9c8" stroke-linecap="round" stroke-width="2"/>
-                    <g fill="#ababcf"><circle cx="64" cy="315" r="1.8"/><circle cx="71" cy="315" r="1.8"/><circle cx="78" cy="315" r="1.8"/></g>
-                    <rect x="111" y="62" width="301" height="264" rx="17" fill="#151626"/>
-                    <image href="assets/logomessenger/max.png" x="127" y="73" width="34" height="34"/>
-                    <text x="171" y="97" fill="#faf8ff" font-family="Geist, sans-serif" font-size="21" font-weight="700">MAX</text>
-                    <circle cx="231" cy="90" r="4" fill="#64dbb2"/>
-                    <path d="M114 116h297" stroke="#323246"/>
-                    <path d="M361 88h13m-13 6h13m11-10h13v13h-13z" stroke="#797896" stroke-width="2" stroke-linecap="round"/>
-                    <rect x="128" y="285" width="264" height="28" rx="14" fill="#27273e"/>
-                    <path d="M140 299h10m-5-5v10" stroke="#9696ad" stroke-width="2" stroke-linecap="round"/>
-                </g>
-                <g class="sp-bubble">
-                    <g class="sp-incoming">
-                    <path d="M131 144q0-12 12-12h139q12 0 12 12v27q0 12-12 12H145l-14 7z" fill="#363650"/>
-                    <path d="M148 152h125m-125 12h74" stroke="#afafcc" stroke-width="5" stroke-linecap="round"/>
-                    </g>
-                    <g class="sp-reply">
-                    <path d="M179 210q0-12 12-12h142q12 0 12 12v42l-12-5H191q-12 0-12-12z" fill="url(#spPurple)"/>
-                    <path d="M195 216h86m-86 12h57" stroke="#e4dcff" stroke-width="5" stroke-linecap="round"/>
-                    <path d="M276 234l4 4 9-10m-3 7l3 3 9-10" stroke="#ebe6ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-                    </g>
-                    <g class="sp-typing">
-                        <rect x="129" y="255" width="54" height="21" rx="10.5" fill="#363650"/>
-                        <circle cx="146" cy="265" r="2.8"/><circle cx="156" cy="265" r="2.8"/><circle cx="166" cy="265" r="2.8"/>
-                    </g>
-                </g>
-                <g class="sp-note">
-                    <rect x="316" y="172" width="146" height="170" rx="21" fill="url(#spPaper)" stroke="#fff"/>
-                    <path d="M339 202h55" stroke="#312c56" stroke-width="8" stroke-linecap="round"/>
-                    <path d="M364 234h72m-72 31h58m-58 31h66" stroke="#9590bd" stroke-width="6" stroke-linecap="round"/>
-                    <g fill="#7455dc"><circle cx="345" cy="234" r="10"/><circle cx="345" cy="265" r="10"/></g>
-                    <g class="sp-checks" stroke="white" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M341 234l3 3 5-6"/><path d="M341 265l3 3 5-6"/>
-                    </g>
-                    <circle cx="345" cy="296" r="9" stroke="#aeaacd" stroke-width="2"/>
-                </g>
-                <g class="sp-send">
-                    <rect x="356" y="18" width="72" height="72" rx="22" fill="url(#spPurple)" stroke="#bcafff"/>
-                    <path d="M372 53l40-19-9 40-12-13-7 6 1-10z" fill="white"/>
-                    <path d="M385 57l17-12-11 16" fill="#bbaefb"/>
-                </g>
-            </svg>
+            <img class="startup-logo" src="assets/centrio-start.png" width="480" height="480" alt="" fetchpriority="high">
         </div>
     </div>
     <div id="startupFact" class="sp-fact"></div>
@@ -1323,6 +1259,12 @@
         <div class="changelog-entry" data-date="2026-12-20" data-hl="messages|Место для чатов|Кнопки в боковой панели подстраиваются под высоту окна;sparkles|Свободная шапка|Навигация и звук переехали в меню;note|Черновики заметок|При сбое сохранения можно повторить попытку">
             <div class="changelog-version">v4.0.0</div>
             <ul class="changelog-list">
+                <li>Добавлено В «Настройках» → «Все мессенджеры» можно выбрать общий фон и задать свой для Telegram, MAX, WhatsApp, VK и Instagram. Кнопка «Как у всех» вернёт общий фон.</li>
+                <li>Добавлено У фона «В цвет темы» рисунок и оттенки меняются вместе с интерфейсом. Ещё шесть новых фонов включают варианты с логотипами Centrio и MAX. Выбранные ранее фоны сохранятся.</li>
+                <li>Улучшено На новой тёмной заставке крупнее видно название Centrio. По объёмному логотипу при запуске проходит мягкий блик.</li>
+                <li>Исправлено В интерфейсе 4.0 настройка плотности снова меняет размер значков и расстояние между ними. Выбранный мессенджер остаётся на виду и в длинной папке.</li>
+                <li>Исправлено В сплите фон переписки больше не выступает за скруглённый угол чата.</li>
+                <li>Исправлено При загрузке индикатор прогресса больше не идёт назад.</li>
                 <li>Улучшено Вернули папки слева в режиме «Все мессенджеры». Если удобнее держать их сверху, выберите «Настройки» → «Все мессенджеры» → «Расположение папок».</li>
                 <li>Исправлено Centrio дольше ждёт подтверждения доступа к VPN. Если список в подписке отличается от проверенного на сервере, приложение проверит соединение с вашего компьютера.</li>
                 <li>Исправлено Если выбранный сервер не отвечает, Centrio пробует вернуться к предыдущему подключению.</li>

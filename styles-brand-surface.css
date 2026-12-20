@@ -1,0 +1,30 @@
+/* Adaptive chat wallpaper, shared with the gallery preview. */
+:root {
+    --brand-ground: var(--fx-ground,var(--st-bg,var(--bg-primary,#101115)));
+    --brand-ink: var(--text-primary,#f5f5fc);
+    --brand-muted: color-mix(in srgb,var(--brand-ink) 70%,var(--brand-ground));
+    --brand-key: var(--accent,#7867ee);
+    --brand-wash: radial-gradient(ellipse at 68% 48%,color-mix(in srgb,var(--brand-key) 14%,transparent),transparent 62%),
+                  linear-gradient(145deg,color-mix(in srgb,var(--brand-key) 6%,transparent),transparent 60%);
+    --brand-pattern: url('./assets/chat-backgrounds/marks.svg');
+}
+:root[data-theme=dock], :root[data-fx=aurora] {
+    --brand-wash: radial-gradient(ellipse 66% 75% at 24% -5%,#39d8b54d,transparent),
+                  radial-gradient(ellipse 54% 74% at 78% 6%,color-mix(in srgb,var(--brand-key) 40%,transparent),transparent),
+                  radial-gradient(ellipse at 60% 113%,#277ae84a,transparent 58%);
+}
+.aic[data-bg=theme], .aib-swatch[data-bg=theme] {
+    isolation:isolate;
+    background:var(--brand-wash),var(--brand-ground);
+}
+.aic[data-bg=theme]::before, .aib-swatch[data-bg=theme]::before {
+    content:'';pointer-events:none;position:absolute;inset:0;z-index:-1;
+    background:var(--brand-ink);opacity:.064;
+    mask:var(--brand-pattern) center / 260px 234px repeat;
+}
+.aib-swatch[data-bg=theme]::before {mask-size:100px 90px;opacity:.24}
+@container wallpapers (width >= 350px) {
+    .aib-settings .aib-swatch[data-bg=theme] {grid-column:span 2}
+}
+.aib-menu .aib-swatch[data-bg=theme] .aib-name {font-size:10px;white-space:normal;line-height:1.04}
+html[data-theme=light] .aic[data-bg=theme] :is(.aic-day > span,.aic-loading) {background:#ffffffba;color:#363449;text-shadow:none}

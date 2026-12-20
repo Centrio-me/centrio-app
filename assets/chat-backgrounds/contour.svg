@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 880" fill="none">
+  <defs>
+    <linearGradient id="ink" x2=".6" y2="1"><stop stop-color="#1b2029"/><stop offset=".48" stop-color="#101217"/><stop offset="1" stop-color="#303844"/></linearGradient>
+    <linearGradient id="line" x2="1" y2=".3"><stop stop-color="#748297"/><stop offset=".48" stop-color="#33383f"/><stop offset="1" stop-color="#9195a6"/></linearGradient>
+    <path id="wave" d="M-18 280C340 -213 313 662 552 255S990 108 1050 126"/>
+    <g id="thread">
+      <use href="#wave"/><use href="#wave" y="13"/><use href="#wave" y="26"/><use href="#wave" y="39"/><use href="#wave" y="52"/>
+      <use href="#wave" y="65"/><use href="#wave" y="78"/><use href="#wave" y="91"/><use href="#wave" y="104"/>
+    </g>
+  </defs>
+  <path fill="url(#ink)" d="M0 0H800V880H0Z"/>
+  <g transform="translate(-145 -60) rotate(-23 400 440)" stroke="url(#line)" opacity=".4">
+    <use href="#thread" y="-114"/><use href="#thread"/><use href="#thread" y="117"/><use href="#thread" y="234"/>
+    <use href="#thread" y="351"/><use href="#thread" y="468"/><use href="#thread" y="585"/><use href="#thread" y="702"/>
+  </g>
+</svg>

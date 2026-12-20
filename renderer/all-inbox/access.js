@@ -3,6 +3,7 @@
 // on/off setting, draws that setting (Settings → Все мессенджеры) and the «α» note in the list's header, whose link opens
 // a new support topic in the account window.
 const { accessOf, isEnabledIn, folderPositionIn } = require('./access-rules')
+const { createBackgroundSettings } = require('./chat-backgrounds')
 
 const STORE_KEY = 'allInbox'
 // the plan can change under a running app (end of a trial, a payment): checked again this often
@@ -114,6 +115,7 @@ function createAllInboxAccess({ store, tGet, hasEffectivePro, showUpgradeModal }
         afToggle.append(afInput, el('span', 'toggle-slider'))
         afRow.append(afLabel, afToggle)
         group.append(afRow)
+        if (pro()) group.append(createBackgroundSettings(t))
 
         // feedback: the same new support topic as the «α» note of the list
         const fbRow = el('div', 'settings-row')

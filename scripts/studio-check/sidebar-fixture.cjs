@@ -15,6 +15,26 @@ app.commandLine.appendSwitch('user-data-dir', root)
 app.commandLine.appendSwitch('host-resolver-rules', 'MAP * ~NOTFOUND, EXCLUDE 127.0.0.1')
 app.commandLine.appendSwitch('no-proxy-server')
 app.commandLine.appendSwitch('disable-background-networking')
+// Optional fixture-only renderer. Never replace the application's bundle while testing a worktree.
+if (process.env.CENTRIO_SIDEBAR_SOURCE === '1') {
+    const { pathToFileURL } = require('node:url')
+    const { PATHS } = require('../../main/config/constants')
+    const outfile = path.join(root, 'bundle.js')
+    require('esbuild').buildSync({
+        entryPoints: [path.join(PATHS.ROOT_DIR, 'renderer/index.js')],
+        bundle: true,
+        outfile,
+        platform: 'browser',
+        format: 'iife',
+        target: ['chrome120'],
+        external: ['electron', ...require('node:module').builtinModules]
+    })
+    const html = fs.readFileSync(PATHS.INDEX_HTML, 'utf8')
+        .replace('<head>', '<head><base href="' + pathToFileURL(PATHS.ROOT_DIR + path.sep).href + '">')
+        .replace('src="./bundle.js"', 'src="' + pathToFileURL(outfile).href + '"')
+    PATHS.INDEX_HTML = path.join(root, 'index.html')
+    fs.writeFileSync(PATHS.INDEX_HTML, html)
+}
 const pkg = require('../../package.json')
 app.setVersion(pkg.version)
 pkg.centrioPreview = true
@@ -23,13 +43,14 @@ const store = require('../../main/services/store')
 const url = new URL(process.env.CENTRIO_DESKTOP_URL)
 if (url.hostname !== '127.0.0.1') throw Error('Expected local server')
 const names = ['Telegram', 'MAX', 'WhatsApp', 'VK', 'Gmail', 'Discord', 'Slack', 'Teams', 'Telegram']
+if (process.env.CENTRIO_SIDEBAR_LONG_FOLDER === '1') names.push(...names.slice(0, 8), 'MAX', 'Telegram')
 const messengers = names.map((name, i) => ({
     id: 'rail-' + i,
     name: i === 8 ? 'Личный Telegram' : name,
     url: url.origin + '/' + i,
     partition: 'persist:rail-' + i,
     icon: 'assets/logomessenger/' + name.toLowerCase() + '.png',
-    folderId: i === 8 ? 'personal' : null,
+    folderId: i >= 8 ? 'personal' : null,
     workspaceId: i < 4 ? 'work' : null
 }))
 store.set({

@@ -116,6 +116,7 @@ function computeRowLayout (layout, rowPct, sidePct, colA = DEFAULT_COL_A, colB =
 
 function createSplitApi ({
     state,
+    canApplyPreset,
     tabsContent,
     contentArea,
     store,
@@ -1474,6 +1475,8 @@ function createSplitApi ({
     function applyPreset (id) {
         const preset = getPresets().find(p => p.id === id)
         if (!preset || !Array.isArray(preset.memberIds)) return false
+        // Search, keyboard shortcuts and window actions can bypass the split menu.
+        if (!canApplyPreset?.()) return false
         let { memberIds, zoneIds } = preset
         const available = state.activeMessengers.filter(m => tools.canUse(m.id))
         // A tools-only split stores a hidden webview in slot zero. Rebind it locally

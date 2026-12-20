@@ -1,12 +1,21 @@
 'use strict'
-// «Все мессенджеры»: backgrounds of the conversation window, like the chat wallpapers of messengers. One choice for
-// all chats, kept on this computer. The pictures themselves live in styles-all-inbox.css ([data-bg="…"]).
 
+// Keep the original key as the shared choice. Overrides follow the adapter,
+// so renaming an account or adding a second Telegram does not lose its style.
 const BG_KEY = 'centrio-all-inbox-bg'
-const DEFAULT_BG = 'telegram'
-
-// the small-doodle wallpapers of Telegram and WhatsApp in spirit, then Centrio's own
+const DEFAULT_BG = 'theme'
+const CHANGED = 'centrio-inbox-background'
+const SERVICES = new Map([
+    ['telegram', 'Telegram'], ['max', 'MAX'], ['whatsapp', 'WhatsApp'], ['vk', 'VK'], ['instagram', 'Instagram']
+])
 const BACKGROUNDS = [
+    { id: 'theme', name: 'В цвет темы' },
+    { id: 'centrio', name: 'Centrio' },
+    { id: 'max', name: 'MAX' },
+    { id: 'boreal', name: 'Полюс' },
+    { id: 'dunes', name: 'Дюны' },
+    { id: 'porcelain', name: 'Фарфор' },
+    { id: 'contour', name: 'Рельеф' },
     { id: 'plain', name: 'Без фона' },
     { id: 'telegram', name: 'Изумруд' },
     { id: 'telegram-light', name: 'Весна' },
@@ -20,63 +29,143 @@ const BACKGROUNDS = [
     { id: 'graphite', name: 'Графит' },
     { id: 'paper', name: 'Бумага' }
 ]
+const ids = new Set(BACKGROUNDS.map(bg => bg.id))
+const key = service => service ? BG_KEY + ':' + service : BG_KEY
+const pickBackground = saved => ids.has(saved) ? saved : DEFAULT_BG
 
-/** A saved choice that is still on the list, or the default one. */
-function pickBackground(saved) {
-    return BACKGROUNDS.some((b) => b.id === saved) ? saved : DEFAULT_BG
+function choice(service) {
+    if (service && !SERVICES.has(service)) return null
+    try {
+        const saved = localStorage.getItem(key(service))
+        return ids.has(saved) ? saved : null
+    } catch { return null }
 }
 
-function readBackground() {
-    try { return pickBackground(localStorage.getItem(BG_KEY)) } catch { return DEFAULT_BG }
+function readBackground(service) {
+    return choice(service) || choice('') || DEFAULT_BG
 }
 
-function saveBackground(id) {
-    try { localStorage.setItem(BG_KEY, pickBackground(id)) } catch {}
+function saveBackground(id, service = '') {
+    if (service && !SERVICES.has(service)) return false
+    if (!ids.has(id) && !(service && id === null)) return false
+    try {
+        if (id === null) localStorage.removeItem(key(service))
+        else localStorage.setItem(key(service), id)
+    } catch { return false }
+    if (typeof document !== 'undefined') document.dispatchEvent(new CustomEvent(CHANGED))
+    return true
 }
 
-/**
- * The small «Фон» menu of the conversation header.
- * @param {{ current: string, onChoose: (id: string) => void }} deps
- */
-function createBackgroundMenu({ current, onChoose }) {
-    const menu = document.createElement('div')
-    menu.className = 'aib-menu'
-    menu.hidden = true
-    menu.setAttribute('role', 'menu')
-    const title = document.createElement('div')
-    title.className = 'aib-title'
-    title.textContent = 'Фон чата'
-    const grid = document.createElement('div')
-    grid.className = 'aib-grid'
-    for (const bg of BACKGROUNDS) {
-        const b = document.createElement('button')
-        b.type = 'button'
-        b.className = 'aib-swatch'
-        b.dataset.bg = bg.id
-        b.setAttribute('role', 'menuitemradio')
-        const name = document.createElement('span')
-        name.className = 'aib-name'
-        name.textContent = bg.name
-        b.append(name)
-        b.addEventListener('click', () => { mark(bg.id); onChoose(bg.id) })
+function element(tag, cls, text) {
+    const node = document.createElement(tag)
+    node.className = cls
+    if (text) node.textContent = text
+    if (tag === 'button') node.type = 'button'
+    return node
+}
+
+// Both the in-chat menu and Settings use the same choices and live previews.
+function createPicker(t, onChoose) {
+    const grid = element('div', 'aib-grid')
+    const reset = element('button', 'aib-inherit', t('bgInherit', 'Как у всех'))
+    const error = element('span', 'aib-error')
+    error.setAttribute('role', 'status')
+    let service = ''
+    const options = BACKGROUNDS.map(({ id, name }) => {
+        const b = element('button', 'aib-swatch')
+        b.dataset.bg = id
+        const label = id === 'max' || id === 'centrio' ? name : t('bgNames.' + id, name)
+        b.title = label
+        b.append(element('span', 'aib-name', label))
+        b.addEventListener('click', () => select(id))
         grid.append(b)
+        return b
+    })
+    reset.addEventListener('click', () => select(null))
+    function select(id) {
+        if (!saveBackground(id, service)) {
+            error.textContent = t('bgError', 'Не удалось сохранить фон')
+            return
+        }
+        render(service)
+        onChoose()
     }
-    menu.append(title, grid)
-
-    function mark(id) {
-        grid.querySelectorAll('.aib-swatch').forEach((b) => {
-            const on = b.dataset.bg === id
+    function render(scope) {
+        service = SERVICES.has(scope) ? scope : ''
+        const active = readBackground(service)
+        const inherited = service && !choice(service)
+        reset.hidden = !service
+        reset.setAttribute('aria-pressed', String(Boolean(inherited)))
+        reset.disabled = Boolean(inherited)
+        for (const b of options) {
+            const on = active === b.dataset.bg
             b.classList.toggle('is-on', on)
-            b.setAttribute('aria-checked', String(on))
-        })
+            b.setAttribute('aria-pressed', String(on))
+        }
+        error.textContent = ''
     }
-    mark(current)
+    return { grid, reset, render, error }
+}
 
+function createBackgroundSettings(t) {
+    const panel = element('div', 'aib-settings')
+    const header = element('div', 'aib-heading')
+    const title = element('span', 'settings-label')
+    const tabs = element('div', 'aib-services')
+    tabs.setAttribute('role', 'group')
+    tabs.setAttribute('aria-label', t('bgTitle', 'Фон чата'))
+    let scope = ''
+    const picker = createPicker(t, refresh)
+    function refresh() {
+        title.textContent = t('bgTitle', 'Фон чата') + (scope ? ' · ' + SERVICES.get(scope) : '')
+        for (const b of tabs.children) {
+            b.setAttribute('aria-pressed', String(scope === b.dataset.service))
+            b.classList.toggle('has-choice', !!b.dataset.service && !!choice(b.dataset.service))
+        }
+        picker.render(scope)
+    }
+    for (const [service, name] of [['', t('bgAll', 'Общий фон')], ...SERVICES]) {
+        const b = element('button', 'aib-service', service ? '' : name)
+        b.dataset.service = service
+        b.title = name
+        b.setAttribute('aria-label', name)
+        if (service) {
+            const icon = element('img', 'aib-icon')
+            icon.alt = ''
+            icon.src = 'assets/logomessenger/' + service + '.png'
+            b.append(icon)
+        }
+        b.addEventListener('click', () => { scope = service; refresh() })
+        tabs.append(b)
+    }
+    header.append(title, picker.reset, tabs)
+    panel.append(header, picker.grid, picker.error)
+    refresh()
+    return panel
+}
+
+function createBackgroundMenu(t, onChoose) {
+    const el = element('div', 'aib-menu')
+    el.hidden = true
+    el.setAttribute('role', 'group')
+    const header = element('div', 'aib-heading')
+    const title = element('div', 'aib-title')
+    const picker = createPicker(t, onChoose)
+    header.append(title, picker.reset)
+    el.append(header, picker.grid, picker.error)
     return {
-        el: menu,
-        toggle(force) { menu.hidden = typeof force === 'boolean' ? !force : !menu.hidden; return !menu.hidden },
-        isOpen: () => !menu.hidden
+        el,
+        render(service) {
+            title.textContent = SERVICES.get(service) || t('bgAll', 'Общий фон')
+            el.setAttribute('aria-label', t('bgTitle', 'Фон чата') + ' · ' + title.textContent)
+            picker.render(service)
+        },
+        toggle(force) { el.hidden = typeof force === 'boolean' ? !force : !el.hidden; return !el.hidden },
+        isOpen: () => !el.hidden
     }
 }
 
-module.exports = { BACKGROUNDS, DEFAULT_BG, pickBackground, readBackground, saveBackground, createBackgroundMenu }
+module.exports = {
+    CHANGED, BG_KEY, BACKGROUNDS, DEFAULT_BG, pickBackground, readBackground, saveBackground,
+    createBackgroundMenu, createBackgroundSettings
+}

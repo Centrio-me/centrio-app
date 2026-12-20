@@ -11,7 +11,8 @@ const { sharedDrafts } = require('./drafts')
 const { firstUnreadId } = require('./first-unread')
 const { createComposer } = require('./composer')
 const { contactPhoto } = require('./contact-photo')
-const { readBackground, saveBackground, createBackgroundMenu } = require('./chat-backgrounds')
+const { readBackground, createBackgroundMenu, CHANGED, BG_KEY } = require('./chat-backgrounds')
+const { tGet } = require('../i18n')
 const { createLightbox, galleryOf } = require('./lightbox')
 const { pictureFileMime } = require('./picture-file')
 const { createFloatingDay } = require('./floating-day')
@@ -228,14 +229,38 @@ function createChatView({ onReloadTab = null, onNewest = () => {}, onDismissPend
     let lastRows = []
 
     const bgButton = q('.aic-bg')
-    const bgMenu = createBackgroundMenu({
-        current: root.dataset.bg,
-        onChoose: (id) => { root.dataset.bg = id; saveBackground(id) }
+    const bgText = key => tGet('v380.allInbox.' + key)
+    const bgMenu = createBackgroundMenu(bgText, () => toggleBackgrounds(false))
+    function syncBackground() {
+        const service = openingFor.service
+        root.dataset.bg = readBackground(service)
+        bgMenu.render(service)
+        bgButton.title = bgText('bgTitle')
+        bgButton.setAttribute('aria-label', bgButton.title)
+    }
+    function toggleBackgrounds(force) {
+        const open = bgMenu.toggle(force)
+        bgButton.classList.toggle('is-on', open)
+        bgButton.setAttribute('aria-expanded', String(open))
+        if (open) {
+            const available = root.getBoundingClientRect().bottom - bgMenu.el.getBoundingClientRect().top - 8
+            bgMenu.el.style.maxHeight = Math.max(0, Math.min(available, 418)) + 'px'
+        }
+    }
+    document.addEventListener(CHANGED, syncBackground)
+    window.addEventListener('storage', e => {
+        if (!e.key || e.key === BG_KEY || e.key === BG_KEY + ':' + openingFor.service) syncBackground()
     })
     q('.aic-head').append(bgMenu.el)
-    bgButton.addEventListener('click', () => bgButton.classList.toggle('is-on', bgMenu.toggle()))
+    bgButton.addEventListener('click', () => toggleBackgrounds())
     document.addEventListener('mousedown', (e) => {
-        if (bgMenu.isOpen() && !bgMenu.el.contains(e.target) && !bgButton.contains(e.target)) { bgMenu.toggle(false); bgButton.classList.remove('is-on') }
+        if (bgMenu.isOpen() && !bgMenu.el.contains(e.target) && !bgButton.contains(e.target)) toggleBackgrounds(false)
+    })
+    document.addEventListener('keydown', (e) => {
+        if (e.key !== 'Escape' || !bgMenu.isOpen()) return
+        e.preventDefault()
+        toggleBackgrounds(false)
+        bgButton.focus()
     })
 
     q('.aic-open').addEventListener('click', onOpenInTab)
@@ -686,6 +711,8 @@ function createChatView({ onReloadTab = null, onNewest = () => {}, onDismissPend
         show(chat, service = '') {
             root.hidden = false
             openingFor = { chat, service }
+            toggleBackgrounds(false)
+            syncBackground()
             // the split's own layer (zone placeholders, handles) lies over the page above everything; while our
             // window is open it steps aside, or in three columns the window can't be clicked (3.8.3)
             document.body.classList.add('all-inbox-chat-open')
@@ -849,7 +876,7 @@ function createChatView({ onReloadTab = null, onNewest = () => {}, onDismissPend
         prefill: (p) => composer.prefill(p && p.text, p && p.files),
         // a pressed reaction: only that message's reactions change, at once
         showReactions(id, items) { return patchReactions(list, id, items) },
-        hide() { player.reset(); round.stop(); videoToken++; closeZoom(); closeMenu(); closeInfo(); askBox.hidden = true; bgMenu.toggle(false); root.hidden = true; document.body.classList.remove('all-inbox-chat-open') },
+        hide() { player.reset(); round.stop(); videoToken++; closeZoom(); closeMenu(); closeInfo(); askBox.hidden = true; toggleBackgrounds(false); root.hidden = true; document.body.classList.remove('all-inbox-chat-open') },
         setTopics,
         isShown: () => !root.hidden,
         // the person really sees the newest messages: our window on screen, Centrio in focus, the conversation at its end

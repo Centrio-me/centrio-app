@@ -19,6 +19,23 @@ html[data-studio] .content-area.split-active .tabs-content webview.st-web {
     overflow: hidden;
 }
 
+/* A conversation is composited separately from its header and the native guest.
+   Keep both layers within the same curve, even while the split is being resized. */
+html[data-studio] .split-tool[data-tool=inbox] {
+    clip-path:inset(0 round calc(var(--pane-r) + 4px));
+    background-clip:padding-box;
+}
+html[data-studio]:not([data-fx]) .aic-head {backdrop-filter:none}
+html[data-studio] .content-area > .aic {
+    clip-path:inset(0 round var(--pane-r));
+    border-radius:var(--pane-r)
+}
+@container split-pane (width >= 720px) {
+    html[data-studio] .split-tool-body > .aic:not([hidden]) {
+        clip-path:inset(0 round 0 var(--pane-r) var(--pane-r) 0);
+    }
+}
+
 /* This drop target is only needed while a service or folder is being moved. */
 html[data-studio] #messengerList:not(:has(.dragging)) > .sidebar-root-drop-zone:not(.active),
 html[data-studio] #activityBar #messengerList:not(:has(> :not(.sidebar-root-drop-zone))) {

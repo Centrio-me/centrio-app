@@ -82,6 +82,17 @@ const { bindLockUi } = require('./renderer/lock-bind')
 const { bindCloudUi } = require('./renderer/cloud-bind')
 const { bindOnboardingScreen } = require('./renderer/onboarding-auth')
 if (localStorage.getItem('centrio.ui.generation') !== 'classic') document.documentElement.dataset.studio = '4'
+// Resolve time-dependent colours again, even if the last session ended in daylight.
+try {
+    const savedTheme = localStorage.getItem('centrio.start.palette')
+    if (savedTheme) {
+        const { palette, fx, phase } = require('./shared/theme-fx').windowLook(savedTheme, new Date().getHours())
+        const root = document.documentElement.dataset
+        root.theme = palette
+        if (fx) root.fx = fx
+        if (phase) root.tod = phase
+    }
+} catch { /* use the default palette */ }
 window.electronAPI?.getAppVersion?.().then(version => {
     const badge = document.getElementById('startupVersion')
     const release = /^(\d+\.\d+)\.\d+(?:-(beta|preview)\.(\d+))?$/i.exec(version)
@@ -450,9 +461,11 @@ function setStartupStage(stageKey) {
     if (hintText) hintText.textContent = stage.hint
 }
 
+let startupPercent = 0
 function setStartupProgress(value) {
     const { progressFill, progressText } = getStartupUi()
-    const safeValue = Math.max(0, Math.min(100, Math.round(value)))
+    if (Number.isFinite(value)) startupPercent = Math.max(startupPercent, Math.min(100, Math.round(value)))
+    const safeValue = startupPercent
 
     if (progressFill) {
         progressFill.style.width = `${safeValue}%`
@@ -526,8 +539,7 @@ function animateProgress(from, to, duration = 320) {
 const MAX_STAGE_PAUSE_MS = 80
 async function fakeProgressTo(target, { minStepTime: requestedStepTime = 180 } = {}) {
     const minStepTime = Math.min(requestedStepTime, MAX_STAGE_PAUSE_MS)
-    const currentText = document.getElementById('startupProgressText')?.textContent || '0%'
-    const current = parseInt(currentText, 10) || 0
+    const current = startupPercent
     const finalTarget = Math.max(current, Math.min(100, target))
 
     if (current >= finalTarget) {
@@ -2109,6 +2121,7 @@ function applyTabZoom(level) {
     // ==============================
     splitApi = createSplitApi({
         state,
+        canApplyPreset: () => requirePro('extensions') && store.get('extensionsState', {})?.split === true,
         tabsContent,
         contentArea,
         store,
@@ -2585,7 +2598,13 @@ function applyTabZoom(level) {
     // reapplyMessengerLocks() (startup, post-login sync, and every
     // focus/periodic refreshUser() revalidation) — NOT on addMessenger/
     // removeMessenger, since those never change entitlement.
-    const NATIVE_EXTENSION_IDS = ['adblock', 'screenshot', 'split']
+    const NATIVE_EXTENSION_IDS = ['adblock', 'screenshot', 'split', 'workspaces']
+
+    function refreshWorkspaceAccess() {
+        const personal = hasEffectivePro() && store.get('extensionsState', {})?.workspaces === true
+        const enabled = personal || state.workspaces.some(w => w.orgManaged)
+        if (workspacesUiApi.isEnabled() !== enabled) workspacesUiApi.setEnabled(enabled)
+    }
 
     function reapplyExtensionLocks() {
         if (hasEffectivePro()) return
@@ -2619,16 +2638,8 @@ function applyTabZoom(level) {
             // natural trigger.
             ipcRenderer.send('update-adblock-state')
         }
-        if (toDisable.includes('workspaces')) {
-            workspacesUiApi.setEnabled(false)
-            // Same treatment as reapplyFolderLocks() below for folders — a
-            // downgraded account shouldn't keep Pro-only workspace records
-            // sitting in local storage (main.js's own store:set backstop
-            // already blocks pushing a non-empty 'workspaces' array while
-            // non-Pro, this just makes local state consistent with that).
-            const staleWorkspaceIds = state.workspaces.map(w => w.id)
-            staleWorkspaceIds.forEach(id => workspacesUiApi.removeWorkspace(id))
-        }
+        // Keep folders and assignments for reactivation and respect managed workspaces.
+        if (toDisable.includes('workspaces')) refreshWorkspaceAccess()
     }
 
     // ==============================
@@ -2925,7 +2936,7 @@ function applyTabZoom(level) {
             }
         })
 
-        if (wantedWs.size > 0 && !workspacesUiApi.isEnabled()) workspacesUiApi.setEnabled(true)
+        refreshWorkspaceAccess()
         workspacesUiApi.updateSwitcherLabel()
         workspacesUiApi.applyWorkspaceFilter()
         foldersModernRef?.refreshAll()
@@ -3479,6 +3490,7 @@ function applyTabZoom(level) {
             if (m.isMuted) muted[m.id] = true
         })
         store.set('mutedMessengers', muted)
+        return true
     }
 
     async function loadData() {
@@ -3506,10 +3518,9 @@ function applyTabZoom(level) {
                     // normal auto-push-back is harmless either way since
                     // it'd just be pushing the cloud's own data back to itself.
                     signupVpnBootPreferences = cloudPullPromise.then((lateData) => {
-                        if (!(lateData?.messengers?.length > 0)) return
-                        applyCloudBootData(lateData)
+                        if (!applyCloudBootData(lateData)) return
                         const lateTheme = lateData.settings?.theme
-                        if (lateTheme && typeof applyTheme === 'function') applyTheme(lateTheme)
+                        if (lateTheme && typeof applyTheme === 'function') applyTheme(hasEffectivePro() ? lateTheme : FREE_THEME)
                     }).catch(() => {})
                 }
             } catch (error) {
@@ -3571,8 +3582,7 @@ function applyTabZoom(level) {
         // как foldersEnabled выше. Применяем фильтр ПОСЛЕ рендера папок
         // (renderFolder цикл выше), т.к. applyWorkspaceFilter ищет уже
         // существующие #folder-* узлы.
-        const workspacesExtEnabled = (store.get('extensionsState', {}) || {}).workspaces === true
-        setTimeout(() => workspacesUiApi.setEnabled(workspacesExtEnabled), 100)
+        setTimeout(refreshWorkspaceAccess, 100)
 
         savedMessengers.forEach(messenger => {
             const normalizedMessenger = {

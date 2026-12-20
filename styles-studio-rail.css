@@ -1,9 +1,20 @@
 /* One vertical rhythm for shortcuts, folders and accounts. All spacing is
    inside each row, so a badge at the top still belongs to the same hit area. */
 html[data-studio] .main-container:not(.sidebar-top,.sidebar-bottom) #activityBar {
-    --rail-pitch: 46px;
+    --rail-width: clamp(64px,5vw,70px);
+    --rail-pitch: 44px;
     --rail-cell: calc(var(--rail-pitch) - 4px);
-    --rail-logo: clamp(26px, calc(var(--rail-pitch) - 12px), 30px);
+    --rail-logo: clamp(26px, calc(var(--rail-pitch) - 10px), 30px);
+    --density-badge-size: 16px;
+    [data-density=compact] & {
+        --rail-width: clamp(50px,4vw,56px);
+        --rail-logo: clamp(22px, calc(var(--rail-pitch) - 10px), 25px);
+    }
+    [data-density=comfortable] & {
+        --rail-width: clamp(72px,6vw,80px);
+        --rail-logo: clamp(29px, calc(var(--rail-pitch) - 10px), 36px);
+        --density-badge-size: 17px;
+    }
     --rail-rule: color-mix(in srgb,var(--text-secondary) 18%,transparent);
     padding-block: 4px 5px !important;
     gap: 0 !important;
@@ -61,6 +72,7 @@ html[data-studio] .main-container:not(.sidebar-top,.sidebar-bottom) #activityBar
         scrollbar-width:none;
     }
     & .workspace-switcher {flex:none; margin:0}
+    & .sidebar-divider {margin:4px auto!important}
     & :is(.activity-btn, .folder-header, .messenger-item) {
         box-sizing:border-box;
         flex-shrink:0;
@@ -74,13 +86,22 @@ html[data-studio] .main-container:not(.sidebar-top,.sidebar-bottom) #activityBar
         outline-offset:-2px;
     }
     &.sidebar-expanded {
+        --rail-expanded-logo:clamp(20px,calc(var(--rail-logo) - 4px),28px);
         & #messengerList {min-height:0}
+        & #addMessengerBtn {height:var(--rail-cell)!important}
+        & :is(.messenger-icon-wrap,.messenger-icon,.folder-icon-wrap) {
+            width:var(--rail-expanded-logo);height:var(--rail-expanded-logo);flex:none;
+        }
+        & .messenger-icon {border-radius:28%;object-fit:contain}
+        & .workspace-switcher .workspace-switcher-btn {height:var(--rail-cell);min-height:var(--rail-cell);margin-block:1px}
         & .workspace-switcher-menu-inline {max-height:30vh; overflow-y:auto}
         & .st-shelf {flex-wrap:nowrap; gap:1px; width:100%}
-        & #cloudBtn {height:max(46px,var(--rail-cell))}
+        /* A zero flex basis lets the full-width profile consume the other buttons' row. */
+        & .activity-bottom .activity-btn:not(#cloudBtn) {flex:1 1 30px;min-width:30px;height:var(--rail-cell)}
+        & .activity-bottom #cloudBtn {height:max(42px,var(--rail-cell));margin-block:2px}
     }
     &:not(.sidebar-expanded) {
-        width:clamp(64px,5vw,70px)!important;
+        width:var(--rail-width)!important;
         & .workspace-switcher {justify-content:center;align-items:center;width:100%;padding:0}
         & .workspace-rail {
             display:flex;
@@ -146,20 +167,21 @@ html[data-studio] .main-container:not(.sidebar-top,.sidebar-bottom) #activityBar
         & .folder-item:not(:has(.messenger-item.active)) .folder-header::before {display:none}
         & .folder-item.open:not(.panel-active,:hover,:has(.messenger-item.active)) .folder-header {background:transparent}
         & .messenger-item::before, & .folder-header::before {
-            left:calc((var(--rail-cell) - clamp(64px,5vw,70px)) / 2 + 3px);
+            left:calc((var(--rail-cell) - var(--rail-width)) / 2 + 3px);
             width:3px;height:21px;border-radius:4px;
         }
         & .messenger-badge, & .folder-badge {
             top:0;right:-3px;box-shadow:none;
             border:1.5px solid var(--st-bg);max-height:17px;
         }
-        & .sidebar-divider {margin:4px auto!important}
         & #addMessengerBtn {
             width:calc(var(--rail-cell) - 4px)!important;height:calc(var(--rail-cell) - 4px)!important;
             min-height:0;margin:4px auto;
             border:1px dashed color-mix(in srgb,var(--text-secondary) 32%,transparent)!important;
         }
         & .activity-bottom .activity-btn > svg, & .st-shelf .st-button > svg {height:19px;width:19px}
+        & #cloudBtn .sidebar-avatar-ring {max-width:var(--rail-cell);max-height:var(--rail-cell)}
+        & #cloudBtn .sidebar-avatar-inner {max-width:calc(var(--rail-cell) - 4px);max-height:calc(var(--rail-cell) - 4px)}
     }
 }
 html[data-studio] .st-overflow-actions {
@@ -190,6 +212,7 @@ html[data-studio] #rightActivityBar .activity-btn:is(:hover,:focus-visible) {
     html[data-studio] #rightActivityBar :is(.activity-top,.st-overflow-actions) {
         display:grid;grid-template-columns:repeat(2,40px);justify-content:center;
     }
+    html[data-studio] #rightActivityBar .activity-btn {width:38px;justify-self:center}
 }
 html[data-studio] #studioTools {color:var(--text-primary)}
 html[data-studio] .workspace-switcher-menu:not(.workspace-switcher-menu-inline) {

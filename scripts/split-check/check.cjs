@@ -61,18 +61,24 @@ app.whenReady()
                     for (const b of options) {
                         if(root.querySelector('.aib-menu').hidden) bg.click()
                         b.click()
-                        if (root.dataset.bg !== b.dataset.bg || localStorage.getItem('centrio-all-inbox-bg') !== b.dataset.bg) throw Error('selection')
+                        if (root.dataset.bg !== b.dataset.bg || localStorage.getItem('centrio-all-inbox-bg:telegram') !== b.dataset.bg) throw Error('service selection')
+                        if (localStorage.getItem('centrio-all-inbox-bg') !== null) throw Error('per-service choice changed the default')
                         seen.add(getComputedStyle(root).background)
                     }
-                    if (seen.size !== 12) throw Error('distinct backgrounds ' + seen.size)
+                    if (options.length !== 19 || seen.size !== options.length) throw Error('distinct backgrounds ' + seen.size)
                 }
                 delete document.documentElement.dataset.fx
+                root.querySelector('.aib-inherit').click()
+                if (root.dataset.bg !== 'theme' || localStorage.getItem('centrio-all-inbox-bg:telegram')) throw Error('inheritance')
                 root.querySelector('.aib-swatch[data-bg="aurora"]').click()
                 if(!root.querySelector('.aib-menu').hidden) bg.click()
                 return options.length
             })()`)
             console.log('Avatar in list and header OK, backgrounds checked twice', viewed)
             await shot('wallpaper')
+            for (const id of ['theme', 'centrio', 'max', 'boreal', 'dunes', 'porcelain', 'contour']) {
+                await shot(id, `document.querySelector('.aic:not([hidden]) .aib-swatch[data-bg="${id}"]').click()`)
+            }
             await shot('studio', "studioFixture.click('#studioSplit')")
             await shot('stack', "studioFixture.click('[data-st-mode=stack]');studioFixture.click('.st-heading button')")
             await shot(

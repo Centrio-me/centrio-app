@@ -82,7 +82,9 @@ view.executeJavaScript = async () =>
         avatar: i === 0 && photoAvailable ? 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#5843b8"/><path d="M32 9 54 32 32 55 10 32Z" fill="#bcb6ff"/><circle cx="32" cy="32" r="13" fill="#fcfaff"/></svg>') : ''
     }))
 byId('splitBtn').style.display = 'flex'
+let allowPresets = true
 const s = createSplitApi({
+    canApplyPreset: () => allowPresets,
     state,
     tabsContent,
     contentArea,
@@ -186,6 +188,10 @@ window.splitCheck = (async () => {
     check(!document.querySelector('.split-tool'), 'orphan')
     check(byId('rightPanel').contains(byId('passwordsPanel')), 'passwords not restored')
     inbox.setOpen(true)
+    allowPresets = false
+    check(!s.applyPreset(p.id) && !state.splitMode && inbox.isOpen(), 'preset opened without access')
+    check(s.getPresets().some(saved => saved.id === p.id), 'blocked preset lost')
+    allowPresets = true
     s.applyPreset(p.id)
     check(!inbox.isOpen(), 'old inbox overlaps a preset without the inbox')
     check(document.querySelectorAll('.split-tool').length === 3, 'restore preset')

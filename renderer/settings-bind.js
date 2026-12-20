@@ -166,10 +166,10 @@ function bindSettingsUi({
         })
         item.addEventListener('click', () => {
             const theme = item.dataset.theme
-            if (theme !== 'dark') {
+            if (item.classList.contains('active')) return
+            if (theme !== 'embedded') {
                 if (requirePro && !requirePro('themes')) return
             }
-            if (item.classList.contains('active')) return
             document.querySelectorAll('.theme-item').forEach((i) => i.classList.remove('active'))
             item.classList.add('active')
             // A theme can be picked before the native startup checkbox has finished loading.

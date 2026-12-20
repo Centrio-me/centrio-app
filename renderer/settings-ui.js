@@ -257,6 +257,7 @@ function createSettingsUiApi({
         root.classList.add('theme-switching')
         try {
             root.setAttribute('data-theme', applyThemeFx(effectiveTheme, () => applyTheme(theme)))
+            try { localStorage.setItem('centrio.start.palette', effectiveTheme || 'embedded') } catch { /* optional first-paint hint */ }
         } finally {
             requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove('theme-switching')))
         }

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 880" fill="none">
+  <defs>
+    <linearGradient id="pearl" x2=".3" y2="1"><stop stop-color="#f8f6f5"/><stop offset=".55" stop-color="#ccd9ea"/><stop offset="1" stop-color="#e0e0f9"/></linearGradient>
+    <linearGradient id="silk" x1=".04" y1=".3" x2=".98" y2=".77"><stop stop-color="#92aaca"/><stop offset=".26" stop-color="#f7fcff"/><stop offset=".66" stop-color="#c1c6e7"/><stop offset="1" stop-color="#f5e2e0"/></linearGradient>
+    <linearGradient id="fold" x2="0" y2="1"><stop stop-color="#b6aede"/><stop offset=".4" stop-color="#edeaff"/><stop offset=".75" stop-color="#f6eee7"/><stop offset="1" stop-color="#bbc8e2"/></linearGradient>
+    <path id="logo" d="M216 53A189 189 0 1 0 428 260A161 161 0 0 1 216 53ZM303 62A189 189 0 0 1 419 180A86 86 0 0 1 303 62Z"/>
+  </defs>
+  <path fill="url(#pearl)" d="M0 0H800V880H0Z"/>
+  <path d="M-50 620C226 180 499 588 844 99V0H-50Z" fill="url(#silk)" opacity=".69"/>
+  <use href="#logo" transform="translate(165 165)" fill="url(#fold)" stroke="white" stroke-width="2" opacity=".62"/>
+  <path d="M-5 256C375 690 438 341 813 505V890H-5Z" fill="url(#silk)" opacity=".61" stroke="white"/>
+  <path d="M-5 575C248 774 450 274 813 558V890H-5Z" fill="url(#fold)" opacity=".67" stroke="white"/>
+  <path d="M-5 417C224 409 536 985 813 436V890H-5Z" fill="url(#silk)" stroke="#fff"/>
+  <path d="M-5 643C365 386 426 752 820 652V890H-5Z" fill="url(#pearl)" opacity=".78" stroke="white"/>
+</svg>

@@ -1,4 +1,6 @@
-// After npm run build:renderer, set PW_CORE to playwright-core and run node scripts/studio-check/sidebar.cjs.
+// Set PW_CORE to playwright-core and run node scripts/studio-check/sidebar.cjs.
+// CENTRIO_SIDEBAR_SOURCE=1 uses a temporary renderer from source. Otherwise the app bundle must exist.
+// CENTRIO_SIDEBAR_LONG_FOLDER=1 runs the long inline folder regression with real local messenger rows.
 // STUDIO_SHOTS selects the output folder. CENTRIO_SIDEBAR_CHECK=1 enforces alignment and space for services.
 /* global document, getComputedStyle, innerWidth, innerHeight, devicePixelRatio, requestAnimationFrame, CSSTransition */
 'use strict'
@@ -53,6 +55,8 @@ function measure() {
             x: px(x),
             y: px(y),
             dx: px(x - center),
+            left: px(rect.left),
+            right: px(rect.right),
             top: px(rect.top),
             bottom: px(rect.bottom),
             size: px(rect.width),
@@ -82,9 +86,17 @@ function measure() {
     const topGaps = toolbar
         .slice(1)
         .map((button, i) => ({ pair: toolbar[i].id + ' / ' + button.id, gap: px(button.left - toolbar[i].right) }))
-    const gaps = shown.slice(1).map((r, i) => ({ pair: shown[i].id + ' / ' + r.id, gap: px(r.top - shown[i].bottom) }))
+    const gaps = shown.slice(1).map((r, i) => {
+        const prev = shown[i]
+        // Expanded tools share a row. Check separation on both axes.
+        return { pair: prev.id + ' / ' + r.id, gap: px(Math.max(r.top - prev.bottom, r.left - prev.right, prev.left - r.right)) }
+    })
     return {
         viewport: [innerWidth, innerHeight],
+        density: document.documentElement.dataset.density,
+        pitch: parseFloat(getComputedStyle(rail).getPropertyValue('--rail-pitch')),
+        logo: services[0]?.icon,
+        overflow: [...document.querySelectorAll('.st-overflow-actions > button')].map(e => e.id),
         scale: devicePixelRatio,
         width: px(bounds.width),
         titlebarOverlaps: topGaps.filter((g) => g.gap < -0.5),
@@ -110,6 +122,96 @@ async function capture(name) {
         return (await win.webContents.capturePage()).toPNG().toString('base64')
     })
     fs.writeFileSync(path.join(out, name + '.png'), Buffer.from(png, 'base64'))
+}
+async function setDensity(page, density) {
+    // Exercise the real save/apply path, including the root mutation that invalidates the rail.
+    await page.locator('#settingsBtn').evaluate(button => button.click())
+    await page.locator('#settingsModal.show').waitFor({ timeout: 3500 })
+    await page.locator('.settings-nav-item[data-section="appearance"]').evaluate(button => button.click())
+    await page.locator('.density-item[data-density="' + density + '"]').evaluate(button => button.click())
+    await page.waitForFunction(value => document.documentElement.dataset.density === value, density, { timeout: 3500 })
+    await page.locator('#closeSettingsBtn').evaluate(button => button.click())
+    await page.locator('#settingsModal').waitFor({ state: 'hidden', timeout: 3500 })
+    await settle(page)
+}
+async function settle(page) {
+    await page.evaluate(async () => {
+        await document.fonts.ready
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+        await Promise.allSettled(
+            document.getAnimations()
+                .filter(a => a instanceof CSSTransition || a.effect?.target?.closest?.('#activityBar') && Number.isFinite(a.effect.getTiming().iterations))
+                .map(a => a.finished)
+        )
+    })
+}
+async function checkExpanded(page, id) {
+    const toggle = async () => {
+        await page.locator('#studioSidebar').evaluate(button => button.click())
+        await settle(page)
+    }
+    await toggle()
+    await page.locator('#activityBar.sidebar-expanded').waitFor({ timeout: 2400 })
+    const result = await page.evaluate(measure)
+    await capture(id + '-expanded')
+    fs.writeFileSync(path.join(out, id + '-expanded.json'), JSON.stringify(result, null, 2))
+    if (process.env.CENTRIO_SIDEBAR_CHECK === '1') {
+        assertControls(result, id + '-expanded')
+        assert.ok(result.visible >= (result.density === 'comfortable' ? 7 : 8), id + ' expanded list cropped')
+        const folder = result.rows.find(r => r.id === 'folder-personal')
+        const service = result.rows.find(r => r.messenger)
+        assert.ok(Math.abs(folder.x - service.x) <= 1, id + ' expanded folder misaligned')
+    }
+    await toggle()
+}
+function assertControls(result, id) {
+    assert.equal(result.overlaps.length, 0, id + ' overlapping ' + JSON.stringify(result.overlaps))
+    const services = result.rows.filter(r => r.visible && r.messenger)
+    for (let i = 1; i < services.length; i++) {
+        assert.ok(Math.abs(services[i].top - services[i - 1].top - result.pitch) <= 1, id + ' inconsistent service gap')
+    }
+    for (const button of ['cloudBtn', 'settingsBtn', 'downloadsBtn', 'vpnBtn', 'lockBtn']) {
+        assert.equal(Number(result.controls.includes(button)) + Number(result.overflow.includes(button)), 1,
+            id + ' missing or duplicated ' + button)
+    }
+    assert.ok(result.controls.includes('studioTools') && result.controls.includes('addMessengerBtn'), id + ' missing tools')
+}
+async function checkLongFolder(page) {
+    const folder = page.locator('#folder-personal')
+    const members = folder.locator('.folder-children > .messenger-item')
+    const header = folder.locator('.folder-header')
+    // Dispatch the same clicks as a keyboard shortcut would, without Playwright scrolling the target into view.
+    async function click(item) {
+        await item.evaluate(node => node.click())
+        await settle(page)
+    }
+    async function checkVisible(item, name) {
+        const [top, bottom, viewport] = await item.evaluate(node => {
+            const rect = node.getBoundingClientRect()
+            const list = document.getElementById('messengerList').getBoundingClientRect()
+            return [rect.top - list.top, rect.bottom - list.top, list.height]
+        })
+        await capture('folder-' + name)
+        assert.ok(top >= -0.5 && bottom <= viewport + 0.5 && bottom > top,
+            name + ' outside list ' + JSON.stringify({top, bottom, viewport}))
+    }
+    await click(page.locator('#studioSidebar'))
+    await click(header)
+    assert.ok(await folder.evaluate(el => el.offsetHeight > document.getElementById('messengerList').clientHeight),
+        'folder needs to exceed viewport height')
+    for (const [member, name] of [[members.first(), 'first'], [members.last(), 'last'], [members.first(), 'return']]) {
+        await click(member)
+        assert.ok(await member.evaluate(el => el.classList.contains('active')), name + ' was not selected')
+        await checkVisible(member, name)
+    }
+    await click(members.last())
+    await click(header)
+    await checkVisible(header, 'closed')
+    await click(header)
+    await checkVisible(members.last(), 'reopened')
+    await click(page.locator('#studioSidebar'))
+    await checkVisible(header, 'narrow')
+    console.log('Long inline folder OK', out)
 }
 async function checkMenus(page, zoom) {
     const click = (selector) => page.locator(selector).click({ timeout: 3500 })
@@ -204,7 +306,13 @@ async function run() {
     const page = await app.firstWindow({ timeout: 8000 })
     const errors = []
     page.on('pageerror', (e) => errors.push(e.message))
-    await page.locator('#studioIntro .design-confirm').click({ timeout: 12000 })
+    try {
+        await page.locator('#studioIntro .design-confirm').click({ timeout: 16000 })
+    } catch (e) {
+        await page.screenshot({path: path.join(out, 'failed-intro.png')})
+        if (errors.length) throw Error(errors.join('\n'), { cause: e })
+        throw e
+    }
     await page.locator('#folder-personal .folder-header').waitFor({ state: 'attached', timeout: 4500 })
     await page.locator('#workspaceSwitcher').waitFor({ state: 'attached', timeout: 4500 })
     await app.evaluate(({ BrowserWindow }) => {
@@ -227,7 +335,8 @@ async function run() {
         document.getElementById('lockBtn').style.display = 'flex'
     })
     const results = []
-    for (const [w, h, zoom] of [
+    const longFolder = process.env.CENTRIO_SIDEBAR_LONG_FOLDER === '1'
+    for (const [w, h, zoom] of longFolder ? [[900, 550, 1]] : [
         [1374, 865, 1],
         [1060, 680, 1],
         [900, 550, 1],
@@ -249,36 +358,38 @@ async function run() {
             [w, h, zoom],
             { timeout: 3500 }
         )
-        await page.evaluate(async () => {
-            await document.fonts.ready
-            await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
-            await Promise.allSettled(
-                document
-                    .getAnimations()
-                    .filter((a) => a instanceof CSSTransition)
-                    .map((a) => a.finished)
-            )
-        })
-        const id = [w, h, zoom * 100].join('-')
-        const result = await page.evaluate(measure)
-        if (process.env.CENTRIO_SIDEBAR_CHECK === '1') {
-            const mark = await page.locator('#folder-personal .folder-header').evaluate((header) =>
-                getComputedStyle(header, '::before').display
-            )
-            assert.equal(mark, 'none', id + ' inactive folder shows a second selection marker')
-            const active = page.locator('#messengerList > .messenger-item.active')
-            assert.equal(await active.count(), 1, id + ' must have exactly one selected service')
-            assert.ok(result.serviceIds.includes(await active.getAttribute('id')), id + ' selected service is offscreen')
+        if (longFolder) {
+            await checkLongFolder(page)
+            assert.deepEqual(errors, [])
+            return
         }
-        results.push({ id, ...result })
-        console.log(
-            id,
-            JSON.stringify(result, (key, val) =>
+        const sizes = {}
+        for (const density of ['compact', 'comfortable', 'normal']) {
+            await setDensity(page, density)
+            const id = [w, h, zoom * 100].join('-') + (density === 'normal' ? '' : '-' + density)
+            const result = sizes[density] = await page.evaluate(measure)
+            results.push({ id, ...result })
+            console.log(id, JSON.stringify(result, (key, val) =>
                 ['rows', 'gaps', 'toolbar', 'topGaps'].includes(key) ? undefined : val
-            )
-        )
-        fs.writeFileSync(path.join(out, 'sidebar.json'), JSON.stringify(results, null, 2))
-        await capture(id)
+            ))
+            fs.writeFileSync(path.join(out, 'sidebar.json'), JSON.stringify(results, null, 2))
+            await capture(id)
+            if (zoom === 1 && (w === 1374 || w === 900)) await checkExpanded(page, id)
+            if (process.env.CENTRIO_SIDEBAR_CHECK === '1') {
+                const mark = await page.locator('#folder-personal .folder-header').evaluate((header) =>
+                    getComputedStyle(header, '::before').display
+                )
+                assert.equal(mark, 'none', id + ' inactive folder shows a second selection marker')
+                const active = page.locator('#messengerList > .messenger-item.active')
+                assert.equal(await active.count(), 1, id + ' must have exactly one selected service')
+                assert.ok(result.serviceIds.includes(await active.getAttribute('id')), id + ' selected service is offscreen')
+            }
+        }
+        if (process.env.CENTRIO_SIDEBAR_CHECK === '1') {
+            for (const k of ['width', 'pitch', 'logo']) {
+                assert.ok(sizes.compact[k] < sizes.normal[k] && sizes.normal[k] < sizes.comfortable[k], 'density ' + k)
+            }
+        }
         if (w === 1374 && zoom === 1.25) {
             await page.locator('#sidebar-rail-7').click({ timeout: 3000 })
             await page.locator('#sidebar-rail-7.active').waitFor({ timeout: 3000 })
@@ -295,16 +406,17 @@ async function run() {
     assert.deepEqual(errors, [])
     if (process.env.CENTRIO_SIDEBAR_CHECK === '1') {
         for (const m of results) {
+            assertControls(m, m.id)
             assert.equal(m.total, 8, m.id + ' missing service')
             assert.equal(m.offCenter.length, 0, m.id + ' misaligned ' + JSON.stringify(m.offCenter))
-            assert.equal(m.overlaps.length, 0, m.id + ' overlapping ' + JSON.stringify(m.overlaps))
             assert.equal(
                 m.titlebarOverlaps.length,
                 0,
                 m.id + ' titlebar collision ' + JSON.stringify(m.titlebarOverlaps)
             )
             assert.ok(
-                m.viewport[1] < 450 ? m.visible >= 5 && m.serviceIds.includes('sidebar-rail-7') : m.visible === 8,
+                m.viewport[1] < 450 ? m.visible >= 5 && m.serviceIds.includes('sidebar-rail-7')
+                    : m.viewport[1] < 600 && m.density === 'comfortable' ? m.visible >= 7 : m.visible === 8,
                 m.id + ' only ' + m.visible + ' services'
             )
         }

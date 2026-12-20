@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 880">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#c38a87"/><stop offset=".64" stop-color="#ffdaa3"/></linearGradient>
+    <linearGradient id="sand" x2=".93" y2=".38"><stop stop-color="#ffd898"/><stop offset="1" stop-color="#b35c43"/></linearGradient>
+    <linearGradient id="hill" x2=".24" y2=".92"><stop stop-color="#ab5544"/><stop offset="1" stop-color="#492a3d"/></linearGradient>
+    <radialGradient id="sun"><stop offset=".35" stop-color="#fff5ce"/><stop offset=".36" stop-color="#ffd296"/><stop offset="1" stop-color="#ffd296" stop-opacity="0"/></radialGradient>
+  </defs>
+  <path fill="url(#sky)" d="M0 0H800V880H0Z"/>
+  <circle cx="487" cy="360" r="200" fill="url(#sun)"/>
+  <path d="M228 344q13 -4 23 5 6 -10 19 -11m12 -30q7 -3 13 3 6 -8 16 -7m4 36q8 -3 15 3 5 -8 16 -8" fill="none" stroke="#9e6154" stroke-width="2"/>
+  <path fill="#d38861" d="M0 500L107 451 163 454 238 419 273 427 330 418 395 448 521 419 578 427 709 382 800 385V880H0Z"/>
+  <path fill="url(#sand)" d="M0 441Q100 417 256 470C530 562 602 455 800 445V880H0Z"/>
+  <path fill="url(#hill)" d="M0 631C358 592 362 396 800 513V880H0Z"/>
+  <path fill="url(#sand)" d="M800 513C665 473 553 475 430 506C645 497 597 595 800 651Z"/>
+  <path fill="url(#sand)" d="M0 532C448 544 456 774 800 605V884H0Z"/>
+  <path fill="url(#hill)" d="M0 532C169 531 365 612 433 643C124 554 218 773 0 764Z"/>
+  <path fill="url(#hill)" d="M0 847C391 591 574 800 800 605V881H0Z"/>
+</svg>

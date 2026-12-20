@@ -13,12 +13,12 @@ test('eight services, a folder and two workspaces fit at the reference heights',
     assert.equal(layout(776).singleSpace, false)
 })
 
-test('shrink the shortcuts first, keeping the add button and the tools menu', () => {
+for (const density of ['compact', 'normal', 'comfortable']) test('shrink the shortcuts first at ' + density + ' density', () => {
     for (const services of [0, 3, 9, 15, 50]) {
         for (const spaces of [0, 1, 2, 3, 6]) {
             let previous = 0
             for (let height = 300; height <= 1400; height++) {
-                const {pitch, rows, visible, singleSpace} = layout(height, {services, spaces})
+                const {pitch, rows, visible, singleSpace} = layout(height, {services, spaces, density})
                 const used = Math.min(rows, services) + 3 + visible.size + (singleSpace ? Math.min(1, spaces) : spaces)
                 assert.ok(used * pitch <= height - 20)
                 assert.ok(visible.size >= previous, 'increasing height should not hide shortcuts')
@@ -34,4 +34,23 @@ test('expanded workspace selector counts once and respects disabled tools', () =
     const r = layout(776, {expanded: true, actions: ['profile', 'settings']})
     assert.equal(r.singleSpace, true)
     assert.deepEqual([...r.visible], ['profile', 'settings'])
+})
+
+test('density changes the row pitch and capacity even in short windows', () => {
+    for (const height of [350, 459, 591, 776, 1200]) {
+        const compact = layout(height, { density: 'compact' })
+        const normal = layout(height, { density: 'normal' })
+        const comfortable = layout(height, { density: 'comfortable' })
+        assert.ok(compact.pitch < normal.pitch && normal.pitch < comfortable.pitch)
+        assert.ok(compact.visible.size >= normal.visible.size && comfortable.visible.size <= normal.visible.size)
+        assert.deepEqual(normal, layout(height))
+        assert.deepEqual(normal, layout(height, { density: 'unknown' }))
+    }
+})
+
+test('expanded profile and utility rows fit without cropping or splitting a group', () => {
+    const options = { density: 'compact', expanded: true, actions: [['profile'], ['vpn', 'settings', 'downloads']] }
+    assert.deepEqual([...layout(455, options).visible], [])
+    assert.deepEqual([...layout(456, options).visible], ['profile'])
+    assert.deepEqual([...layout(776, options).visible], options.actions.flat())
 })
