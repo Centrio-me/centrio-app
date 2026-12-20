@@ -507,7 +507,10 @@ async function run() {
     await guest(0)
     await guest(2)
     await page.reload({ waitUntil: 'domcontentloaded' })
-    await wait(1750)
+    // Startup work and the splash fade vary with machine load. Still exercise
+    // the actual pointer targets below, after the workspace has been revealed.
+    await page.locator('#startupSplash.hidden').waitFor({ state: 'attached', timeout: 8500 })
+    await page.locator('#startupSplash').waitFor({ state: 'hidden', timeout: 2500 })
     console.log('after reload', await ui())
     assert.equal(await page.locator('#studioIntro').count(), 0)
     assert.equal((await ui()).visible.length, 2)
