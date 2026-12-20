@@ -1,4 +1,5 @@
 const { getVisualMessengerOrder } = require('./tab-order')
+const { getFocusedMessengerId } = require('./focused-messenger')
 const { openNotifiedChat } = require('./notif-open-chat')
 const { sendReply } = require('./notif-reply')
 const { pickNotificationTarget } = require('./notif-target')
@@ -93,8 +94,9 @@ function bindWindowUi({
     })
 
     ipcRenderer.on('reload-active', () => {
-        if (!state.activeTabId) return
-        document.getElementById(`webview-${state.activeTabId}`)?.reload()
+        if (!state.splitMode && document.body.classList.contains('all-inbox-chat-open')) return
+        const id = getFocusedMessengerId(state)
+        if (id) document.getElementById(`webview-${id}`)?.reload?.()
     })
 
     ipcRenderer.on('open-settings', async section => {

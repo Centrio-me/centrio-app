@@ -66,8 +66,9 @@ function bindContextActionsUi({
 
     document.getElementById('ctxReload')?.addEventListener('click', () => {
         const m = getMessengerById(state.contextTargetId)
-        hideAllMenus()
-        if (m) document.getElementById(`webview-${m.id}`)?.reload()
+        // Release the webview backdrop as well as the visible tab menu.
+        document.dispatchEvent(new CustomEvent('close-all-popups'))
+        if (m) document.getElementById(`webview-${m.id}`)?.reload?.()
     })
 
     document.getElementById('ctxDetach')?.addEventListener('click', () => {

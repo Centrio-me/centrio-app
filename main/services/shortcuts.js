@@ -82,8 +82,18 @@ function attachShortcutHandling(contents) {
             withWindow(currentDeps.getMainWindow, (win) => win.webContents.send('switch-messenger-index', digit - 1))
             return
         }
-        const actionId = registry.actionForInput(input)
+        const plainF5 = input.key === 'F5' && !input.control && !input.meta && !input.alt && !input.shift
+        const actionId = registry.actionForInput(input) || (plainF5 ? 'reload' : null)
         if (!actionId) return
+        // A document can live in the second pane while the first tab is still
+        // the workspace anchor. The guest receiving the key owns this reload.
+        if (actionId === 'reload' && contents.getType() === 'webview') {
+            const win = currentDeps?.getMainWindow()
+            if (!win || win.isDestroyed() || contents.hostWebContents !== win.webContents) return
+            event.preventDefault()
+            contents.reload()
+            return
+        }
         event.preventDefault()
         runAction(actionId)
     })

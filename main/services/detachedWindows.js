@@ -217,6 +217,7 @@ function buildInitData(entry) {
     const settings = store.get('settings', {}) || {}
     const strings = {}
     for (const key of STRING_KEYS) strings[key] = i18n.t(`detached.${key}`, key)
+    for (const key of ['back', 'forward']) strings[key] = i18n.t(`pagemenu.${key}`, key)
     // Same user-agent the tabs use: the real Chromium version, not a frozen literal (see renderer/webview-tabs-bind.js).
     const chrome = process.versions.chrome || '120.0.0.0'
     const userAgent = `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chrome.split('.')[0]}.0.0.0 Safari/537.36`
@@ -261,11 +262,11 @@ function showEditMenu(win, guest, params) {
         add([{ label: label('menuCopy'), click: () => guest.copy() }])
     } else if (!link) {
         add([
-            { label: menu('back'), enabled: history ? history.canGoBack() : guest.canGoBack(), click: () => guest.goBack() },
-            { label: menu('forward'), enabled: history ? history.canGoForward() : guest.canGoForward(), click: () => guest.goForward() },
-            { label: menu('reload'), click: () => guest.reload() },
+            { label: menu('back'), enabled: (history || guest).canGoBack(), click: () => { if (!guest.isDestroyed()) (history || guest).goBack() } },
+            { label: menu('forward'), enabled: (history || guest).canGoForward(), click: () => { if (!guest.isDestroyed()) (history || guest).goForward() } },
+            { label: menu('reload'), click: () => { if (!guest.isDestroyed()) guest.reload() } },
             { type: 'separator' },
-            { label: menu('copyPageUrl'), click: () => clipboard.writeText(guest.getURL()) }
+            { label: menu('copyPageUrl'), click: () => { if (!guest.isDestroyed()) clipboard.writeText(guest.getURL()) } }
         ])
     }
     if (template.length && !win.isDestroyed()) Menu.buildFromTemplate(template).popup({ window: win })
@@ -471,6 +472,9 @@ function handleControl(sender, action, value) {
     if (!entry || entry.win.isDestroyed()) return
     const win = entry.win
     switch (action) {
+        case 'page-menu':
+            if (entry.guest && !entry.guest.isDestroyed()) showEditMenu(win, entry.guest, {})
+            break
         case 'minimize': win.minimize(); break
         case 'maximize': if (win.isMaximized()) win.unmaximize(); else win.maximize(); break
         case 'close': win.close(); break
@@ -509,12 +513,12 @@ function handleGuestKey(guestContents, input) {
     const key = String(input.key || '').toLowerCase()
     let command = null
     if (ctrl && !input.alt && key === 'f') command = 'find'
-    else if ((ctrl && !input.alt && key === 'r') || input.key === 'F5') command = 'reload'
+    else if ((ctrl && !input.alt && (key === 'r' || input.code === 'KeyR')) || input.key === 'F5') command = 'reload'
     else if (ctrl && !input.alt && (key === '=' || key === '+')) command = 'zoom-in'
     else if (ctrl && !input.alt && key === '-') command = 'zoom-out'
     else if (ctrl && !input.alt && key === '0') command = 'zoom-reset'
     if (command) {
-        if (!host.isDestroyed()) host.send('detached:command', command)
+        if (!input.isAutoRepeat && !host.isDestroyed()) host.send('detached:command', command)
         return true
     }
     return false
@@ -526,9 +530,14 @@ function isDetachedGuest(contents) {
     return !!host && !host.isDestroyed() && idByHost.has(host.id)
 }
 
+function isLinkGuest(contents) {
+    const host = contents.hostWebContents
+    return !!host && !host.isDestroyed() && entries.get(idByHost.get(host.id))?.linkWindow === true
+}
+
 module.exports = {
     retheme,
     init, open, openLink, focus, close, closeAll, isOpen, list, onUnread,
     takeReopenList, execInPage, insertTextInPage, inputToPage,
-    handleInit, handleControl, handleGuestKey, isDetachedGuest
+    handleInit, handleControl, handleGuestKey, isDetachedGuest, isLinkGuest
 }

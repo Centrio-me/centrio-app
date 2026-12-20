@@ -98,6 +98,12 @@
         color: var(--muted); cursor: pointer; transition: background .14s ease, color .14s ease; }
     .tool:hover { background: var(--hover); color: var(--text); }
     .tool:active { background: var(--press); }
+    .tool[hidden], .sep[hidden] { display: none; }
+    .tool:disabled { opacity: .36; cursor: default; background: none; }
+    .history { display: flex; gap: 2px; }
+    .identity { min-width: 46px; }
+    .identity :is(.name, .ico) { -webkit-app-region: no-drag; }
+    @media (max-width: 570px) { .history { display: none; } }
     .tool.on { background: var(--accent-soft); color: var(--accent); }
     .tool:focus-visible, .win:focus-visible, .nav:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
     .tool svg { width: 16px; height: 16px; }
@@ -170,6 +176,14 @@
             <span class="badge" id="badge" hidden></span>
         </div>
         <div class="tools no-drag">
+            <div class="history">
+                <button class="tool" id="backBtn" type="button" disabled>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5m7-7-7 7 7 7"/></svg>
+                </button>
+                <button class="tool" id="forwardBtn" type="button" disabled>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14m-7-7 7 7-7 7"/></svg>
+                </button>
+            </div>
             <button class="tool" id="reloadBtn" type="button">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.34 5.66"/><path d="M20 4v7h-7"/></svg>
             </button>
@@ -222,7 +236,7 @@
     const $ = (id) => document.getElementById(id)
     const el = {
         ico: $('ico'), name: $('name'), badge: $('badge'), progress: $('progress'), stage: $('stage'), fail: $('fail'), failText: $('failText'), retryBtn: $('retryBtn'),
-        reload: $('reloadBtn'), find: $('findBtn'), opacityBtn: $('opacityBtn'), pin: $('pinBtn'), dock: $('dockBtn'),
+        back: $('backBtn'), forward: $('forwardBtn'), reload: $('reloadBtn'), find: $('findBtn'), opacityBtn: $('opacityBtn'), pin: $('pinBtn'), dock: $('dockBtn'),
         min: $('minBtn'), max: $('maxBtn'), close: $('closeBtn'), maxIcon: $('maxIcon'),
         pop: $('pop'), popLabel: $('popLabel'), popValue: $('popValue'), range: $('opacityRange'),
         findBar: $('find'), findInput: $('findInput'), findCount: $('findCount'), findPrev: $('findPrev'), findNext: $('findNext'), findClose: $('findClose')
@@ -296,6 +310,9 @@
             try { view.setZoomFactor(zoom) } catch {}
         })
         view.addEventListener('did-start-loading', () => el.progress.classList.add('on'))
+        for (const event of ['dom-ready', 'did-navigate', 'did-navigate-in-page', 'did-stop-loading']) {
+            view.addEventListener(event, updateHistory)
+        }
         view.addEventListener('did-stop-loading', () => el.progress.classList.remove('on'))
         view.addEventListener('did-finish-load', () => { showFail(false); try { view.setZoomFactor(zoom) } catch {} })
         view.addEventListener('did-fail-load', (e) => {
@@ -311,8 +328,25 @@
         el.stage.insertBefore(view, el.fail)
     }
 
+    function updateHistory() {
+        try {
+            el.back.disabled = !view.canGoBack()
+            el.forward.disabled = !view.canGoForward()
+        } catch { el.back.disabled = el.forward.disabled = true }
+    }
+    function reloadPage() {
+        // Keep the current sheet, folder or editor URL, including its fragment.
+        try { view.reload(); showFail(false) } catch { showFail(true) }
+    }
     function wire() {
-        el.reload.addEventListener('click', () => { showFail(false); view.reload() })
+        el.back.addEventListener('click', () => { if (view.canGoBack()) view.goBack() })
+        el.forward.addEventListener('click', () => { if (view.canGoForward()) view.goForward() })
+        document.querySelector('.bar').addEventListener('contextmenu', (e) => {
+            e.preventDefault()
+            el.pop.hidden = true
+            api.control('page-menu')
+        })
+        el.reload.addEventListener('click', reloadPage)
         el.retryBtn.addEventListener('click', () => { showFail(false); view.src = data.startUrl || data.messenger.url })
         el.find.addEventListener('click', () => (el.findBar.hidden ? openFind() : closeFind()))
         el.pin.addEventListener('click', () => api.control('pin', !state.pinned))
@@ -341,6 +375,10 @@
         el.findClose.addEventListener('click', closeFind)
         document.addEventListener('keydown', (e) => {
             if (e.key === 'Escape') { if (!el.pop.hidden) el.pop.hidden = true }
+            else if (e.key === 'F5' || ((e.ctrlKey || e.metaKey) && !e.altKey && e.code === 'KeyR')) {
+                e.preventDefault()
+                if (!e.repeat) reloadPage()
+            }
             else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') { e.preventDefault(); openFind() }
         })
 
@@ -350,7 +388,7 @@
         api.onState(applyState)
         api.onCommand((command) => {
             if (command === 'find') openFind()
-            else if (command === 'reload') { showFail(false); view.reload() }
+            else if (command === 'reload') reloadPage()
             else if (command === 'zoom-in') setZoom(zoom + 0.25)
             else if (command === 'zoom-out') setZoom(zoom - 0.25)
             else if (command === 'zoom-reset') setZoom(1)
@@ -384,6 +422,7 @@
         } else el.ico.style.visibility = 'hidden'
 
         const s = data.strings
+        label(el.back, s.back); label(el.forward, s.forward)
         label(el.reload, s.reload); label(el.find, s.find); label(el.opacityBtn, s.opacity); label(el.dock, s.dock)
         label(el.min, s.minimize); label(el.close, s.close)
         label(el.findPrev, s.prev); label(el.findNext, s.next); label(el.findClose, s.close)

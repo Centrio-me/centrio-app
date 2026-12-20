@@ -32,7 +32,7 @@ function bindTitlebarQuickMenuUi ({
     const dropdown   = document.getElementById('tqmDropdown')
 
     function activeWebview () {
-        const id = document.documentElement.dataset.studio ? getFocusedMessengerId(state) : state.activeTabId
+        const id = getFocusedMessengerId(state)
         return id ? document.getElementById(`webview-${id}`) : null
     }
 

@@ -30,6 +30,11 @@ const messengers = ['Telegram', 'WhatsApp', 'VK'].map((name, i) => ({
 }))
 const single = process.env.CENTRIO_QA_SINGLE === '1'
 if (single) messengers.splice(1)
+if (process.env.CENTRIO_DOCUMENTS === '1') {
+    messengers[1].name = 'Документы'
+    messengers[1].icon = 'assets/logo.png'
+    store.set('filesInWindows', { 'test-0': true })
+}
 if (process.env.CENTRIO_SAVED_LAYOUTS === '1') {
     const ids = messengers.map((m) => m.id)
     store.set('splitPresets', [

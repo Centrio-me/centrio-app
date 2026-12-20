@@ -12,6 +12,15 @@ html[data-studio] .titlebar {
     .titlebar-left > :is(.app-name,.app-logo) {flex:none}
     .titlebar-left .app-name {top:0}
     #titlebarActiveTab {padding:0;max-width:180px}
+    #titlebarActiveTab[role=button] {
+        -webkit-app-region:no-drag;cursor:pointer;height:30px;border-radius:8px;padding-right:8px
+    }
+    #titlebarActiveTab[role=button]::after {
+        content:"";width:5px;height:5px;flex:none;margin:0 2px 3px 1px;
+        border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);opacity:.7
+    }
+    #titlebarActiveTab[role=button]:is(:hover,[aria-expanded=true]) {background:var(--bg-tertiary)}
+    #titlebarActiveTab[role=button]:focus-visible {outline:2px solid var(--accent);outline-offset:-2px}
     .titlebar-active-tab-icon {width:18px;height:18px;object-fit:contain}
     .titlebar-active-tab-name {font-size:13px;font-weight:550}
     .titlebar-active-tab-divider {margin:0 3px}

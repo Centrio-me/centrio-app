@@ -116,7 +116,7 @@ function bindStudio({
         sidePct: state.gridSidePct
     })
     function close() {
-        if (anchor?.classList.contains('st-page-more')) anchor.setAttribute('aria-expanded', 'false')
+        if (anchor?.matches('.st-page-more,#titlebarActiveTab')) anchor.setAttribute('aria-expanded', 'false')
         pop.classList.remove('st-page-menu')
         pop.hidden = true
         pop.replaceChildren()
@@ -435,13 +435,15 @@ function bindStudio({
     function updateWindowButton() {
         updateDetach(windowButton, state.activeTabId)
         if (state.splitMode || tools.inboxOpen()) windowButton.hidden = true
+        updateTitleMenu()
     }
     new MutationObserver(updateWindowButton).observe(by('tabsContent'), { childList: true })
     new MutationObserver(updateWindowButton).observe(by('allInboxBtn'), {
         attributes: true,
         attributeFilter: ['class']
     })
-    document.addEventListener('centrio-tab-switched', updateWindowButton)
+    // The active class is applied after the switch notification in the same turn.
+    document.addEventListener('centrio-tab-switched', () => queueMicrotask(updateWindowButton))
     split.id = 'studioSplit'
     split.insertAdjacentHTML('beforeend', svg('replace'))
     nav.append(chats, office, overview, more)
@@ -606,15 +608,15 @@ function bindStudio({
         bar.querySelectorAll('[data-page-action]').forEach(update)
         if (bar.contains(anchor)) pop.querySelectorAll('[data-page-action]').forEach(update)
     }
-    function pageButton(bar, action, compact) {
+    function pageButton(id, action, compact) {
         const b = button(
             action,
             tGet('pagemenu.' + action),
             () => {
                 close()
-                if (!enabled() || !bar.isConnected) return
-                const view = viewFor(bar.dataset.stMember)
-                if (!view?.matches('webview.st-web') || !pageHistory(view)[action]) return
+                if (!enabled() || (state.splitMode ? !current().includes(id) : titlePageId() !== id)) return
+                const view = viewFor(id)
+                if (!view?.matches('webview') || !pageHistory(view)[action]) return
                 if (action === 'back') view.goBack()
                 else if (action === 'forward') view.goForward()
                 else view.reload()
@@ -624,37 +626,88 @@ function bindStudio({
         b.dataset.pageAction = action
         return b
     }
+    function showPageMenu(target, id, point) {
+        const view = viewFor(id)
+        if (!view?.matches('webview')) return
+        popup(
+            target,
+            labelOf(id),
+            () => {
+                pop.classList.add('st-page-menu')
+                const available = pageHistory(view)
+                for (const action of pageActions) {
+                    const item = pageButton(id, action, false)
+                    item.disabled = !available[action]
+                    pop.append(item)
+                }
+            },
+            point
+        )
+        if (target.matches('.st-page-more,#titlebarActiveTab')) target.setAttribute('aria-expanded', 'true')
+        pop.querySelector('button[data-page-action]:enabled')?.focus({ preventScroll: true })
+    }
+
+    // When the tab strip is hidden, the title beside the logo is the tab's
+    // only visible name. Its menu belongs to the page that opened it.
+    const activeTitle = by('titlebarActiveTab')
+    function titlePageId() {
+        const id = state.activeTabId
+        return enabled() &&
+            !state.splitMode &&
+            id &&
+            !document.body.classList.contains('all-inbox-chat-open') &&
+            viewFor(id)?.matches('webview.active')
+            ? id
+            : null
+    }
+    function updateTitleMenu() {
+        if (!activeTitle) return
+        if (titlePageId()) {
+            activeTitle.setAttribute('role', 'button')
+            activeTitle.setAttribute('aria-controls', pop.id)
+            activeTitle.setAttribute('aria-expanded', String(anchor === activeTitle))
+            activeTitle.tabIndex = 0
+        } else {
+            if (anchor === activeTitle) close()
+            for (const attr of ['role', 'aria-controls', 'aria-expanded', 'tabindex']) activeTitle.removeAttribute(attr)
+        }
+    }
+    function titleMenu(event) {
+        const id = titlePageId()
+        if (!id) return
+        event.preventDefault()
+        event.stopPropagation()
+        toggle(activeTitle, () => showPageMenu(activeTitle, id))
+    }
+    activeTitle?.addEventListener('click', titleMenu)
+    activeTitle?.addEventListener('contextmenu', titleMenu)
+    new MutationObserver(updateTitleMenu).observe(document.body, { attributes: true, attributeFilter: ['class'] })
+    activeTitle?.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' || event.key === ' ') titleMenu(event)
+    })
     function setupPageNavigation(bar, view) {
+        const id = view.id.slice(8)
         const nav = el('div', 'st-page-nav')
-        const more = button('pageMore', tGet('foldersView.more'), () => toggle(more, () => show(more)), true)
+        const more = button(
+            'pageMore',
+            tGet('foldersView.more'),
+            () => toggle(more, () => showPageMenu(more, id)),
+            true
+        )
         more.classList.add('st-page-more')
         more.setAttribute('aria-controls', pop.id)
         more.setAttribute('aria-expanded', 'false')
-        function show(target, point) {
-            popup(
-                target,
-                labelOf(bar.dataset.stMember),
-                () => {
-                    pop.classList.add('st-page-menu')
-                    pop.append(...pageActions.map((action) => pageButton(bar, action, false)))
-                    syncPageActions(bar, viewFor(bar.dataset.stMember))
-                },
-                point
-            )
-            if (target === more) more.setAttribute('aria-expanded', 'true')
-            pop.querySelector('button[data-page-action]:enabled')?.focus({ preventScroll: true })
-        }
-        nav.append(...pageActions.map((action) => pageButton(bar, action, true)))
+        nav.append(...pageActions.map((action) => pageButton(id, action, true)))
         if (bar.classList.contains('st-page-only')) {
             const title = bar.firstElementChild
-            title.onclick = () => toggle(title, () => show(title))
+            title.onclick = () => toggle(title, () => showPageMenu(title, id))
         }
         bar.firstElementChild.after(nav, more)
         bar.oncontextmenu = (e) => {
             e.preventDefault()
             e.stopPropagation()
             const target = e.target.closest('button') || bar.firstElementChild
-            show(target, e.clientX || e.clientY ? e : null)
+            showPageMenu(target, id, e.clientX || e.clientY ? e : null)
         }
         syncPageActions(bar, view)
     }
@@ -670,6 +723,8 @@ function bindStudio({
         contentArea.addEventListener(
             name,
             ({ target }) => {
+                if (activeTitle && anchor === activeTitle && target === viewFor(state.activeTabId))
+                    syncPageActions(activeTitle, target)
                 if (!target.matches?.('webview.st-web')) return
                 const bar = barFor(target.id.slice(8))
                 if (bar) syncPageActions(bar, target)
@@ -912,6 +967,7 @@ function bindStudio({
         }
     }
     document.addEventListener('centrio-switch-request', (e) => {
+        if (pop.classList.contains('st-page-menu')) close()
         if (zoom && zoom !== e.detail?.id) unzoom()
     })
     document.addEventListener('dragend', stopDrag, true)
@@ -963,6 +1019,7 @@ function bindStudio({
             clearBars()
         }
         setTitlebar(next)
+        if (!next) updateTitleMenu()
         if (persist) localStorage.setItem('centrio.ui.generation', next ? '4' : 'classic')
         for (const [node] of statusActions) {
             if (next) {

@@ -8,6 +8,24 @@ const http = require('node:http'),
 const { strict: assert } = require('node:assert')
 const server = http.createServer((req, res) => {
     res.setHeader('content-type', 'text/html;charset=utf-8')
+    if (
+        process.env.CENTRIO_DOCUMENTS === '1' &&
+        (req.url.startsWith('/sheet.xlsx') || req.url.includes('dialog=slider'))
+    ) {
+        res.end(`<meta charset="utf-8"><title>Отчёт.xlsx</title>
+            <style>body{margin:0;color:#242c33;background:#f5f7fa;font:14px system-ui}header{background:#207555;color:white;padding:13px 22px}
+            section{padding:10px 22px;background:#fff}table{border-collapse:collapse;min-width:100%;background:#fff;text-align:left}
+            th,td{border:1px solid #e1e4eb;padding:7px 12px}th{background:#f0f3f5;color:#56626a;text-align:center;font-weight:500}
+            td:focus{outline:2px solid #207555}</style>
+            <header>Отчёт.xlsx</header><section>Тестовая таблица · Лист 3</section>
+            <table><tr><th></th>${'ABCDEFGH'
+                .split('')
+                .map((l) => '<th>' + l + '</th>')
+                .join('')}</tr>
+            ${Array.from({ length: 26 }, (_, i) => '<tr><th>' + (i + 1) + '</th>' + '<td contenteditable></td>'.repeat(8) + '</tr>').join('')}</table>
+            <script>document.oncontextmenu = e => e.preventDefault()</script>`)
+        return
+    }
     const title = ['Telegram', 'WhatsApp', 'VK'][+req.url.slice(1)] || 'Test'
     res.end(
         '<title>' +
@@ -202,6 +220,11 @@ async function run() {
     }
     await shot('intro')
     await click('#studioIntro .design-confirm')
+    if (process.env.CENTRIO_DOCUMENTS === '1') {
+        await require('./documents.cjs')({ app, page, click, wait, shot, work, pick, change })
+        assert.deepEqual(errors, [])
+        return
+    }
     if (process.env.CENTRIO_SAVED_LAYOUTS === '1') {
         // A shortcut bypasses the Studio picker. The same guest survives the
         // change, but its expanded state must not hide the rest of the preset.

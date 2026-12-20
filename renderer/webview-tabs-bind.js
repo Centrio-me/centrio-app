@@ -1054,9 +1054,7 @@ function createWebviewTabsApi({
                 if (!shortcut) return
 
                 if (shortcut === 'ctrl+r') {
-                    if (state.activeTabId) {
-                        document.getElementById(`webview-${state.activeTabId}`)?.reload()
-                    }
+                    if (webview === document.activeElement) webview.reload()
                     return
                 }
 

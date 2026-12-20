@@ -59,7 +59,9 @@ function goBack(contents) {
 function watch(contents, { findMessengerId }) {
     let backs = []
     contents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
-        if (isMainFrame === false) return
+        // The editor can restore its preview route while reloading. A window
+        // dedicated to that file must never open another copy or step back.
+        if (isMainFrame === false || detachedWindows.isLinkGuest(contents)) return
         const messengerId = findMessengerId(contents.session)
         if (!isEnabled(messengerId) || !looksLikeFileUrl(url)) return
         if (!openInWindow(messengerId, url)) return
