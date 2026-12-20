@@ -391,6 +391,10 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         cur.atStart = data.atStart === true
         cur.canWrite = data.canWrite !== false
         lastRows = buildTimeline(cur.history, Date.now())
+        // A quick reopen may still have the list's previous badge. Consult the current
+        // history before the first layout so it never scrolls to the old boundary.
+        if (data.messages.length && data.atEnd === true &&
+            (data.readConfirmed === true || (cur.service === 'whatsapp' && data.readTarget === null))) view.confirmRead()
         redraw()
         view.setCanWrite(cur.canWrite)
         // A scroll may reach the end before the next poll. Keep the identity of
@@ -952,7 +956,8 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         onHidden(chat, why === 'tab' ? 'tab' : '')
     }
 
-    return { open, close, isOpen: () => !!current, updatePhoto: chat => view.updatePhoto(chat) }
+    return { open, close, isOpen: () => !!current, updatePhoto: chat => view.updatePhoto(chat),
+        revealNotice: notice => view.revealNotice(notice) }
 }
 
 module.exports = { createChatController, clickAt }

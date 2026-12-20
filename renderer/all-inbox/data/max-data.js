@@ -35,6 +35,7 @@ var __mxd = window.__ciMxData || (window.__ciMxData = { chats: {}, people: {}, m
             // Even two identical messages in the same minute are different receipts.
             if (f.opcode === 128) {
                 h.readPending = null;
+                h.readAt = null;
                 if (h.receipt) h.receipt.valid = false;
                 h.receipt = null;
             }
@@ -349,6 +350,7 @@ function __mxdBuild(chatId, h) {
         canWrite: !channel || String(chat.owner) === __mxd.me,
         messages: out,
         readTarget: msgs.length ? String(chatId) + ':' + msgs[msgs.length - 1].id : '',
+        readConfirmed: !!(msgs.length && !h.stale && h.readAt != null && h.readAt === msgs[msgs.length - 1].id && !(chat.newMessages > 0)),
         atEnd: true,
         picturesLoading: (function () { var all = window.__centrioInboxImages || {}; for (var k in all) if (all[k] && all[k].busy) return true; return false; })(),
         atStart: !!h.atStart

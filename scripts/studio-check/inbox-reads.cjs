@@ -85,6 +85,21 @@ module.exports = async function check({ app, page, click }) {
         return Number(b.textContent) === n && b.hidden === (n === 0)
     }, n, { timeout: 4500 })
     const row = name => '.ai-row[data-id*="::' + name + '"]'
+    const destinations = page.locator('#folderSelectMenu.show, #folderPickMenu.show')
+    for (const id of ['test-0', 'test-1']) {
+        const menu = async () => {
+            await page.locator('#sidebar-' + id).click({ button: 'right', timeout: 3500 })
+            await click('#ctxNotifOpen')
+        }
+        await menu()
+        const option = destinations.locator('.context-item', { hasText: 'Во «Всех мессенджерах»' })
+        assert.ok(await destinations.locator('.is-checked').innerText({ timeout: 2000 }).then(s => s.includes('В основном окне')))
+        await option.click({ timeout: 3000 })
+        await menu()
+        assert.ok(await option.evaluate(el => el.classList.contains('is-checked')))
+        await option.click({ timeout: 3000 })
+    }
+    console.log('PASS per-account inbox notification choice via the messenger menu, default unchanged')
     await click('#allInboxBtn')
     await badge(3)
     const folder = page.locator('[data-ai-folder="fqa"] .ai-rail-n')
@@ -129,6 +144,42 @@ module.exports = async function check({ app, page, click }) {
     console.log('PASS history and background stay unread, all chat, source, filter and folder counts updated')
 
     await click('[data-ai-filter="all"]')
+    // Reopen from the old list snapshot before a slow account refresh can replace it.
+    const reopen = async (messengerId, key, title, unread, service) => {
+        await click(row(title))
+        await page.evaluate(([messengerId, key, title, unread, service]) => {
+            window.__centrioAllInbox.openChatView({ messengerId, key, id: messengerId + '::' + key, title, unread }, service)
+        }, [messengerId, key, title, unread, service])
+        await page.waitForFunction(title => document.querySelector('.aic-title').textContent === title &&
+            document.querySelector('.aic-scroll .aic-row'), title, { timeout: 4000 })
+        assert.equal(await page.locator('.aic-unread-bar').count(), 0, service + ' reopened at an already acknowledged message')
+        assert.ok(await scroll.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight < 4))
+    }
+    await reopen('test-0', 'Second', 'Second', 1, 'max')
+    await reopen('test-1', 'Long@c.us', 'Long', 48, 'whatsapp')
+    console.log('PASS old list snapshots no longer pull a read conversation back to the unread boundary')
+    await click('#allInboxBtn')
+    const notify = (channel, payload) => app.evaluate(({ BrowserWindow }, [event, data]) => {
+        const win = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().endsWith('index.html'))
+        win.webContents.send(event, data)
+    }, [channel, payload])
+    const targetVisible = id => page.waitForFunction(id => {
+        const row = Array.from(document.querySelectorAll('.aic-row')).find(el => el.dataset.id === id)
+        const panel = document.querySelector('.aic-scroll')
+        if (!row || !panel || !row.offsetHeight) return false
+        const b = row.getBoundingClientRect(), p = panel.getBoundingClientRect()
+        return b.top >= p.top && b.bottom <= p.bottom
+    }, id, { timeout: 5000 })
+    await notify('notification-clicked-id', { messengerId: 'test-1', title: 'Long', messageId: 'Long@c.us12', body: 'Скрытый текст' })
+    await targetVisible('Long@c.us12')
+    assert.ok(await page.evaluate(() => window.__centrioAllInbox.isOpen()))
+    assert.ok(await scroll.evaluate(el => el.scrollTop > 0 && el.scrollTop + el.clientHeight < el.scrollHeight))
+    const bell = { id: 'local-inbox-qa', messengerId: 'test-1', title: 'WhatsApp: Long', body: 'Сообщение 39', createdAt: new Date().toISOString() }
+    await notify('app-notifs:item-update', bell)
+    await click('#studioAlerts')
+    await click('#appNotifList .app-notif-item[data-id="local-inbox-qa"]')
+    await targetVisible('Long@c.us39')
+    console.log('PASS popup to the exact message and bell to another message in the same conversation')
     await click('#allInboxBtn')
     await click('#studioNav button:nth-child(2)')
     await click('.split-tool[data-tool="notes"] .split-tool-change')
@@ -138,6 +189,11 @@ module.exports = async function check({ app, page, click }) {
     const input = pane.locator('.aic-input:not([aria-hidden="true"])')
     await input.fill('Неотправленный черновик', { timeout: 3500 })
     const original = await pane.elementHandle()
+    await notify('notification-clicked-id', { messengerId: 'test-0', title: 'Second', body: 'Входящий текст' })
+    await page.waitForFunction(() => document.querySelector('.aic-row.is-in .aic-bubble')?.getAnimations().length, null, { timeout: 3500 })
+    assert.equal(await input.inputValue(), 'Неотправленный черновик')
+    assert.ok(await original.isVisible())
+    console.log('PASS an inbox notification preserves the open split and MAX draft')
     const replace = async (before, after) => {
         await click('.st-webbar[data-st-member="' + before + '"] button:first-child')
         await click('#studioPopup [data-member="' + after + '"]')

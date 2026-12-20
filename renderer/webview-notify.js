@@ -149,9 +149,11 @@ function createWebviewNotifyApi({
         }
 
         const isFallbackNotice = tag === 'unread-fallback'
+        const peer = /^-?[0-9]{1,20}$/.test(String(payload.peer || '')) ? String(payload.peer) : ''
+        const messageId = /^[a-zA-Z0-9_@.:-]{1,128}$/.test(String(payload.messageId || '')) ? String(payload.messageId) : ''
         // ── Добавляем в панель уведомлений как уведомление от мессенджера ──
         if (typeof addMessengerNotification === 'function') {
-            addMessengerNotification(title, body, messenger.name, messenger.id, actionUrl, payload.nid, isFallbackNotice ? 'count' : '')
+            addMessengerNotification(title, body, messenger.name, messenger.id, actionUrl, payload.nid, isFallbackNotice ? 'count' : '', peer, messageId)
         }
 
         // Outside work hours (team schedule or the person's own, 3.7.1) the message is kept in the notification centre
@@ -171,7 +173,7 @@ function createWebviewNotifyApi({
             icon: payload.icon || messenger.icon || '',
             messengerId: messenger.id,
             nid: payload.nid || '',
-            peer: /^-?[0-9]{1,20}$/.test(String(payload.peer || '')) ? String(payload.peer) : '',
+            peer, messageId, kind: isFallbackNotice ? 'count' : '',
             url: actionUrl || '',
             app: messenger.name || '',
             canReply: !!(payload.nid && adapterFor(messenger.url)),

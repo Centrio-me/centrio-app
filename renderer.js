@@ -1196,9 +1196,9 @@ async function bootstrap() {
         pushFeedItem: (item) => (PHONE_LINK_ENABLED
             ? phoneLinkApi.pushFeedItem(item)
             : cloudApi.cloudPushFeedItem({ messengerId: item.messengerId, messengerName: item.messengerName, title: item.title, body: item.body })),
-        addMessengerNotification: (title, body, name, messengerId, actionUrl, nid) => {
+        addMessengerNotification: (...args) => {
             if (typeof addMessengerNotifRef === 'function') {
-                addMessengerNotifRef(title, body, name, messengerId, actionUrl, nid)
+                addMessengerNotifRef(...args)
             }
         }
     })
@@ -1509,9 +1509,9 @@ async function bootstrap() {
         // ~961) — bindAppNotifUi() (which owns the real implementation)
         // hasn't run yet at this point in init, so a ref that gets filled
         // in later is forwarded instead of the function itself.
-        addMessengerNotification: (title, body, name, messengerId, actionUrl, nid) => {
+        addMessengerNotification: (...args) => {
             if (typeof addMessengerNotifRef === 'function') {
-                addMessengerNotifRef(title, body, name, messengerId, actionUrl, nid)
+                addMessengerNotifRef(...args)
             }
         }
     })

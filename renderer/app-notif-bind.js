@@ -162,7 +162,12 @@ function bindAppNotifUi({
 
         // 3.7.3: same routing as a pop-up notification (split / chosen preset / own window), see window-bind.js
         if (n.messengerId && typeof window.__centrioOpenForNotification === 'function') {
-            try { window.__centrioOpenForNotification(n.messengerId) } catch {}
+            try {
+                const name = state?.activeMessengers?.find(m => m.id === n.messengerId)?.name
+                const prefix = name ? name + ': ' : ''
+                const title = prefix && n.title?.startsWith(prefix) ? n.title.slice(prefix.length) : n.title
+                if (window.__centrioOpenForNotification(n.messengerId, { ...n, title, url: n.actionUrl })) return
+            } catch {}
         } else if (n.messengerId && typeof switchTab === 'function') {
             try { switchTab(n.messengerId) } catch {}
         }
@@ -394,13 +399,14 @@ function bindAppNotifUi({
         } catch {}
     }
 
-    function addMessengerNotification(title, body, messengerName, messengerId, actionUrl, nid, kind) {
+    function addMessengerNotification(title, body, messengerName, messengerId, actionUrl, nid, kind, peer, messageId) {
         reachMilestone('notification')
         const fakeEntry = {
             id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
             // "Telegram: Telegram" says nothing twice: a notice that only counts messages is titled by the service alone
             title: messengerName && title !== messengerName ? `${messengerName}: ${title}` : (title || messengerName || ''),
             kind: kind === 'count' ? 'count' : '',
+            peer, messageId,
             body: body || '',
             isRead: false,
             createdAt: new Date().toISOString(),

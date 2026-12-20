@@ -9,6 +9,7 @@ const { createMediaPlayer } = require('./media-player')
 const { createRoundPlayer } = require('./round-player')
 const { sharedDrafts } = require('./drafts')
 const { firstUnreadId } = require('./first-unread')
+const { notifiedRow } = require('./notice')
 const { createComposer } = require('./composer')
 const { contactPhoto } = require('./contact-photo')
 const { readBackground, createBackgroundMenu, CHANGED, BG_KEY } = require('./chat-backgrounds')
@@ -291,7 +292,8 @@ function createChatView({ onReloadTab = null, onNewest = () => {}, onReachEnd = 
     const atBottom = () => scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < NEAR_BOTTOM_PX
     // only the person's own scrolling unsticks it: pictures growing above move the view too, and must not
     let touchedAt = 0
-    const touched = () => { touchedAt = Date.now() }
+    let pendingNotice = null
+    const touched = () => { touchedAt = Date.now(); pendingNotice = null }
     for (const type of ['wheel', 'pointerdown', 'keydown', 'touchstart']) scroll.addEventListener(type, touched, { passive: true })
     function topMessageMark() {
         const top = scroll.getBoundingClientRect().top
@@ -317,6 +319,26 @@ function createChatView({ onReloadTab = null, onNewest = () => {}, onReachEnd = 
         if (!away) unseen = 0
         downN.hidden = !unseen
         downN.textContent = unseen > 99 ? '99+' : String(unseen)
+    }
+    // A site may post its notification before the message appears in history.
+    // Keep the ordinary reading position when there is no unique match.
+    function revealNotice(notice) {
+        if (notice) pendingNotice = { notice, until: Date.now() + 5000 }
+        if (!pendingNotice || Date.now() > pendingNotice.until) { pendingNotice = null; return false }
+        const row = notifiedRow(lastRows, pendingNotice.notice)
+        if (!row) return false
+        const node = [...list.querySelectorAll('.aic-row[data-id]')].find(el => el.dataset.id === row.id)
+        if (!node) return false
+        pendingNotice = null
+        const box = node.getBoundingClientRect()
+        stick = false
+        scroll.scrollTop += box.top - scroll.getBoundingClientRect().top - Math.max(12, (scroll.clientHeight - box.height) / 2)
+        stick = atBottom()
+        refreshDown()
+        const bubble = node.querySelector('.aic-bubble') || node
+        bubble.animate?.([{ boxShadow: '0 0 0 3px var(--accent, #8276ed)' }, { boxShadow: '0 0 0 3px transparent' }],
+            { duration: 2000, easing: 'ease-in' })
+        return true
     }
     // «down» goes to the newest message: the page behind is told to bring its own newest first (it had dropped them while earlier
     // ones were loaded above, and the conversation stopped at some past day — Oleg, 2026-11-22)
@@ -706,6 +728,7 @@ function createChatView({ onReloadTab = null, onNewest = () => {}, onReachEnd = 
     function closeZoom() { lightbox.hide() }
 
     return {
+        revealNotice,
         updatePhoto(chat) {
             if (!root.hidden && chat.id === chatId && !chat.icon) contactPhoto(q('.aic-ava'), chat.avatar, initials(chat.title))
         },
@@ -729,6 +752,7 @@ function createChatView({ onReloadTab = null, onNewest = () => {}, onReachEnd = 
             seenIds = new Set()
             unseen = 0
             unreadAtOpen = Math.max(0, Number(chat.unread) || 0)
+            pendingNotice = chat.notice ? { notice: chat.notice, until: Date.now() + 5000 } : null
             startId = ''
             list.replaceChildren(openingMark(chat, service))
             // the window comes in softly each time a chat is opened
@@ -825,6 +849,7 @@ function createChatView({ onReloadTab = null, onNewest = () => {}, onReachEnd = 
             round.reattach(list)
             search.refresh()
             if (!nearBottom && arrived) unseen += arrived
+            if (pendingNotice && revealNotice()) return
             if (openAtUnread && startBar) {
                 // the first unread message near the top of the window; the «down» button counts what is below
                 stick = false
@@ -864,9 +889,9 @@ function createChatView({ onReloadTab = null, onNewest = () => {}, onReachEnd = 
             list.replaceChildren(openingMark(openingFor.chat, openingFor.service))
         },
         confirmRead() {
+            unreadAtOpen = 0
             if (!startId) return
             startId = ''
-            unreadAtOpen = 0
             list.querySelector('.aic-unread-bar')?.remove()
         },
         setCanWrite(on) {

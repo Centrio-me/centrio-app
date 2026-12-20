@@ -22,14 +22,19 @@ function registerNotificationsIpc({ getMainWindow, showMainWindow }) {
 
     // What a click on a notification (the pop-up or the system toast) does: bring the app to the front, open the
     // messenger tab and ask its page to open the very chat.
-    const openChat = ({ messengerId, nid, url }) => {
+    const openChat = ({ messengerId, nid, url, title, body, peer, messageId, kind }) => {
         showMainWindow()
-        safeSendToWindow(getMainWindow, IPC_CHANNELS.NOTIFICATION_CLICKED_ID, messengerId)
         const safeNid = typeof nid === 'string' && /^n\d{1,9}$/.test(nid) ? nid : ''
         const safeUrl = typeof url === 'string' && /^https?:\/\//i.test(url) ? url : ''
-        if (safeNid || safeUrl) {
-            safeSendToWindow(getMainWindow, 'notification-open-chat', { messengerId, nid: safeNid, url: safeUrl })
-        }
+        // One click, one decision. A separate open-chat would also navigate the
+        // website while the unified inbox is still locating the conversation.
+        safeSendToWindow(getMainWindow, IPC_CHANNELS.NOTIFICATION_CLICKED_ID, {
+            messengerId, nid: safeNid, url: safeUrl.slice(0, 2000),
+            title: String(title || '').slice(0, 500), body: String(body || '').slice(0, 2000),
+            peer: /^-?\d{1,20}$/.test(String(peer || '')) ? String(peer) : '',
+            messageId: /^[a-zA-Z0-9_@.:-]{1,128}$/.test(String(messageId || '')) ? String(messageId) : '',
+            kind: kind === 'count' ? 'count' : ''
+        })
     }
 
     toastManager.registerToastIpc(ipcMain, {
@@ -49,7 +54,7 @@ function registerNotificationsIpc({ getMainWindow, showMainWindow }) {
         log.info(`[notif] ${messenger} (${kind}): ${decision}`)
     })
 
-    ipcMain.on('show-notification', async (event, { title, body, icon, messengerId, nid, peer, url, app: appLabel, canReply }) => {
+    ipcMain.on('show-notification', async (event, { title, body, icon, messengerId, nid, peer, messageId, kind, url, app: appLabel, canReply }) => {
         try {
             // Главное требование пользователя: пока экран заблокирован, нативный
             // OS-тост поверх лок-скрина всплывать не должен — это противоречит
@@ -134,6 +139,7 @@ function registerNotificationsIpc({ getMainWindow, showMainWindow }) {
                         messengerId,
                         nid: typeof nid === 'string' ? nid : '',
                         peer: typeof peer === 'string' && /^-?[0-9]{1,20}$/.test(peer) ? peer : '',
+                        messageId, kind,
                         url: typeof url === 'string' ? url : '',
                         canReply: !!canReply && typeof nid === 'string' && nid !== '',
                         strings: {
@@ -161,7 +167,7 @@ function registerNotificationsIpc({ getMainWindow, showMainWindow }) {
                 silent: true
             })
 
-            notification.on('click', () => openChat({ messengerId, nid, url }))
+            notification.on('click', () => openChat({ messengerId, nid, url, title, body, peer, messageId, kind }))
 
             notification.show()
         } catch (e) {

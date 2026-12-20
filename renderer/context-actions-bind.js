@@ -108,6 +108,7 @@ function bindContextActionsUi({
         }
         menu.textContent = ''
         addItem(t('normal'), '')
+        if (window.__centrioAllInbox?.supportsNotice?.(messenger)) addItem(t('inbox'), 'inbox')
         addItem(t('window'), 'window')
         const presets = (store.get('splitPresets', []) || []).filter(p => Array.isArray(p.memberIds) && p.memberIds.length > 1 && p.memberIds.includes(messenger.id))
         if (presets.length) {

@@ -18,9 +18,26 @@ function bindWindowUi({
     detachMessenger = null
 }) {
     // Opens the messenger a notification belongs to, respecting the split on screen and the person's choice.
-    function openForNotification(messengerId) {
-        const splitApi = getSplitApi()
+    let notificationSequence = 0
+    function openForNotification(messengerId, notice = {}) {
+        const seq = ++notificationSequence
+        const current = () => seq === notificationSequence
         const choice = (store.get('notifOpenIn', {}) || {})[messengerId]
+        const restore = () => {
+            if (!current()) return
+            openMessenger(messengerId, choice === 'inbox' ? '' : choice)
+            if (notice.nid || notice.url) openWebsite({ ...notice, messengerId }, current)
+        }
+        const inbox = window.__centrioAllInbox
+        if (inbox?.openNotification && pickNotificationTarget({ state, id: messengerId, choice }).kind === 'inbox') {
+            Promise.resolve(inbox.openNotification({ ...notice, messengerId }, current))
+                .then(handled => { if (!handled) restore() }, restore)
+        } else restore()
+        return true
+    }
+
+    function openMessenger(messengerId, choice) {
+        const splitApi = getSplitApi()
         const presets = splitApi?.getPresets?.() || []
         const target = pickNotificationTarget({ state, id: messengerId, choice, presets })
         function focusPane() {
@@ -136,11 +153,11 @@ function bindWindowUi({
         ipcRenderer.send('notification-reply-result', payload.replyId, result)
     })
 
-    ipcRenderer.on('notification-open-chat', (payload) => {
+    function openWebsite(payload, current = () => true) {
         if (!payload || !payload.messengerId) return
         const { messengerId, nid, url } = payload
         const openByLink = () => {
-            if (!url) return
+            if (!url || !current()) return
             const messenger = (state.activeMessengers || []).find(m => m.id === messengerId)
             const webview = document.getElementById(`webview-${messengerId}`)
             if (!messenger || !webview || typeof webview.loadURL !== 'function') return
@@ -150,17 +167,20 @@ function bindWindowUi({
                 Promise.resolve(webview.loadURL(url)).catch(() => {})
             } catch {}
         }
-        if (nid) openNotifiedChat(messengerId, nid, openByLink)
+        if (nid) openNotifiedChat(messengerId, nid, openByLink, current)
         else openByLink()
-    })
+    }
+    ipcRenderer.on('notification-open-chat', payload => openWebsite(payload))
 
-    ipcRenderer.on('notification-clicked-id', (messengerId) => {
+    ipcRenderer.on('notification-clicked-id', (payload) => {
+        const notice = typeof payload === 'string' ? { messengerId: payload } : payload
+        const messengerId = notice?.messengerId
         if (!messengerId) return
         if (String(messengerId).startsWith(SUPPORT_NOTIFICATION_PREFIX)) {
             document.dispatchEvent(new CustomEvent('open-support-ticket', { detail: { id: messengerId.slice(SUPPORT_NOTIFICATION_PREFIX.length) } }))
             return
         }
-        openForNotification(messengerId)
+        openForNotification(messengerId, notice)
     })
 
     // 3.7.3: the notification centre (bell) opens a messenger the same way as a pop-up notification

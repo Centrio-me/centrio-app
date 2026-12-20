@@ -6,6 +6,7 @@ module.exports = {
             "menu": "Уведомления открывать",
             "normal": "В основном окне",
             "window": "В отдельном окне",
+            "inbox": "Во «Всех мессенджерах»",
             "preset": "В сплите «{name}»",
             "noPresets": "Сохранённых сплитов с этим сервисом нет"
         },
@@ -67,6 +68,7 @@ module.exports = {
             "menu": "Open notifications",
             "normal": "In the main window",
             "window": "In its own window",
+            "inbox": "In All Messengers",
             "preset": "In the split “{name}”",
             "noPresets": "No saved splits with this service"
         },
@@ -128,6 +130,7 @@ module.exports = {
             "menu": "Benachrichtigungen öffnen",
             "normal": "Im Hauptfenster",
             "window": "In eigenem Fenster",
+            "inbox": "In Alle Messenger",
             "preset": "Im Split „{name}“",
             "noPresets": "Keine gespeicherten Splits mit diesem Dienst"
         },
@@ -189,6 +192,7 @@ module.exports = {
             "menu": "Abrir notificaciones",
             "normal": "En la ventana principal",
             "window": "En su propia ventana",
+            "inbox": "En Todos los mensajeros",
             "preset": "En la vista dividida «{name}»",
             "noPresets": "No hay vistas divididas guardadas con este servicio"
         },
@@ -250,6 +254,7 @@ module.exports = {
             "menu": "Ouvrir les notifications",
             "normal": "Dans la fenêtre principale",
             "window": "Dans sa propre fenêtre",
+            "inbox": "Dans Toutes les messageries",
             "preset": "Dans l’écran partagé « {name} »",
             "noPresets": "Aucun écran partagé enregistré avec ce service"
         },
@@ -311,6 +316,7 @@ module.exports = {
             "menu": "Apri le notifiche",
             "normal": "Nella finestra principale",
             "window": "In una finestra propria",
+            "inbox": "In Tutti i messenger",
             "preset": "Nello schermo diviso «{name}»",
             "noPresets": "Nessuno schermo diviso salvato con questo servizio"
         },
@@ -372,6 +378,7 @@ module.exports = {
             "menu": "通知打开位置",
             "normal": "在主窗口中",
             "window": "在独立窗口中",
+            "inbox": "在全部消息中",
             "preset": "在分屏“{name}”中",
             "noPresets": "没有包含此服务的已保存分屏"
         },

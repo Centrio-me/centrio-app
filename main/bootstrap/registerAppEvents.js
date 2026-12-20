@@ -355,16 +355,19 @@ const NOTIF_PATCH_SCRIPT = `(function() {
 
             // The id of the chat, when the site puts it into the notification (Telegram Web: data.custom.peerId): the
             // exact answer to "which chat is this message from" for a reply typed into our pop-up.
-            var peer = ''
+            var peer = '', messageId = ''
             try {
                 var custom = rawData && typeof rawData === 'object' ? rawData.custom : null
                 var pid = custom && custom.peerId != null ? custom.peerId : null
                 if (pid != null && String(pid).match(/^-?[0-9]{1,20}$/)) peer = String(pid)
+                var mid = (custom && (custom.messageId || custom.mid || custom.msg_id)) || (rawData && rawData.messageId)
+                if (mid != null && /^[a-zA-Z0-9_@.:-]{1,128}$/.test(String(mid))) messageId = String(mid)
             } catch (e) {}
 
             var rawIcon = (options && options.icon) || ''
             var entry = {
                 peer: peer,
+                messageId: messageId,
                 title: String(title || ''),
                 body: String((options && options.body) || ''),
                 tag: String((options && options.tag) || ''),

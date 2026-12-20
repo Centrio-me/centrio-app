@@ -8,10 +8,11 @@ const OPEN_DELAY_MS = 150
 const RETRY_MS = 400
 const MAX_ATTEMPTS = 6
 
-function openNotifiedChat(messengerId, nid, onMiss) {
+function openNotifiedChat(messengerId, nid, onMiss, current = () => true) {
     const miss = () => { if (typeof onMiss === 'function') onMiss() }
     if (!messengerId || !ID_RE.test(String(nid || ''))) { miss(); return }
     const attempt = (n) => {
+        if (!current()) return
         const webview = pageFor(messengerId) // also a messenger in its own window (3.7.1)
         if (!webview || typeof webview.executeJavaScript !== 'function') {
             if (n < MAX_ATTEMPTS) setTimeout(() => attempt(n + 1), RETRY_MS); else miss()

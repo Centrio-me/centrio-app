@@ -49,7 +49,7 @@ function arm(toast, ms = LIFETIME_MS) {
     toast.timer = setTimeout(() => { if (!toast.hover) dispose(toast); else arm(toast, 2000) }, ms)
 }
 
-function show({ title, body, icon, app, messengerId, nid, peer, url, canReply, strings, lifetimeMs }) {
+function show({ title, body, icon, app, messengerId, nid, peer, messageId, kind, url, canReply, strings, lifetimeMs }) {
     while (toasts.length >= MAX_STACK) dispose(toasts[0])
 
     const win = new BrowserWindow({
@@ -76,7 +76,7 @@ function show({ title, body, icon, app, messengerId, nid, peer, url, canReply, s
     })
     win.setAlwaysOnTop(true, 'screen-saver')
 
-    const toast = { id: nextId++, win, messengerId, nid, url, canReply: !!canReply, hover: false, timer: null, height: MIN_HEIGHT, replyId: null, meta: { title, body, peer, icon, app, strings } }
+    const toast = { id: nextId++, win, messengerId, nid, url, messageId, kind, canReply: !!canReply, hover: false, timer: null, height: MIN_HEIGHT, replyId: null, meta: { title, body, peer, icon, app, strings } }
     toasts.push(toast)
 
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
@@ -107,7 +107,8 @@ function registerToastIpc(ipcMain, deps) {
     })
 
     on('toast:click', (toast) => {
-        handlers.openChat({ messengerId: toast.messengerId, nid: toast.nid, url: toast.url })
+        const { messengerId, nid, url, messageId, kind, meta: { title, body, peer } } = toast
+        handlers.openChat({ messengerId, nid, url, messageId, kind, title, body, peer })
         dispose(toast)
     })
     on('toast:close', (toast) => dispose(toast))

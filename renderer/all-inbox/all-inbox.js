@@ -8,6 +8,7 @@ const { visibleMessengers } = require('../team-strict')
 const { contactPhoto } = require('./contact-photo')
 const { withListMemo, resolveListAvatars } = require('./list-memo')
 const { mergeInbox, filterInbox } = require('./merge')
+const { notifiedChat } = require('./notice')
 const { attachPanelResize } = require('./panel-resize')
 const { createChatController, clickAt } = require('./chat-controller')
 const { chatAdapterFor } = require('./chat-adapters')
@@ -714,6 +715,47 @@ function createAllInbox({ state, switchTab, tGet, ipcRenderer, canOpen, openInSp
         return true
     }
 
+    const allowed = () => !canOpen || canOpen({ quiet: true })
+    function supportsNotice(messenger) {
+        if (!allowed()) return false
+        let adapter = adapterFor(messenger.url)
+        if (!adapter) {
+            try { adapter = adapterFor(webviewOf(messenger.id)?.getURL()) } catch { return false }
+        }
+        return !!adapter && !!chatAdapterFor(adapter.id)
+    }
+
+    // A cold inbox has no list. Read just the notifying account before changing
+    // the layout, with no background scroll of MAX and no navigation of the tab.
+    async function openNotification(notice, current = () => true) {
+        const id = notice.messengerId
+        const account = () => visibleMessengers(state.activeMessengers || [], { strict: !!state.orgStrict, teamWorkspaceActive: true })
+            .find(m => m.id === id)
+        const m = account(), v = webviewOf(id)
+        if (!m || !v || !allowed() || state.sleepingTabs?.has(id) || state.detachedTabs?.has(id)) return false
+        const adapter = adapterFor(v.getURL())
+        if (!adapter || !chats || !chatAdapterFor(adapter.id)) return false
+        const token = openToken, tab = state.activeTabId, wasOpen = open
+        const script = adapter.listScript ? adapter.listScript({ sweep: false }) : adapter.LIST
+        const raw = await withTimeout(v.executeJavaScript(withListMemo(script, listSessionOf(id))).catch(() => null), READ_TIMEOUT_MS)
+        if (!current() || token !== openToken || state.activeTabId !== tab || open !== wasOpen || !account() || !allowed() ||
+            v !== webviewOf(id) || state.detachedTabs?.has(id) || adapterFor(v.getURL()) !== adapter) return true
+        const fresh = resolveListAvatars(raw, avatarsOf(id))
+        if (fresh.missing) newListSession(id)
+        if (!Array.isArray(fresh.chats)) return false
+        const list = mergeInbox([{ messenger: { ...m, service: adapter.id }, chats: fresh.chats }], Date.now())
+        const found = notifiedChat(list, adapter.id, notice)
+        if (!found && notice.kind !== 'count') return false
+        if (!open) setOpen(true, { quiet: true })
+        if (!open) return false
+        if (found) {
+            const target = { messageId: notice.messageId, body: notice.body }
+            if (activeId === found.id && chats.isOpen()) chats.revealNotice(target)
+            else await openChat({ ...found, notice: target })
+        }
+        return true
+    }
+
     async function openChat(chat) {
         const token = ++openToken
         const inSplit = !!state.splitMode
@@ -873,7 +915,8 @@ function createAllInbox({ state, switchTab, tGet, ipcRenderer, canOpen, openInSp
     })
 
     if (readStorage(OPEN_KEY, '') === '1') setOpen(true, { quiet: true })
-    return { setOpen, mountSplit, refresh: readAll, isOpen: () => open, openChatView: (chat, adapterId) => chats?.open(chat, adapterId) }
+    return { setOpen, mountSplit, refresh: readAll, isOpen: () => open, openChatView: (chat, adapterId) => chats?.open(chat, adapterId),
+        supportsNotice, openNotification }
 }
 
 module.exports = { createAllInbox }
