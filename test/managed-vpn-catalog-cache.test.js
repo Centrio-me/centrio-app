@@ -27,6 +27,36 @@ function setup({ saved = null, fetchResult = [item('a'), item('b')], clock = { t
     return { cache, calls, stored: () => stored }
 }
 
+test('only transient automatic retries can recheck saved routes for the same subscription', async () => {
+    let code = 'VPN_SUBSCRIPTION_HTTP_502'
+    let time = 92000
+    const cache = createManagedCatalogCache({
+        load: () => ({ url: 'sub', at: 1000, links: ['old'] }),
+        parseLink: name => ({ name }), now: () => time, maxAgeMs: 120000,
+        fetchServers: async () => { throw Object.assign(new Error('unavailable'), { code }) }
+    })
+    assert.equal((await cache.read('sub', false, true))[0].link, 'old')
+    await assert.rejects(cache.read('sub', true, true))
+    for (code of ['VPN_SUBSCRIPTION_HTTP_403', 'VPN_SUBSCRIPTION_UNSUPPORTED']) {
+        await assert.rejects(cache.read('sub', false, true))
+    }
+    code = 'VPN_SUBSCRIPTION_HTTP_502'
+    await assert.rejects(cache.read('other', false, true))
+    time = 121000
+    await assert.rejects(cache.read('sub', false, true))
+})
+
+test('a later 502 never restores a list rejected by the provider', async () => {
+    let response = [item('old')]
+    const { cache, stored } = setup({ fetchResult: () => response })
+    await cache.read('sub')
+    for (const status of [403, 502]) {
+        response = Promise.reject(Object.assign(new Error('unavailable'), { code: 'VPN_SUBSCRIPTION_HTTP_' + status }))
+        await assert.rejects(cache.read('sub', status === 403, true))
+        assert.equal(stored(), null)
+    }
+})
+
 test('the first read downloads the list and saves it', async () => {
     const { cache, calls, stored } = setup()
     const items = await cache.read('u1')

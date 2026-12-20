@@ -1,7 +1,5 @@
-// The folder column of «Все мессенджеры» (3.8.3, owner 2026-11-12: «папки сбоку, а не сверху — их может быть много»):
-// the filters and own folders stand in a column on the left of the list, full height, like Telegram's desktop folders —
-// an icon, the name and the count of unread chats each. The filters by kind (Личные, Группы, Каналы) can be switched
-// off in the mode's settings (store allInbox.autoFilters), for people who sort chats into folders themselves.
+// «Все мессенджеры»: one set of filters, custom folders and unread counts for both layouts.
+const { folderPositionIn } = require('./access-rules')
 
 const ICONS = {
     all: '<path d="M4 5h11a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H9l-4 3v-3H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/><path d="M20 9a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2h-1v3l-4-3h-3"/>',
@@ -46,23 +44,39 @@ function setCount(button, n) {
     count.textContent = n > 99 ? '99+' : String(n)
 }
 
-/** The panel gets the column: [rail | head, tools, list]. Returns what the list needs. */
-function attachFolderRail({ panel, store }) {
+function attachFolderRail({ panel, store, foldersLabel = 'Папки' }) {
     const strip = panel.querySelector('.ai-filters')
     if (!strip || panel.querySelector('.ai-rail')) return null
     const col = document.createElement('div')
     col.className = 'ai-col'
     const rail = document.createElement('nav')
     rail.className = 'ai-rail'
-    rail.setAttribute('aria-label', 'Папки')
+    rail.setAttribute('aria-label', foldersLabel)
     // syllable breaks for long names («Непрочи-танные») need the page language
     rail.lang = document.documentElement.lang || 'ru'
     rail.append(strip)
-    strip.setAttribute('aria-orientation', 'vertical')
     for (const child of [...panel.children]) col.append(child)
     panel.append(rail, col)
     panel.classList.add('has-rail')
     for (const b of strip.querySelectorAll('[data-ai-filter]')) dressButton(b, b.dataset.aiFilter)
+
+    function revealSelection() {
+        requestAnimationFrame(() => strip.querySelector('.is-on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }))
+    }
+    // Move the existing rail so keyboard order follows the layout and folder handlers survive the switch.
+    const root = document.documentElement
+    function syncPosition() {
+        const pos = folderPositionIn(store?.get('allInbox', null), root.hasAttribute('data-studio'))
+        if (rail.dataset.position === pos) return
+        rail.dataset.position = pos
+        if (pos === 'top') col.querySelector('.ai-list').before(rail)
+        else col.before(rail)
+        strip.setAttribute('aria-orientation', pos === 'top' ? 'horizontal' : 'vertical')
+        if (!panel.hidden) revealSelection()
+    }
+    syncPosition()
+    document.addEventListener('all-inbox-folder-position', syncPosition)
+    new MutationObserver(syncPosition).observe(root, { attributes: true, attributeFilter: ['data-studio'] })
 
     const autoFiltersOn = () => {
         const saved = store && store.get('allInbox', null)
@@ -79,6 +93,7 @@ function attachFolderRail({ panel, store }) {
     applyAutoFilters()
 
     return {
+        revealSelection,
         dressButton,
         setCount,
         applyAutoFilters,

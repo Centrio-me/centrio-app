@@ -11,6 +11,8 @@ const AUTO_PING_BUDGET_MS = 4500
 const PING_BUDGET_MS = 14000
 const MAX_PING_AGE_MS = 180000
 const MAX_PING_SERVERS = 128
+const LOCAL_CHECK_MS = 6000
+const LOCAL_CHECK_VALID_MS = 120000
 const RETRYABLE_AUTOSTART = new Set(['VPN_MANAGED_TUNNEL_FAILED', 'VPN_MANAGED_LIMITED'])
 const failure = (errorCode, status) => ({ success: false, errorCode, status, code: status === 401 ? 'unauthorized' : undefined })
 const deadline = access => Math.min(access?.expiresAt ?? 0, access?.verifiedUntil ?? Infinity)
@@ -28,9 +30,14 @@ function currentHealthyKeys(access, previous) {
     return access.healthyKeys ?? (previous?.healthyKeys === undefined ? undefined : new Set())
 }
 
-function restrictServers(servers, healthyKeys, activeId) {
+function usableServer(server, healthyKeys, time) {
+    return allowedByHealth(healthyKeys, server.parsed) ||
+        (healthyKeys?.size > 0 && server.localCheckAt <= time && time - server.localCheckAt < LOCAL_CHECK_VALID_MS)
+}
+
+function restrictServers(servers, healthyKeys, activeId, time) {
     return healthyKeys === undefined ? servers : new Map(
-        [...servers].filter(([id, server]) => id === activeId || allowedByHealth(healthyKeys, server.parsed))
+        [...servers].filter(([id, server]) => id === activeId || usableServer(server, healthyKeys, time))
     )
 }
 
@@ -148,9 +155,9 @@ function createManagedSignupVpn({ accountId, readAccess, readPaidAccess, current
 
     async function stopActive({ alreadyStopped = false, lost = false } = {}) {
         if (!active) return
-        // A locally verified exception is valid only for this running tunnel.
+        // Drop active-only exceptions, keep recent independent tunnel checks for rollback.
         const current = catalog?.servers.get(active.id)
-        if (current && !allowedByHealth(catalog.healthyKeys, current.parsed)) catalog.servers.delete(active.id)
+        if (current && !usableServer(current, catalog.healthyKeys, now())) catalog.servers.delete(active.id)
         const recover = lost && catalog?.source === active.source && catalog.owner === accountId()
             && deadline(catalog) > now() && !isAutostartBlocked(catalog.owner)
             ? { owner: catalog.owner, source: active.source } : null
@@ -297,6 +304,40 @@ function createManagedSignupVpn({ accountId, readAccess, readPaidAccess, current
         return false
     }
 
+    // The provider may serve two disjoint pools. If the monitor has a fresh
+    // list for only one of them, test this grant's routes via isolated TLS
+    // requests. Never accept a raw TCP connection or a previous user's probe.
+    async function verifyOtherPool(items, existing) {
+        const selected = new Map()
+        const checked = new Map()
+        const seen = new Set()
+        for (const { link, parsed } of items) {
+            if (typeof link !== 'string' || seen.has(link) || !parsed?.name || !hexProfileKey(parsed)) continue
+            seen.add(link)
+            const id = existing.get(link)?.id ?? randomUUID()
+            selected.set(id, { id, parsed, link })
+            if (selected.size === MAX_PING_SERVERS) break
+        }
+        if (!selected.size) return checked
+        pingRun?.abort()
+        const controller = new AbortController()
+        pingRun = controller
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(LOCAL_CHECK_MS)])
+        try {
+            const candidates = [...selected.values()].map(({ id, parsed }) => ({ id, parsed }))
+            await measureProfiles(candidates, { signal, onResult(id, ms) {
+                if (signal.aborted || !selected.has(id) || !Number.isSafeInteger(ms) || ms < 1 || ms > LOCAL_CHECK_MS) return
+                const at = now()
+                checked.set(selected.get(id).link, { id, localCheckAt: at, pingMeasuredAt: at, pingMs: ms, pingStale: false })
+            } })
+        } catch { /* Only completed, successful tunnel checks are usable. */ }
+        finally {
+            controller.abort()
+            if (pingRun === controller) pingRun = null
+        }
+        return checked
+    }
+
     async function list(token, preferredSource, { replaceTrial = false, forceRefresh = false } = {}) {
         const owner = accountId()
         const revision = generation
@@ -340,18 +381,30 @@ function createManagedSignupVpn({ accountId, readAccess, readPaidAccess, current
             if (catalog !== previous || active !== route || owner !== accountId() ||
                 revision !== generation || deadline(access) <= now()) return failure('VPN_MANAGED_UNAVAILABLE')
         }
+        let localChecks
+        if (healthyKeys?.size && !items.some(({ parsed }) => allowedByHealth(healthyKeys, parsed))) {
+            localChecks = await verifyOtherPool(items, existing)
+            if (catalog !== previous || owner !== accountId() || revision !== generation || deadline(access) <= now()) {
+                return failure('VPN_MANAGED_UNAVAILABLE')
+            }
+        }
         const servers = new Map()
         const seen = new Set()
         for (const { link, parsed } of items) {
             if (typeof link !== 'string' || typeof parsed?.name !== 'string' || !parsed.outbound ||
                 seen.has(link)) continue
-            if (link === running?.link ? !confirmed : !allowedByHealth(healthyKeys, parsed)) continue
+            const local = localChecks?.get(link)
+            if (link === running?.link ? !confirmed : !local && !allowedByHealth(healthyKeys, parsed)) continue
             seen.add(link)
             const old = existing.get(link)
-            const id = old?.id ?? randomUUID()
+            const id = old?.id ?? local?.id ?? randomUUID()
+            // A partial recovery of the monitor may list the next choice but
+            // omit the working tunnel. Preserve its successful local check.
+            const checkedActive = link === running?.link && confirmed && !active?.limited &&
+                healthyKeys?.size && !allowedByHealth(healthyKeys, parsed)
             servers.set(id, { id, name: parsed.name.slice(0, 120), link, parsed,
                 pingMs: old?.pingMs, pingMeasuredAt: old?.pingMeasuredAt, pingStale: old?.pingStale,
-                pingAttemptBatch: old?.pingAttemptBatch })
+                pingAttemptBatch: old?.pingAttemptBatch, localCheckAt: checkedActive ? active?.checkedAt : undefined, ...local })
         }
         if (active?.source === 'trial' && access.source === 'paid' && (!replaceTrial || !servers.size)) {
             return forceRefresh ? withCurrentCatalog(failure('VPN_MANAGED_UNAVAILABLE'), owner, revision) : snapshot()
@@ -383,7 +436,7 @@ function createManagedSignupVpn({ accountId, readAccess, readPaidAccess, current
         const healthyKeys = currentHealthyKeys(access, catalog)
         const requested = catalog.servers.get(serverId)
         if (requested) setAutostartDisabled(owner, false)
-        const servers = restrictServers(catalog.servers, healthyKeys, active?.id)
+        const servers = restrictServers(catalog.servers, healthyKeys, active?.id, now())
         catalog = { ...catalog, healthyKeys, servers, expiresAt: Math.min(catalog.expiresAt, access.expiresAt), verifiedUntil: access.verifiedUntil }
         armExpiry()
         if (active && !servers.has(active.id)) {
@@ -415,7 +468,7 @@ function createManagedSignupVpn({ accountId, readAccess, readPaidAccess, current
                 return { error: failure('VPN_MANAGED_UNAVAILABLE') }
             }
             const healthyKeys = currentHealthyKeys(access, catalog)
-            const servers = restrictServers(catalog.servers, healthyKeys, active?.id)
+            const servers = restrictServers(catalog.servers, healthyKeys, active?.id, now())
             catalog = { ...catalog, healthyKeys, servers, expiresAt: Math.min(catalog.expiresAt, access.expiresAt), verifiedUntil: access.verifiedUntil }
             armExpiry()
             if (active && !servers.has(active.id)) {
@@ -452,7 +505,7 @@ function createManagedSignupVpn({ accountId, readAccess, readPaidAccess, current
         try { lastLink = lastServer(owner) } catch { /* no saved server */ }
         const remembered = typeof lastLink === 'string'
             ? [...catalog.servers.values()].find(server => server.link === lastLink) ?? null : null
-        if (!remembered) await measureCatalog(owner, revision)
+        if (!remembered) await measureCatalog(owner, revision, { missingOnly: true })
         if (owner !== accountId() || revision !== generation || !catalog?.servers.size || deadline(catalog) <= now()) {
             return failure('VPN_MANAGED_UNAVAILABLE')
         }
@@ -491,7 +544,7 @@ function createManagedSignupVpn({ accountId, readAccess, readPaidAccess, current
         const verifiedTrial = await readGrant('trial', token, owner, revision)
         if (verifiedTrial.subscriptionUrl !== trial.catalog.subscriptionUrl || deadline(verifiedTrial) <= now()) return withCatalog()
         const healthyKeys = currentHealthyKeys(verifiedTrial, trial.catalog)
-        const servers = restrictServers(trial.catalog.servers, healthyKeys)
+        const servers = restrictServers(trial.catalog.servers, healthyKeys, undefined, now())
         if (!servers.has(trial.serverId)) return withCatalog()
         catalog = { ...trial.catalog, ...verifiedTrial, healthyKeys, servers }
         armExpiry()
@@ -509,7 +562,7 @@ function createManagedSignupVpn({ accountId, readAccess, readPaidAccess, current
             return failure('VPN_MANAGED_UNAVAILABLE')
         }
         if (active?.id === serverId && engineActive()) return snapshot()
-        if (!allowedByHealth(catalog.healthyKeys, server.parsed)) return failure('VPN_MANAGED_UNAVAILABLE')
+        if (!usableServer(server, catalog.healthyKeys, now())) return failure('VPN_MANAGED_UNAVAILABLE')
         // Telegram and WhatsApp are covered with «Подключаем VPN…» until the connect request ends (main/ipc/vpn.js).
         try { onStage('connecting') } catch { /* only the panel text */ }
         if (active) {

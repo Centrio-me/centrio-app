@@ -1,7 +1,20 @@
 // «Все мессенджеры» is a PRO mode the person can switch off; on by default.
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { accessOf, isEnabledIn } = require('../../renderer/all-inbox/access-rules')
+const { accessOf, isEnabledIn, folderPositionIn } = require('../../renderer/all-inbox/access-rules')
+
+test('new, old and malformed profiles keep the left folder column in Studio', () => {
+    for (const saved of [null, undefined, { enabled: true }, { folderPosition: 'left' }, { folderPosition: 'other' }]) {
+        assert.equal(folderPositionIn(saved, true), 'left')
+    }
+})
+
+test('Classic keeps folders on the left without clearing the Studio preference', () => {
+    const saved = Object.freeze({ folderPosition: 'top', autoFilters: false })
+    assert.equal(folderPositionIn(saved, true), 'top')
+    assert.equal(folderPositionIn(saved, false), 'left')
+    assert.equal(folderPositionIn(saved, true), 'top')
+})
 
 test('the mode is on when nothing was ever saved', () => {
     assert.equal(isEnabledIn(undefined), true)

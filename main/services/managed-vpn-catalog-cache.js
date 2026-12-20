@@ -38,6 +38,12 @@ function createManagedCatalogCache({ fetchServers, parseLink, load = () => null,
                 try { save({ url, at: memory.at, links: items.map(item => item.link).slice(0, MAX_LINKS) }) } catch { /* memory copy still helps */ }
             }
             return items
+        }).catch(error => {
+            if (startedIn === epoch && /^VPN_SUBSCRIPTION_HTTP_(?:401|403|404|410)$/.test(error?.code)) {
+                if (memory?.url === url) memory = null
+                try { if (load()?.url === url) clearSaved() } catch { /* memory was already invalidated */ }
+            }
+            throw error
         }).finally(() => { if (pending?.promise === promise) pending = null })
         pending = { url, promise }
         return promise
@@ -58,7 +64,19 @@ function createManagedCatalogCache({ fetchServers, parseLink, load = () => null,
             return download(url)
         }
         // The provider may have rotated every endpoint since the cached copy was written.
-        if (retryEmpty && age >= EMPTY_RETRY_MS) return download(url)
+        if (retryEmpty && age >= EMPTY_RETRY_MS) {
+            const previous = memory
+            try { return await download(url) } catch (error) {
+                // Only an automatic retry may reuse these candidates. The caller
+                // checks the current grant and tests the routes again.
+                const currentAge = now() - previous.at
+                if (memory === previous && currentAge >= 0 && currentAge < maxAgeMs &&
+                    /^(?:VPN_SUBSCRIPTION_(?:TIMEOUT|HTTP_(?:429|5\d\d))|ECONNRESET|ETIMEDOUT|EAI_AGAIN|ENOTFOUND)$/.test(error?.code)) {
+                    return previous.items
+                }
+                throw error
+            }
+        }
         if (age >= freshMs) download(url).catch(() => {})
         return memory.items
     }

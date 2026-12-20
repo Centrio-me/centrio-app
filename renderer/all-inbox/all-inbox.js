@@ -126,8 +126,7 @@ function createAllInbox({ state, switchTab, tGet, ipcRenderer, canOpen, openInSp
     const countEl = panel.querySelector('.ai-count')
     const badgeEl = button.querySelector('.ai-badge')
     const filterButtons = [...panel.querySelectorAll('[data-ai-filter]')]
-    // filters and folders in a column on the left (3.8.3, folder-rail.js)
-    const rail = attachFolderRail({ panel, store })
+    const rail = attachFolderRail({ panel, store, foldersLabel: t('folders', 'Папки') })
 
     let open = false
     let timer = null
@@ -177,6 +176,7 @@ function createAllInbox({ state, switchTab, tGet, ipcRenderer, canOpen, openInSp
     // the rows of filters and messengers scroll sideways with the ordinary mouse wheel
     for (const strip of [sourcesEl, panel.querySelector('.ai-filters')]) {
         strip?.addEventListener('wheel', (e) => {
+            if (strip.getAttribute('aria-orientation') === 'vertical') return
             if (Math.abs(e.deltaY) <= Math.abs(e.deltaX) || strip.scrollWidth <= strip.clientWidth) return
             e.preventDefault()
             strip.scrollLeft += e.deltaY
@@ -777,6 +777,7 @@ function createAllInbox({ state, switchTab, tGet, ipcRenderer, canOpen, openInSp
         timer = null
         if (open) {
             readAll()
+            rail?.revealSelection()
             timer = setInterval(readAll, POLL_MS)
         }
     }
@@ -841,6 +842,7 @@ function createAllInbox({ state, switchTab, tGet, ipcRenderer, canOpen, openInSp
         lastListSig = ''
         quietOnce = true
         render()
+        rail?.revealSelection()
         listEl.scrollTop = 0
     }
     filterButtons.forEach((b) => b.addEventListener('click', () => selectFilter(b.dataset.aiFilter)))

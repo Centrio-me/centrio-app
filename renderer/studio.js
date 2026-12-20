@@ -819,16 +819,6 @@ function bindStudio({
         close()
     })
     document.addEventListener('close-all-popups', close)
-    document.querySelector('.ai-filters')?.addEventListener(
-        'wheel',
-        (e) => {
-            const strip = e.currentTarget
-            if (!enabled() || !e.deltaY || e.deltaX || strip.scrollWidth <= strip.clientWidth) return
-            e.preventDefault()
-            strip.scrollLeft += e.deltaY
-        },
-        { passive: false }
-    )
     const modern = button('stack', 'Centrio 4.0', () => select(true))
     const classic = button('single', tr('Классический', 'Classic'), () => select(false))
     function select(next, persist = true) {

@@ -35,6 +35,7 @@ function fixture() {
             } } }
         },
         fetchServers: cache.read, schedule: () => null, cancel: () => {},
+        measureProfiles: (entries, options) => state.measure?.(entries, options),
         engineActive: () => state.running, startEngine: async () => { state.running = true; return 1080 },
         stopEngine: async () => { state.running = false }, probe: async port => {
             assert.equal(port, 1080)
@@ -53,6 +54,94 @@ test('catalog age uses the API clock, while stale checks are still rejected', as
     assert.equal((await list()).data.servers.length, 1)
     state.checkedAt -= 400000
     assert.equal((await list()).data.servers.length, 0)
+})
+
+test('a different provider pool gets a real local tunnel check before listing, with a second check on connect', async () => {
+    const { state, list, connect } = fixture()
+    state.profiles = [state.old, profile('silent')]
+    state.measure = (entries, { onResult }) => {
+        for (const { id, parsed } of entries) onResult(id, parsed.name === 'old' ? 45 : null)
+    }
+    const result = await list()
+    assert.equal(result.success, true)
+    assert.deepEqual(result.data.servers.map(row => [row.name, row.pingMs]), [['old', 45]])
+    assert.equal(JSON.stringify(result).includes('link-old'), false)
+    const id = result.data.servers[0].id
+    let checks = 0
+    state.probe = () => { checks++; return true }
+    assert.ok((await connect(id)).success)
+    assert.equal(checks, 1)
+    assert.equal(state.grants, 2)
+})
+
+test('local fallback never replaces an empty or stale health decision or includes a failed row alongside valid matches', async () => {
+    const { state, list } = fixture()
+    let calls = 0
+    state.measure = () => { calls++ }
+    state.checkedAt = state.now - 410000
+    assert.equal((await list()).data.servers.length, 0)
+    state.checkedAt = state.now
+    state.verified = []
+    assert.equal((await list()).data.servers.length, 0)
+    state.verified = [state.fresh]
+    state.profiles.push(state.fresh)
+    assert.deepEqual((await list(true)).data.servers.map(row => row.name), ['fresh'])
+    assert.equal(calls, 0)
+})
+
+test('switching a locally verified VPN to a broken route restores the previous working route', async () => {
+    const { state, list, connect } = fixture()
+    state.profiles = [state.old, profile('other')]
+    state.measure = (entries, { onResult }) => entries.forEach(entry => onResult(entry.id, 30))
+    const [a, b] = (await list()).data.servers
+    assert.equal((await connect(a.id)).success, true)
+    let attempts = 0
+    state.probe = () => ++attempts > 1
+    const result = await connect(b.id)
+    assert.equal(result.success, false)
+    assert.equal(result.data.activeServerId, a.id)
+    assert.equal(state.running, true)
+    assert.equal(result.data.servers.length, 2)
+})
+
+test('a partial monitor recovery still allows rollback to the locally rechecked running route', async () => {
+    const { state, list, connect } = fixture()
+    const other = profile('other')
+    state.profiles = [state.old, other]
+    state.measure = (entries, { onResult }) => entries.forEach(entry => onResult(entry.id, 30))
+    const [a, b] = (await list()).data.servers
+    assert.equal((await connect(a.id)).success, true)
+    state.verified = [other]
+    state.now += 130000
+    assert.equal((await list()).data.activeServerId, a.id)
+    let attempts = 0
+    state.probe = () => ++attempts > 1
+    const result = await connect(b.id)
+    assert.equal(result.success, false)
+    assert.equal(result.data.activeServerId, a.id)
+    assert.equal(state.running, true)
+})
+
+test('local results cannot outlive the account, grant or route verification window', async () => {
+    for (const change of ['owner', 'revoked', 'expired', 'empty']) {
+        const { state, list, connect } = fixture()
+        state.measure = (entries, { onResult }) => {
+            onResult(entries[0].id, 12)
+            if (change === 'owner') state.owner = 'other'
+        }
+        const result = await list()
+        if (change === 'owner') {
+            assert.equal(result.success, false)
+            assert.equal(result.data, undefined)
+            continue
+        }
+        assert.ok(result.success)
+        if (change === 'revoked') state.revoked = true
+        if (change === 'expired') state.now += 181000
+        if (change === 'empty') state.verified = []
+        assert.equal((await connect(result.data.servers[0].id)).success, false)
+        assert.equal(state.running, false)
+    }
 })
 
 test('unexpected engine exit can recover after a fresh grant, explicit disconnect stays off', async () => {

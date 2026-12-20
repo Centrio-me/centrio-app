@@ -2,7 +2,7 @@
 // «Все мессенджеры» (11.2026): a ПРО mode in alpha testing. This file keeps its button in step with the plan and the
 // on/off setting, draws that setting (Settings → Все мессенджеры) and the «α» note in the list's header, whose link opens
 // a new support topic in the account window.
-const { accessOf, isEnabledIn } = require('./access-rules')
+const { accessOf, isEnabledIn, folderPositionIn } = require('./access-rules')
 
 const STORE_KEY = 'allInbox'
 // the plan can change under a running app (end of a trial, a payment): checked again this often
@@ -38,9 +38,13 @@ function createAllInboxAccess({ store, tGet, hasEffectivePro, showUpgradeModal }
         if (now !== 'open' && inbox?.isOpen()) inbox.setOpen(false)
     }
 
-    function setEnabled(on) {
+    function savePreference(key, value) {
         const saved = store.get(STORE_KEY, null)
-        store.set(STORE_KEY, { ...(saved && typeof saved === 'object' ? saved : {}), enabled: !!on })
+        store.set(STORE_KEY, { ...(saved && typeof saved === 'object' ? saved : {}), [key]: value })
+    }
+
+    function setEnabled(on) {
+        savePreference('enabled', !!on)
         apply()
         renderSettings()
     }
@@ -71,18 +75,40 @@ function createAllInboxAccess({ store, tGet, hasEffectivePro, showUpgradeModal }
         document.getElementById('section-allInbox')?.classList.toggle('ai-off', off)
         if (off) return
 
+        const savedRoot = store.get(STORE_KEY, null)
+        const positionRow = el('div', 'settings-row ai-folder-position')
+        const caption = t('folderPosition', 'Расположение папок')
+        const picker = el('div', 'ai-folder-picker')
+        picker.setAttribute('role', 'radiogroup')
+        picker.setAttribute('aria-label', caption)
+        for (const [value, text] of [['left', t('foldersLeft', 'Слева')], ['top', t('foldersTop', 'Сверху')]]) {
+            const option = el('label')
+            const radio = el('input')
+            radio.type = 'radio'
+            radio.name = 'allInboxFolderPosition'
+            radio.value = value
+            radio.checked = folderPositionIn(savedRoot, true) === value
+            radio.addEventListener('change', () => {
+                if (!radio.checked) return
+                savePreference('folderPosition', value)
+                document.dispatchEvent(new CustomEvent('all-inbox-folder-position'))
+            })
+            option.append(radio, el('span', '', text))
+            picker.append(option)
+        }
+        positionRow.append(el('div', 'settings-label', caption), picker)
+        group.append(positionRow)
+
         // filters by kind (3.8.3): some people sort chats into their own folders and do not need them
         const afRow = el('div', 'settings-row')
         const afLabel = el('div', 'settings-label')
-        afLabel.append(el('span', '', t('autoFilters', 'Автофильтры')), el('span', 'settings-hint', t('autoFiltersHint', 'Личные, Группы и Каналы в колонке папок. Выключите, если раскладываете чаты по своим папкам.')))
+        afLabel.append(el('span', '', t('autoFilters', 'Автофильтры')), el('span', 'settings-hint', t('autoFiltersHint', 'Личные, Группы и Каналы рядом с вашими папками. Выключите, если раскладываете чаты по своим папкам.')))
         const afToggle = el('label', 'toggle')
         const afInput = el('input')
         afInput.type = 'checkbox'
-        const savedRoot = store.get(STORE_KEY, null)
         afInput.checked = !(savedRoot && typeof savedRoot === 'object' && savedRoot.autoFilters === false)
         afInput.addEventListener('change', () => {
-            const saved = store.get(STORE_KEY, null)
-            store.set(STORE_KEY, { ...(saved && typeof saved === 'object' ? saved : {}), autoFilters: afInput.checked })
+            savePreference('autoFilters', afInput.checked)
             document.dispatchEvent(new CustomEvent('all-inbox-autofilters'))
         })
         afToggle.append(afInput, el('span', 'toggle-slider'))

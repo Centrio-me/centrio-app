@@ -1,6 +1,6 @@
 'use strict'
 // «Все мессенджеры»: who gets the mode. It is a PRO mode (alpha testing, 11.2026), on by default, and the person can
-// switch it off in Settings → Все мессенджеры. Saved as store `allInbox: { enabled }`.
+// switch it off in Settings → Все мессенджеры. Preferences share the allInbox store with user folders.
 
 /** @param {unknown} saved the store value `allInbox` */
 function isEnabledIn(saved) {
@@ -16,4 +16,9 @@ function accessOf({ enabled, pro }) {
     return pro ? 'open' : 'locked'
 }
 
-module.exports = { accessOf, isEnabledIn }
+// Only Studio offers the horizontal strip. Switching to Classic must not overwrite that choice.
+function folderPositionIn(saved, studio) {
+    return studio && saved?.folderPosition === 'top' ? 'top' : 'left'
+}
+
+module.exports = { accessOf, isEnabledIn, folderPositionIn }

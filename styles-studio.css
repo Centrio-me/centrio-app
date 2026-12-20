@@ -148,8 +148,7 @@ html[data-studio] :is(.all-inbox-panel,.aic-head,.split-tool-body,.right-panel-s
 html[data-studio] .ai-tools {padding:0 14px;gap:10px}
 html[data-studio] .ai-search-box {background:var(--st-control);border:1px solid var(--st-divider);min-height:38px;border-radius:11px}
 html[data-studio] .ai-search-box input {background:none;box-shadow:none;font-size:13px}
-html[data-studio] .ai-filters {display:flex;flex-wrap:nowrap;gap:5px;max-width:100%;overflow:auto;scrollbar-width:thin;padding-block:4px}
-html[data-studio] :is(.ai-filters button,.todos-tab) {border:0;border-radius:99px;background:var(--st-control);font-weight:500;min-height:28px;padding:4px 10px;font-size:12px;flex-shrink:0}
+html[data-studio] .todos-tab {border:0;border-radius:99px;background:var(--st-control);font-weight:500;min-height:28px;padding:4px 10px;font-size:12px;flex-shrink:0}
 html[data-studio] :is(.ai-filters .is-on,.todos-tab.active,.settings-nav-item.active) {background:var(--st-tint)!important;color:var(--st-ink)!important}
 html[data-studio] .ai-row {min-height:66px;border-radius:14px;padding:10px;gap:11px}
 html[data-studio] .ai-row.is-active {background:color-mix(in srgb,var(--accent) 23%,var(--st-paper))}
@@ -180,7 +179,7 @@ html[data-studio] .aic-send {border-radius:12px}
         position:absolute;top:0;left:0;z-index:6;width:clamp(265px,32cqi,348px);
         height:64px;background:var(--st-paper);border-bottom:none;border-right:1px solid var(--st-divider)
     }
-    html[data-studio] .split-tool[data-tool=inbox]:has(.aic:not([hidden])) .ai-tools {margin-top:64px}
+    html[data-studio] .split-tool[data-tool=inbox]:has(.aic:not([hidden])) :is(.ai-tools,.ai-rail[data-position=left]) {margin-top:64px}
     html[data-studio] .split-tool[data-tool=inbox] .split-tool-change {font-size:19px;letter-spacing:-.65px}
     html[data-studio] .split-tool[data-tool=inbox] .split-tool-change svg:first-child {display:none}
 }
@@ -219,16 +218,60 @@ html[data-studio] :is(.onb-feature,.wl-feature) {border:1px solid var(--st-divid
 }
 @media(prefers-reduced-motion:reduce) {.st-popup,.st-button {animation:none;transition:none}}
 html[data-studio] .titlebar {max-height:unset!important;min-height:54px!important}
-html[data-studio] .all-inbox-panel.has-rail {flex-direction:column}
-html[data-studio] .all-inbox-panel.has-rail .ai-col {display:contents}
-html[data-studio] .ai-rail {order:1;width:100%;height:auto;background:none;border:0}
-html[data-studio] .ai-list {order:2}
-html[data-studio] .ai-rail .ai-filters {flex-flow:row nowrap;overflow:auto;align-items:center;padding:5px 13px 10px;gap:6px;min-height:41px}
-html[data-studio] .ai-rail .ai-filters button {width:auto;min-height:28px;flex-direction:row;white-space:nowrap;line-height:1.2}
-html[data-studio] .ai-rail-label {display:block;white-space:nowrap;overflow-wrap:normal}
-html[data-studio] .ai-rail-n {position:static}
-html[data-studio] .ai-rail-ic {display:none}
-html[data-studio] .ai-rail .ai-folder-add {min-width:40px}
+/* Folder placement belongs to Studio. Use the actual inbox width, including when a chat takes part of the split. */
+html[data-studio] .all-inbox-panel.has-rail {container:inbox-folders / inline-size}
+html[data-studio] .ai-rail[data-position=left] {background:var(--st-control);border-color:var(--st-divider)}
+html[data-studio] .ai-rail[data-position=left] .ai-filters {gap:4px}
+html[data-studio] .ai-rail[data-position=left] .ai-rail-n {right:2px;top:2px}
+html[data-studio] .ai-rail[data-position=top] {width:100%;background:none;border:0}
+html[data-studio] .ai-rail[data-position=top] .ai-filters {
+    flex:none;flex-flow:row nowrap;overflow-x:auto;overflow-y:hidden;align-items:center;padding:5px 13px 10px;
+    gap:6px;mask-image:linear-gradient(to right,#000 94%,transparent)
+}
+html[data-studio] .ai-rail[data-position=top] .ai-filters button {
+    width:auto;min-height:30px;flex-direction:row;gap:5px;white-space:nowrap;padding:4px 10px;
+    border-radius:99px;background:var(--st-control);font-size:12px;font-weight:500;line-height:1.2
+}
+html[data-studio] .ai-rail[data-position=top] .ai-filters button:hover {background:var(--bg-hover);color:var(--text-primary)}
+html[data-studio] .ai-rail[data-position=top] .ai-rail-label {display:block;max-width:140px;text-overflow:ellipsis}
+html[data-studio] .ai-rail[data-position=top] .ai-rail-n {position:static}
+html[data-studio] .ai-rail[data-position=top] .ai-rail-ic {display:none}
+html[data-studio] .ai-rail[data-position=top] .ai-folder-add .ai-rail-ic {display:grid;width:16px;height:16px}
+html[data-studio] .ai-rail[data-position=top] .ai-folder-add svg {width:16px;height:16px}
+html[data-studio] .ai-rail[data-position=top] .ai-folder-input {flex:none;width:140px}
+@container inbox-folders (max-width:370px) {
+    html[data-studio] .ai-rail[data-position=left] {width:50px}
+    html[data-studio] .ai-rail[data-position=left] .ai-filters {padding-inline:4px}
+    html[data-studio] .ai-rail[data-position=left] .ai-filters button {min-height:44px;justify-content:center}
+    html[data-studio] .ai-rail[data-position=left] :not(.ai-folder) > .ai-rail-label {position:absolute;width:1px;height:1px;clip-path:inset(50%)}
+    html[data-studio] .ai-rail[data-position=left] .ai-folder .ai-rail-label {display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:10px}
+    html[data-studio] .ai-rail[data-position=left] .ai-rail-n {right:-2px;top:-2px}
+    html[data-studio] .ai-rail[data-position=left]:has(.ai-folder-input) {width:84px}
+    html[data-studio] .ai-tools {padding-inline:12px}
+    html[data-studio] .ai-list {padding-inline:4px}
+    html[data-studio] .ai-row {gap:8px;padding-inline:8px}
+}
+@container inbox-folders (max-width:310px) {
+    html[data-studio] .ai-ava {width:36px;height:36px;flex-basis:36px}
+    html[data-studio] .ai-row {gap:6px;padding-inline:5px}
+}
+html:not([data-studio]) .settings-row.ai-folder-position {display:none!important}
+html[data-studio] .ai-folder-position {flex-wrap:wrap;gap:10px}
+html[data-studio] .ai-folder-picker {display:flex;padding:3px;gap:3px;border-radius:12px;background:var(--st-control)}
+html[data-studio] .ai-folder-picker label {position:relative;cursor:pointer;flex:1}
+html[data-studio] .ai-folder-picker input {position:absolute;width:1px;height:1px;clip-path:inset(50%)}
+html[data-studio] .ai-folder-picker span {
+    display:flex;align-items:center;justify-content:center;gap:7px;min-height:32px;padding:0 12px;
+    color:var(--text-secondary);font-size:13px;font-weight:500;border-radius:9px;white-space:nowrap
+}
+html[data-studio] .ai-folder-picker span::before {
+    content:"";width:15px;height:13px;box-sizing:border-box;border:1.5px solid currentColor;border-radius:3px;
+    box-shadow:inset 4px 0 currentColor
+}
+html[data-studio] .ai-folder-picker input[value=top] + span::before {box-shadow:inset 0 4px currentColor}
+html[data-studio] .ai-folder-picker label:hover span {color:var(--text-primary)}
+html[data-studio] .ai-folder-picker input:checked + span {background:var(--st-tint);color:var(--st-ink)}
+html[data-studio] .ai-folder-picker input:focus-visible + span {outline:2px solid var(--accent)}
 html[data-studio] .split-tool .notes-window-dialog {border:0;border-radius:0;box-shadow:none}
 html[data-studio] .split-tool .notes-edit-header {display:flex;flex-wrap:wrap}
 html[data-studio] .split-tool #notesEditTitle {flex:1 0 100%;width:100%;order:2;height:38px;text-overflow:ellipsis}
@@ -253,9 +296,6 @@ html[data-studio] body:has(.onb-screen[style*="display: flex"]) :is(.st-nav,.st-
 html[data-studio] body:has(.onb-screen[style*="display: flex"]) .titlebar-drag {flex:1}
 html[data-studio] body:has(.split-active) #titlebarActiveTab {display:none!important}
 html[data-studio] .titlebar-right {margin-left:auto}
-html[data-studio] .ai-rail .ai-filters {scrollbar-width:none;overflow-y:hidden;mask-image:linear-gradient(to right,#000 94%,transparent)}
-html[data-studio] .ai-rail .ai-filters::-webkit-scrollbar {display:none!important;height:0!important}
-html[data-studio] .ai-rail .ai-folder-input {min-width:120px}
 html[data-studio] .split-handle {background:transparent}
 html[data-studio] body:has(#studioPopup:not([hidden]),.st-drop:not([hidden])) .split-handle {visibility:hidden!important}
 html[data-studio] #studioPopup {z-index:99999}

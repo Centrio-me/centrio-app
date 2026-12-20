@@ -81,6 +81,8 @@ function parseResponseBody(raw) {
 // timeout) without retrying real HTTP error responses (4xx/5xx), so a bad
 // login attempt or a genuine validation error isn't retried pointlessly.
 const REQUEST_TIMEOUT_MS = 15000
+// The provider can take up to 20 seconds to confirm a VPN subscription.
+const VPN_ACCESS_TIMEOUT_MS = 23000
 
 function isRetryableNetworkError(err) {
     // ENOTFOUND/EAI_AGAIN: a name lookup that fails for a moment behind a system VPN (Happ and the like, 2026-12-07).
@@ -115,9 +117,16 @@ function requestOnce(method, path, body, token) {
             options.headers['Content-Length'] = Buffer.byteLength(payload)
         }
 
+        const vpnAccess = method === 'GET' &&
+            (path === '/api/payments/ultra/access' || path === '/api/auth/signup-vpn-trial/access')
+        if (vpnAccess) options.signal = AbortSignal.timeout(VPN_ACCESS_TIMEOUT_MS)
         const transport = isHttps ? https : http
         const req = transport.request(options, (res) => {
             let raw = ''
+            if (vpnAccess) {
+                res.on('error', reject)
+                res.once('aborted', () => reject(Object.assign(new Error('VPN response interrupted'), { code: 'ECONNRESET' })))
+            }
 
             res.on('data', (chunk) => {
                 raw += chunk
@@ -130,7 +139,7 @@ function requestOnce(method, path, body, token) {
                     data
                 }
                 // Catalog timestamps come from this same service. A skewed desktop clock must not hide every route.
-                if (path === '/api/payments/ultra/access' || path === '/api/auth/signup-vpn-trial/access') {
+                if (vpnAccess) {
                     const serverTime = Date.parse(res.headers.date)
                     if (Number.isFinite(serverTime)) response.serverTime = serverTime
                 }
@@ -150,7 +159,7 @@ function requestOnce(method, path, body, token) {
         // this file's history, so a request could wait on a dead socket
         // forever. `setTimeout` here fires if the socket is idle for the
         // whole duration (no data either way) and we abort it ourselves.
-        req.setTimeout(REQUEST_TIMEOUT_MS, () => {
+        req.setTimeout(vpnAccess ? VPN_ACCESS_TIMEOUT_MS : REQUEST_TIMEOUT_MS, () => {
             req.destroy(new Error('request-timeout'))
         })
 
