@@ -63,6 +63,7 @@ app.whenReady()
         assert.ok(await web.executeJavaScript(`(async () => {
             const logo = document.querySelector('.sp-studio img.startup-logo')
             await logo.decode()
+            if (getComputedStyle(logo).animationName !== 'none') return false
             return logo.naturalWidth >= 960 && document.querySelectorAll('.sp-studio :is(img, image)').length === 1
         })()`))
         for (const name of ['max', 'whatsapp', 'telegram', 'vk']) {

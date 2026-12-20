@@ -252,7 +252,10 @@
     position:relative;pointer-events:none;width:min(100%,62vh);aspect-ratio:1;justify-self:center;
     filter:drop-shadow(0 26px 26px #0504138c)
 }
-#startupSplash .startup-logo {display:block;width:100%;height:100%;object-fit:contain;filter:none}
+#startupSplash .startup-logo {
+    display:block;width:100%;height:100%;object-fit:contain;filter:none;
+    position:static;z-index:auto;animation:none
+}
 #startupSplash .startup-logo.is-org-logo {padding:12%;border-radius:24%;box-sizing:border-box}
 @media(prefers-reduced-motion:no-preference) {
     #startupSplash:not(.hidden) .sp-studio {animation:spFocus .56s cubic-bezier(.15,.64,.29,1) both}
