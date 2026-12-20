@@ -1,3 +1,5 @@
+const { getMessengerIcon } = require('./constants')
+
 function createChangeIconUiApi({
     state,
     applyI18n
@@ -9,7 +11,7 @@ function createChangeIconUiApi({
         state.changeIconNewSrc = null
         document.getElementById('changeIconUrl').value = ''
         document.getElementById('changeIconModal').classList.add('show')
-        updateChangeIconPreview(messenger.icon, messenger.name)
+        updateChangeIconPreview(getMessengerIcon(messenger), messenger.name)
         applyI18n()
     }
 

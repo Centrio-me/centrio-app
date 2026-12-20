@@ -266,6 +266,24 @@ window.splitCheck = (async () => {
     store.set('split.saved', saved)
     check(s.restoreSaved(), 'restore saved layout')
     check(state.splitInboxPrimary && document.querySelectorAll('.split-tool').length === 4, 'four panes not restored')
+    // A tools-only layout can be synced from a PC whose hidden backing tab no longer exists.
+    const previousPresets = store.get('splitPresets', [])
+    const savedTools = {
+        id: 'old-tools', layout: '2x2', inboxPrimary: true,
+        memberIds: ['old-tab', toolId('notes'), toolId('todos')],
+        zoneIds: ['old-tab', toolId('notes'), null, toolId('todos')]
+    }
+    store.set('splitPresets', [savedTools, { ...savedTools, id: 'visible-tab', inboxPrimary: false }])
+    s.exitSplitMode()
+    check(!s.applyPreset('visible-tab'), 'missing visible service was silently substituted')
+    check(s.applyPreset('old-tools'), 'tool layout depended on a removed tab')
+    check(state.splitInboxPrimary && state.splitZoneIds[0] === 'tg', 'lost primary inbox')
+    check(state.splitZoneIds[2] === null && state.splitZoneIds[3] === toolId('todos'), 'empty slot shifted')
+    check(store.get('splitPresets')[0].memberIds[0] === 'old-tab', 'mutated shared preset')
+    s.exitSplitMode()
+    store.set('splitPresets', previousPresets)
+    store.set('split.saved', saved)
+    check(s.restoreSaved(), 'restore layout after switching presets')
     vaultLocked = false
     await passwords.refresh()
     check(!document.querySelector('.pm-fill-btn'), 'autofill offered for a hidden messenger')

@@ -24,6 +24,47 @@ test('the visible pane wins even over a saved choice', () => {
     assert.deepEqual(pickNotificationTarget({ state, id: 'wa', choice: 'window', presets }), { kind: 'pane' })
 })
 
+test('a detached messenger uses its existing window, even when its placeholder is in the split', () => {
+    const state = { splitMode: true, splitLayout: '3col', activeTabId: 'tg', splitZoneIds: ['tg', 'wa', 'max'], detachedTabs: new Set(['wa']) }
+    for (const choice of ['', 'window', 'preset:p2']) {
+        assert.deepEqual(pickNotificationTarget({ state, id: 'wa', choice, presets }), { kind: 'window' })
+    }
+    assert.deepEqual(pickNotificationTarget({ state, id: 'tg', presets }), { kind: 'pane' })
+    state.detachedTabs.delete('wa')
+    assert.deepEqual(pickNotificationTarget({ state, id: 'wa', presets }), { kind: 'pane' })
+})
+
+test('the bell and a system notification reveal a split pane before focusing it, or restore its window', (t) => {
+    const { EventEmitter } = require('node:events')
+    const { bindWindowUi } = require('../renderer/window-bind')
+    const { createDetachedApi } = require('../renderer/detached-windows')
+    const state = { splitMode: true, splitLayout: '3col', activeTabId: 'tg', splitZoneIds: ['tg', 'wa', 'max'], detachedTabs: new Set() }
+    const actions = []
+    const ipcRenderer = new EventEmitter()
+    const detached = createDetachedApi({
+        state,
+        getMessengerById: id => ({ id }),
+        invokeIpc: async (method, id) => actions.push([method, id])
+    })
+    global.window = {}
+    global.document = Object.assign(new EventTarget(), { getElementById: () => null })
+    t.after(() => { delete global.document; delete global.window })
+    global.document.addEventListener('centrio-switch-request', e => actions.push(['switch', e.detail.id]))
+    bindWindowUi({
+        state, ipcRenderer, store: { get: () => ({}) },
+        getSplitApi: () => ({ focusPresetMember: id => actions.push(['focus', id]) }),
+        detachMessenger: detached.detach,
+        switchTab: () => assert.fail('must not replace a pane'),
+        exitSplitMode: () => assert.fail('must not close the split')
+    })
+    global.window.__centrioOpenForNotification('wa')
+    assert.deepEqual(actions, [['switch', 'wa'], ['focus', 'wa']])
+    actions.length = 0
+    state.detachedTabs.add('wa')
+    ipcRenderer.emit('notification-clicked-id', 'wa')
+    assert.deepEqual(actions, [['detached:focus', 'wa']])
+})
+
 test('"open in preset" opens that preset', () => {
     assert.deepEqual(pickNotificationTarget({ state: base, id: 'wa', choice: 'preset:p2', presets }), { kind: 'preset', presetId: 'p2' })
 })

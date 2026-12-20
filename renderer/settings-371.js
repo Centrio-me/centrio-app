@@ -221,7 +221,8 @@ function bindSettings371({ state, store, tGet, invokeIpc, getMorningSummary }) {
         group.appendChild(row(tGet('v371.ms.settingsTitle'), tGet('v371.ms.settingsHint'), toggle(ms.isEnabled(), (on) => { ms.setEnabled(on); renderMorningSummary() })))
         group.appendChild(row('', '', button(tGet('v371.ms.showNow'), 'vsc-btn-secondary', () => {
             const shown = ms.showNow()
-            if (!shown) renderMorningSummary(tGet('v371.ms.nothing'))
+            if (shown) document.getElementById('closeSettingsBtn')?.click()
+            else renderMorningSummary(tGet('v371.ms.nothing'))
         })))
         if (message) group.appendChild(el('div', 'v371-note', message))
     }

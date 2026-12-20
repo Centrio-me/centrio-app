@@ -546,7 +546,8 @@ function bindVpnUi ({
   // ── Открыть/закрыть панель ────────────────────────────────────────
   function positionPanel () {
     if (panel.style.display === 'none') return
-    const rect = btn.getBoundingClientRect()
+    const anchor = btn.closest('.st-overflow-actions') ? document.getElementById('studioTools') : btn
+    const rect = (anchor || btn).getBoundingClientRect()
     // Measure the layout box so the opening animation does not shift the final anchor.
     const width = panel.offsetWidth
     const height = panel.offsetHeight

@@ -1,4 +1,4 @@
-const { isChatWidgetMessenger } = require('./constants')
+const { isChatWidgetMessenger, getMessengerIcon } = require('./constants')
 const { createPageMenu } = require('./page-menu')
 const { watchTab, isTabGone } = require('./tab-recovery')
 const { getFocusedMessengerId } = require('./focused-messenger')
@@ -888,7 +888,7 @@ function createWebviewTabsApi({
         icon.width = 16
         icon.height = 16
         icon.className = 'tab-icon'
-        icon.src = messenger.icon || `https://www.google.com/s2/favicons?domain=${hostname}&sz=32`
+        icon.src = getMessengerIcon(messenger) || `https://www.google.com/s2/favicons?domain=${hostname}&sz=32`
         icon.onerror = () => {
             if (icon.src.includes('logomessenger') || icon.src.includes('assets')) {
                 icon.src = `https://www.google.com/s2/favicons?domain=${hostname}&sz=32`

@@ -11,6 +11,7 @@
 // The look is a body class (folders-modern / folders-classic): classic keeps
 // every old rule untouched, modern only adds rules under .folders-modern.
 const { getCaption } = require('./add-modal-catalog')
+const { getMessengerIcon } = require('./constants')
 
 const COLORS = ['#6366f1', '#f59e0b', '#22c55e', '#ef4444', '#06b6d4', '#ec4899']
 // A folder with no saved colour (new, or created by the team owner) gets the default one, so every
@@ -67,7 +68,7 @@ function createFoldersModern({ state, store, tGet, getLanguage, updateMuteIcon, 
             if (messenger) {
                 const image = document.createElement('img')
                 image.alt = ''
-                image.src = messenger.icon
+                image.src = getMessengerIcon(messenger)
                 container.appendChild(image)
             } else {
                 container.appendChild(node('span', 'mosaic-empty'))

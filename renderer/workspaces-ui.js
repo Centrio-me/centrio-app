@@ -491,8 +491,12 @@ function createWorkspacesUiApi({
                 document.body.appendChild(menuEl)
                 menuEl.style.position = 'fixed'
                 const rect = btn.getBoundingClientRect()
-                menuEl.style.top = `${Math.round(rect.top)}px`
-                menuEl.style.left = `${Math.round(rect.right + 6)}px`
+                menuEl.style.display = 'block'
+                const left = rect.right + 6 + menuEl.offsetWidth <= window.innerWidth - 8
+                    ? rect.right + 6 : rect.left - 6 - menuEl.offsetWidth
+                const top = Math.min(rect.top, window.innerHeight - menuEl.offsetHeight - 36)
+                menuEl.style.top = `${Math.max(8, Math.round(top))}px`
+                menuEl.style.left = `${Math.max(8, Math.round(left))}px`
             }
             menuEl.style.display = 'block'
             menuOpen = true

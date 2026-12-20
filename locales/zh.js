@@ -1643,6 +1643,8 @@ module.exports = {
     },
 
     notes: {
+        unsavedIndicator: '未保存',
+        retrySave: '重试',
         panelTitle: '笔记',
         imageTooBig: "图片超过 10 MB，未添加",
         imageTooMany: "这条笔记已有 40 张图片",

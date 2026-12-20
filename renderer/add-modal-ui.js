@@ -10,6 +10,7 @@
 // (--tile-glow), the SyntaxAI promo is the first entry of the AI category and
 // the popular items are shown both under "Популярные" and in their own category.
 const { getCaption } = require('./add-modal-catalog')
+const { getMessengerIcon } = require('./constants')
 const { defaultVpnFor } = require('../shared/vpn-default')
 
 const CATEGORY_ORDER = ['messengers', 'mail', 'productivity', 'ai', 'media', 'documents', 'calls']
@@ -89,7 +90,7 @@ function createAddModalUiApi({
             custom: true,
             name: base.charAt(0).toUpperCase() + base.slice(1),
             url: parsed.href,
-            icon: faviconUrl(parsed.hostname),
+            icon: getMessengerIcon({ url: parsed.href }) || faviconUrl(parsed.hostname),
             color: CUSTOM_COLOR,
             category: 'custom'
         }

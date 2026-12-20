@@ -2,6 +2,7 @@
 // Header next to the logo (#titlebarActiveTab). One tab: its icon and name. A split (3.7.2, user request): every pane
 // is on screen at once, so every pane is shown, the focused one highlighted.
 const { getFocusedMessengerId } = require('./focused-messenger')
+const { getMessengerIcon } = require('./constants')
 const { toolKey, toolId } = require('./split-members')
 
 function describeTitlebar(state, labelFor = () => '') {
@@ -15,7 +16,7 @@ function describeTitlebar(state, labelFor = () => '') {
         const key = toolKey(id)
         if (key) return { id, name: labelFor(key), icon: '', focused: i === focus }
         const m = id && (state.activeMessengers || []).find(m => m.id === id)
-        return m && { id, name: m.name || '', icon: m.icon || '', focused: id === focusedId }
+        return m && { id, name: m.name || '', icon: getMessengerIcon(m) || '', focused: id === focusedId }
     }).filter(Boolean)
 }
 

@@ -18,12 +18,15 @@
 // рендерится в add-modal-ui.js как отдельная выборка по этому флагу, а не
 // как основная группировка. Одна и та же запись показывается дважды
 // (в "Популярные" и в своей теме) — так и задумано.
+// Original 720 × 720 app artwork from https://max.ru/s/img/big-logo.png.
+// Keep this path stable for existing local profiles and cloud accounts.
+const MAX_ICON = 'assets/logomessenger/max.png'
 const popularMessengers = [
     // ── Топ-8 (также помечены popular: true — см. коммент выше) ────────
     { name: 'Telegram',         url: 'https://web.telegram.org/k/',         icon: 'assets/logomessenger/telegram.png',      color: '#2AABEE', category: 'messengers', popular: true },
     { name: 'WhatsApp',         url: 'https://web.whatsapp.com',            icon: 'assets/logomessenger/whatsapp.png',      color: '#25D366', category: 'messengers', popular: true },
     { name: 'VK',               url: 'https://vk.com/im',                   icon: 'assets/logomessenger/vk.png',            color: '#0077FF', category: 'messengers', popular: true },
-    { name: 'MAX',              url: 'https://web.max.ru/',                 icon: 'assets/logomessenger/max.png',           color: '#FF5C00', category: 'messengers', popular: true },
+    { name: 'MAX',              url: 'https://web.max.ru/',                 icon: MAX_ICON,                                color: '#FF5C00', category: 'messengers', popular: true },
     { name: 'Mail.ru',          url: 'https://mail.ru',                     icon: 'assets/logomessenger/mailru.png',        color: '#005FF9', category: 'mail', popular: true },
     { name: 'Yandex Mail',      url: 'https://mail.yandex.ru',              icon: 'assets/logomessenger/yandex.png',        color: '#FC3F1D', category: 'mail', popular: true },
     { name: 'Rambler',          url: 'https://mail.rambler.ru',             icon: 'assets/logomessenger/rambler.png',       color: '#ED1C24', category: 'mail', popular: true },
@@ -228,7 +231,19 @@ function isChatWidgetMessenger(m) {
     return !!m && (m.native === 'chat-widget' || m.url === CHAT_WIDGET_URL)
 }
 
+// Older versions used these tiny automatic favicons for URL additions and
+// the reset button. Resolve only these exact defaults, never rewrite a profile.
+function getMessengerIcon({ url, icon, customIcon }) {
+    if (customIcon || icon === MAX_ICON) return icon
+    const host = /^https?:\/\/((?:web\.)?max\.ru)(?=[/?#]|$)/i.exec(url)?.[1].toLowerCase()
+    if (!host) return icon
+    const google = `https://www.google.com/s2/favicons?domain=${host}&sz=`
+    if (!icon || icon === google + '32' || icon === google + '64' || icon === `https://icon.horse/icon/${host}`) return MAX_ICON
+    return icon
+}
+
 module.exports = {
+    getMessengerIcon,
     popularMessengers,
     syntaxAiPromo,
     folderIcons,

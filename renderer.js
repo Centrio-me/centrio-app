@@ -18,7 +18,7 @@ const { getFocusedMessengerId, getVisibleMessengerIds } = require('./renderer/fo
 const { paintTitlebar } = require('./renderer/titlebar-tabs')
 const { createTaskCalendar } = require('./renderer/task-calendar')
 const { defaultVpnFor } = require('./shared/vpn-default')
-const { popularMessengers, syntaxAiPromo, folderIcons, PAGE_SIZE, isChatWidgetMessenger } = require('./renderer/constants')
+const { popularMessengers, syntaxAiPromo, folderIcons, PAGE_SIZE, isChatWidgetMessenger, getMessengerIcon } = require('./renderer/constants')
 const { createCloudStore, createCloudApi } = require('./renderer/cloud')
 const { createSoundsApi } = require('./renderer/sounds')
 const { bindDownloads } = require('./renderer/downloads')
@@ -1257,7 +1257,7 @@ async function bootstrap() {
         })()
 
         const iconSources = [
-            messenger.icon,
+            getMessengerIcon(messenger),
             `https://www.google.com/s2/favicons?domain=${hostname}&sz=64`,
             `https://icon.horse/icon/${hostname}`
         ]

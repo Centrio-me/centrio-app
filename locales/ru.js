@@ -1728,6 +1728,8 @@ module.exports = {
     },
 
     notes: {
+        unsavedIndicator: 'Не сохранено',
+        retrySave: 'Повторить',
         panelTitle: 'Заметки',
         imageTooBig: "Картинка больше 10 МБ — не добавлена",
         imageTooMany: "В заметке уже 40 картинок",

@@ -8,13 +8,6 @@ html[data-studio] .titlebar-drag {
 html[data-studio] .titlebar :is(#studioNav,.st-top,.titlebar-right,.st-button,.st-button *) {
     -webkit-app-region:no-drag !important
 }
-@media(min-width:1240px) {
-    html[data-studio] .titlebar:is(.tabs-hidden,:has(#tabsBar:empty)):has(#pinnedPresets:empty) {
-        .titlebar-drag, #tabsBar:empty {display:none!important}
-        .titlebar-right {margin-left:auto}
-        #studioNav {top:50%;transform:translate(-50%,-50%);left:min(50%,calc(100% - 666px))}
-    }
-}
 html[data-studio] #sidebarCollapseBtn {display:none!important}
 #studioSidebar {display:none}
 html[data-studio] #studioSidebar {
@@ -78,7 +71,7 @@ body:has(
     #changelogBackdrop[style*="display: block"], #changelogBackdrop[style*="display: flex"]
 ) {
     --steps-layer:900;
-    & > :is(.split-handle,#splitZones,#splitPicker,#splitLayoutPicker,#splitZonePicker) {display:none!important}
+    & > :is(.split-handle,#splitZones,#splitPicker,#splitLayoutPicker,#splitZonePicker,.ai-bubble) {display:none!important}
 }
 html.st-extra body,
 body:has(
@@ -90,7 +83,7 @@ body:has(
     #splitPicker[style*="display: flex"]
 ) {
     --steps-layer:900;
-    & > :is(.split-handle,#splitZones) {visibility:hidden!important;pointer-events:none!important}
+    & > :is(.split-handle,#splitZones,.ai-bubble) {visibility:hidden!important;pointer-events:none!important}
 }
 /* The starter card can stay open for days. Keep the rest of the split
    resizable while the card covers just the portion underneath it. */

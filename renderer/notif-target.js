@@ -16,6 +16,8 @@ function normalizeChoice(value) {
  * @returns {{kind:'pane'}|{kind:'preset',presetId:string}|{kind:'window'}|{kind:'tab'}}
  */
 function pickNotificationTarget({ state, id, choice, presets }) {
+    // The grid keeps a placeholder while the messenger lives in a separate window.
+    if (state?.detachedTabs?.has(id)) return { kind: 'window' }
     if (state?.splitMode && getVisibleMessengerIds(state).includes(id)) return { kind: 'pane' }
     const pick = normalizeChoice(choice)
     if (pick === 'window') return { kind: 'window' }

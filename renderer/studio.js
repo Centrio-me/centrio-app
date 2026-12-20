@@ -17,7 +17,6 @@ const paths = {
     shrink: '<path d="M10 4v6H4m0-6 6 6M4 14h6v6m0-6-6 6M20 4l-6 6m0-6v6h6m-6 10v-6h6m0 6-6-6"/>',
     save: '<path d="M5 21V5q0-2 2-2h10q2 0 2 2v16l-7-5-7 5ZM9 9h6m-3-3v6"/>',
     dots: '<path stroke-width="3.4" d="M5 12h.1m6.9 0h.1m6.9 0h.1"/>',
-    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/>',
     tick: '<path d="m4 12 5 5L20 6"/>',
     sidebar: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/>',
     detach: '<path d="M13 4h7v7m0-7L10 14M9 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>',
@@ -474,20 +473,8 @@ function bindStudio({
     const closeAlerts = button('close', tr('Закрыть уведомления', 'Close notifications'), () => notice.click(), true)
     closeAlerts.classList.add('st-alert-close')
     by('appNotifPanel').querySelector('.app-notif-header-actions').append(closeAlerts)
-    top.append(
-        windowButton,
-        split,
-        alerts,
-        button(
-            'sun',
-            tr('Внешний вид', 'Appearance'),
-            () => {
-                by('settingsBtn').click()
-                document.querySelector('.settings-nav-item[data-section="appearance"]')?.click()
-            },
-            true
-        )
-    )
+    top.append(windowButton, split, alerts)
+    const setTitlebar = require('./studio-titlebar').bindStudioTitlebar({ enabled, tr })
     const proxies = []
     for (const k of ['notes', 'todos', 'passwords']) {
         const original = by(k + 'Btn')
@@ -524,6 +511,7 @@ function bindStudio({
     const extras = button('dots', tr('Все инструменты', 'All tools'), null, true)
     shelf.append(extras)
     const hideTools = require('./studio-frame').bindStudioFrame({ root, button, enabled, tr, extras })
+    require('./studio-rail').bindStudioRail({ root, enabled, extras, proxies })
     function syncProxies() {
         for (const { original, proxy } of proxies) {
             proxy.hidden =
@@ -853,6 +841,7 @@ function bindStudio({
             delete root.dataset.studio
             clearBars()
         }
+        setTitlebar(next)
         if (persist) localStorage.setItem('centrio.ui.generation', next ? '4' : 'classic')
         for (const [node] of statusActions) {
             if (next) {

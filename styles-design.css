@@ -122,7 +122,6 @@ html[data-studio] #settingsModal #studioChoice.sx-hidden {display:none!important
     html[data-studio] #settingsModal .sx .settings-sidebar {width:190px}
     html[data-studio] #settingsModal .sx .settings-nav-item {padding-inline:7px;gap:6px}
 }
-@media(max-width:850px) {html[data-studio] #studioWindow {display:none}}
 @media(prefers-reduced-motion:no-preference) {
     #studioIntro[open] {animation:studio-arrive 200ms ease-out}
     @keyframes studio-arrive {from{opacity:0;transform:translateY(7px)}}

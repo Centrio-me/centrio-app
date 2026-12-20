@@ -23,7 +23,7 @@ const { paintTitlebar } = require('./titlebar-tabs')
 const Tree = require('./split-tree')
 const { createSplitTools } = require('./split-tools')
 const Studio = require('./studio-layout')
-const { allowedMembers, placeTools, toolKey } = require('./split-members')
+const { allowedMembers, placeTools, toolKey, keys: splitToolKeys } = require('./split-members')
 const { tGet } = require('./i18n')
 
 // Раскладки-сетки (доп. к классическому 2col выше) — прямоугольники в % от
@@ -1473,11 +1473,21 @@ function createSplitApi ({
     // активен (перестраивает в новую раскладку), и когда он выключен.
     function applyPreset (id) {
         const preset = getPresets().find(p => p.id === id)
-        if (!preset) return false
-        state.splitPresetId = null
-
-        const existingIds = allowedMembers(preset.memberIds, state.activeMessengers.filter(m => tools.canUse(m.id)), tools.enabled)
+        if (!preset || !Array.isArray(preset.memberIds)) return false
+        let { memberIds, zoneIds } = preset
+        const available = state.activeMessengers.filter(m => tools.canUse(m.id))
+        // A tools-only split stores a hidden webview in slot zero. Rebind it locally
+        // if removed, without substituting a different account in a visible pane.
+        const primaryTool = preset.inboxPrimary === true ? 'inbox' : preset.studio?.primary
+        if (splitToolKeys.includes(primaryTool) && tools.enabled(primaryTool) &&
+            memberIds.length > 1 && memberIds.slice(1).every(toolKey) &&
+            !available.some(m => m.id === memberIds[0]) && available.some(m => m.id === state.activeTabId)) {
+            if (Array.isArray(zoneIds) && zoneIds[0] === memberIds[0]) zoneIds = [state.activeTabId, ...zoneIds.slice(1)]
+            memberIds = [state.activeTabId, ...memberIds.slice(1)]
+        }
+        const existingIds = allowedMembers(memberIds, available, tools.enabled)
         if (existingIds.length === 0) return false
+        state.splitPresetId = null
 
         const primaryId = existingIds[0]
 
@@ -1564,8 +1574,8 @@ function createSplitApi ({
         }
         state.splitMode = wasSplitMode
 
-        const gridMembers = Array.isArray(preset.zoneIds) && preset.zoneIds[0] === primaryId
-            ? preset.zoneIds.map(mid => existingIds.includes(mid) ? mid : null)
+        const gridMembers = Array.isArray(zoneIds) && zoneIds[0] === primaryId
+            ? zoneIds.map(mid => existingIds.includes(mid) ? mid : null)
             : existingIds
         const opened = preset.layout === '2col'
             ? enterSplitMode(existingIds[1], preset.inboxPrimary === true)

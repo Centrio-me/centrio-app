@@ -217,21 +217,6 @@ html[data-studio] :is(.onb-feature,.wl-feature) {border:1px solid var(--st-divid
     html[data-studio] #activityBar .activity-bottom {gap:0}
     html[data-studio] .titlebar {height:48px!important}
 }
-@media(max-width:1260px) {
-    html[data-studio] .titlebar-active-tab {display:none!important}
-    html[data-studio] .titlebar-drag {flex:0 0 6px}
-    .st-nav .st-button {padding-inline:8px}
-}
-@media(max-width:1040px) {
-    .st-nav span,#studioSplit span {display:none}
-    .st-nav .st-button {width:34px;padding:0}
-    html[data-studio] .titlebar-left .app-name {display:none}
-    html[data-studio] .titlebar-left {padding:0 4px}
-}
-@media(max-width:840px) {
-    .st-top>button:last-child,.st-nav .st-button:last-child {display:none}
-    html[data-studio] .titlebar .window-btn {width:27px}
-}
 @media(prefers-reduced-motion:reduce) {.st-popup,.st-button {animation:none;transition:none}}
 html[data-studio] .titlebar {max-height:unset!important;min-height:54px!important}
 html[data-studio] .all-inbox-panel.has-rail {flex-direction:column}
@@ -298,9 +283,6 @@ html[data-studio] .aic-unread-bar::before,html[data-studio] .aic-unread-bar::aft
 html[data-studio] .aic-unread-bar>span {font-size:12px;font-weight:500;color:var(--text-secondary)}
 html[data-studio] .onb-body {align-items:safe center}
 html[data-studio] .onb-services-body {justify-content:safe center}
-@media(min-width:1240px) {
-    html[data-studio] .titlebar:is(.tabs-hidden,:has(#tabsBar:empty)):has(#pinnedPresets:empty) .st-nav {position:absolute;left:min(50%,calc(100% - 648px));transform:translateX(-50%)}
-}
 @media(max-width:930px) {
     html[data-studio] .onb-body {justify-content:safe center;min-height:auto;align-items:center}
     #settingsModal #studioChoice.settings-group {grid-template-columns:repeat(2,minmax(0,1fr))!important}

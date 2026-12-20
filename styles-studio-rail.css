@@ -1,0 +1,200 @@
+/* One vertical rhythm for shortcuts, folders and accounts. All spacing is
+   inside each row, so a badge at the top still belongs to the same hit area. */
+html[data-studio] .main-container:not(.sidebar-top,.sidebar-bottom) #activityBar {
+    --rail-pitch: 46px;
+    --rail-cell: calc(var(--rail-pitch) - 4px);
+    --rail-logo: clamp(26px, calc(var(--rail-pitch) - 12px), 30px);
+    --rail-rule: color-mix(in srgb,var(--text-secondary) 18%,transparent);
+    padding-block: 4px 5px !important;
+    gap: 0 !important;
+    box-sizing: border-box;
+    border-inline: 0 !important;
+    justify-content: flex-start;
+    & > .activity-top {
+        flex: 0 1 auto !important;
+        gap: 0;
+        min-height: 0;
+        overflow-x: clip;
+        overflow-y: visible;
+    }
+    & .activity-divider, & .dock-sep { display:none }
+    & > .activity-bottom {
+        margin-top: 0 !important;
+        padding-block: 0;
+        flex: none;
+        gap: 0;
+    }
+    & > .activity-bottom:empty {display:none}
+    & > .st-shelf {
+        margin-top:auto;
+        gap:0;
+        padding-block:5px 0;
+        border:0;
+        flex:none;
+        position:relative;
+    }
+    & > .st-shelf::before {
+        content:""; position:absolute; top:2px; left:50%; transform:translateX(-50%);
+        width:25px; height:1px; background:var(--rail-rule);
+    }
+    & > .st-shelf .st-button {
+        display:flex;
+        width:var(--rail-cell);
+        height:var(--rail-cell);
+        margin:2px 0;
+        border-radius:12px;
+        justify-content:center;
+        align-items:center;
+    }
+    & .st-shelf .st-button.st-unpin {display:none}
+    & #messengerList {
+        flex:0 1 auto !important;
+        max-height:var(--rail-max);
+        scroll-snap-type:y proximity;
+        min-height:0;
+        overflow-x:hidden;
+        overflow-y:auto;
+        overscroll-behavior:contain;
+        padding-block:2px;
+        gap:0;
+        scroll-padding-block:3px;
+        scrollbar-width:none;
+    }
+    & .workspace-switcher {flex:none; margin:0}
+    & :is(.activity-btn, .folder-header, .messenger-item) {
+        box-sizing:border-box;
+        flex-shrink:0;
+        height:var(--rail-cell);
+        min-height:var(--rail-cell);
+        margin-block:2px;
+    }
+    & #messengerList > :is(.messenger-item, .folder-item) {scroll-snap-align:start}
+    & :is(.activity-btn, .folder-header, .messenger-item, .workspace-rail-chip, .st-button):focus-visible {
+        outline:2px solid var(--st-ink);
+        outline-offset:-2px;
+    }
+    &.sidebar-expanded {
+        & #messengerList {min-height:0}
+        & .workspace-switcher-menu-inline {max-height:30vh; overflow-y:auto}
+        & .st-shelf {flex-wrap:nowrap; gap:1px; width:100%}
+        & #cloudBtn {height:max(46px,var(--rail-cell))}
+    }
+    &:not(.sidebar-expanded) {
+        width:clamp(64px,5vw,70px)!important;
+        & .workspace-switcher {justify-content:center;align-items:center;width:100%;padding:0}
+        & .workspace-rail {
+            display:flex;
+            align-items:center;
+            margin:0 auto;
+            padding:0;
+            gap:0;
+            width:var(--rail-cell);
+            border-radius:13px;
+            border:0;
+            box-shadow:inset 0 0 0 1px var(--rail-rule);
+            background:color-mix(in srgb,var(--text-primary) 4%,transparent);
+        }
+        & .workspace-rail-chip {
+            width:calc(var(--rail-cell) - 6px);
+            height:calc(var(--rail-pitch) - 6px);
+            margin:3px 0;
+            border-radius:10px;
+            flex:none;
+        }
+        & .workspace-rail-chip.active {
+            color:var(--ws-color,var(--st-ink));
+            background:color-mix(in srgb,var(--ws-color,var(--accent)) 19%,transparent);
+            box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ws-color,var(--accent)) 52%,transparent);
+        }
+        & .workspace-rail-chip .ws-count {top:-2px;right:-6px}
+        & .workspace-rail-chip svg {width:17px;height:17px}
+        &.st-one-space .workspace-rail {display:none}
+        &.st-one-space .workspace-switcher.has-rail .workspace-switcher-btn {
+            display:flex;
+            color:var(--st-ink);
+            background:var(--st-tint);
+            box-shadow:inset 0 0 0 1px var(--rail-rule);
+        }
+        &.st-one-space .workspace-switcher.has-rail .workspace-switcher-btn::after {
+            content:"";position:absolute;bottom:5px;right:5px;width:4px;height:4px;
+            border-right:1px solid currentColor;border-bottom:1px solid currentColor;
+        }
+        & :is(.folder-header,.messenger-item,.activity-btn) {
+            width:var(--rail-cell);
+            padding-inline:0;
+            justify-content:center;
+            align-items:center;
+            margin-inline:auto;
+            border-radius:clamp(10px,1vw,13px);
+        }
+        & .folder-item {
+            width:100%;align-items:center;justify-content:center;
+            padding:0;margin-inline:auto;min-height:var(--rail-pitch);
+        }
+        & .folder-icon-wrap {margin:0;display:grid;place-items:center}
+        & .folder-item.has-members .folder-icon-wrap {height:var(--rail-logo);width:var(--rail-logo)}
+        & .folder-item.has-members .folder-mosaic {max-width:var(--rail-logo);max-height:var(--rail-logo)}
+        & :is(.messenger-icon-wrap,.messenger-icon) {
+            width:var(--rail-logo);height:var(--rail-logo);
+            min-width:var(--rail-logo); min-height:var(--rail-logo);
+            flex:none;margin:0;
+        }
+        & .messenger-icon {object-fit:contain; transform:none; border-radius:28%}
+        & .messenger-item.active {background:var(--st-tint)}
+        /* Restoring a folder can mark it open even with a different service
+           selected. Only the folder that owns the selection gets a marker. */
+        & .folder-item:not(:has(.messenger-item.active)) .folder-header::before {display:none}
+        & .folder-item.open:not(.panel-active,:hover,:has(.messenger-item.active)) .folder-header {background:transparent}
+        & .messenger-item::before, & .folder-header::before {
+            left:calc((var(--rail-cell) - clamp(64px,5vw,70px)) / 2 + 3px);
+            width:3px;height:21px;border-radius:4px;
+        }
+        & .messenger-badge, & .folder-badge {
+            top:0;right:-3px;box-shadow:none;
+            border:1.5px solid var(--st-bg);max-height:17px;
+        }
+        & .sidebar-divider {margin:4px auto!important}
+        & #addMessengerBtn {
+            width:calc(var(--rail-cell) - 4px)!important;height:calc(var(--rail-cell) - 4px)!important;
+            min-height:0;margin:4px auto;
+            border:1px dashed color-mix(in srgb,var(--text-secondary) 32%,transparent)!important;
+        }
+        & .activity-bottom .activity-btn > svg, & .st-shelf .st-button > svg {height:19px;width:19px}
+    }
+}
+html[data-studio] .st-overflow-actions {
+    display:flex; flex-direction:column; align-items:center; gap:3px; flex:none;
+    border-bottom:1px solid var(--st-divider);padding-bottom:4px;
+    width:100%;
+}
+.st-overflow-actions:empty, html:not([data-studio]) .st-overflow-actions {display:none!important}
+html[data-studio] .st-overflow-actions .activity-btn {position:relative}
+html[data-studio] #rightActivityBar .activity-btn:not(.active,:disabled,.connected) {
+    color:var(--text-secondary);
+    opacity:1;
+}
+html[data-studio] #rightActivityBar .activity-btn:is(:hover,:focus-visible) {
+    color:var(--text-primary);
+    background:var(--st-tint);
+}
+@media (max-height:650px) {
+    html[data-studio] #rightActivityBar .activity-btn {
+        height:32px!important;min-height:32px!important;margin-block:0;
+    }
+    html[data-studio] #rightActivityBar :is(.activity-top,.st-overflow-actions) {gap:2px}
+}
+@media (max-height:540px) {
+    html[data-studio] #rightActivityBar {
+        width:98px!important;max-width:98px!important;
+    }
+    html[data-studio] #rightActivityBar :is(.activity-top,.st-overflow-actions) {
+        display:grid;grid-template-columns:repeat(2,40px);justify-content:center;
+    }
+}
+html[data-studio] #studioTools {color:var(--text-primary)}
+html[data-studio] .workspace-switcher-menu:not(.workspace-switcher-menu-inline) {
+    max-height:calc(100vh - 106px);overflow-y:auto;overscroll-behavior:contain;
+}
+.folders-modern .folder-panel.opens-left::before {
+    left:auto;right:-8px;transform:rotate(225deg);
+}

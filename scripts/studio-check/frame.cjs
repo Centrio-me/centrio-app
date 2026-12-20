@@ -1,3 +1,4 @@
+/* global document, devicePixelRatio, innerWidth */
 'use strict'
 const { strict: assert } = require('node:assert')
 const { execFileSync } = require('node:child_process')
@@ -9,7 +10,7 @@ async function hitChecks(app, page) {
     })
     const points = await page.evaluate(() => {
         const buttons = [
-            ...document.querySelectorAll('#studioNav button,#studioSplit,#studioAlerts,#studioSidebar,.titlebar-drag')
+            ...document.querySelectorAll('#studioNav button,#studioSplit,#studioAlerts,#studioSidebar,#studioWindow,#tqmToggleBtn,#minimizeBtn,#maximizeBtn,#closeBtn')
         ]
         return buttons
             .filter((el) => el.offsetWidth)
@@ -38,15 +39,23 @@ async function hitChecks(app, page) {
         'Windows hit test',
         points.map((p, i) => [p.name, p.dom, hits[i]])
     )
-    assert.ok(points.length >= 4)
-    for (const [i, p] of points.entries())
-        if (p.name !== 'titlebar-drag') {
-            assert.ok(p.dom, p.name + ' is covered')
-            assert.equal(hits[i], 1, p.name + ' must be HTCLIENT')
-        }
+    assert.ok(points.length >= 11)
+    for (const [i, p] of points.entries()) {
+        assert.ok(p.dom, p.name + ' is covered')
+        assert.equal(hits[i], 1, p.name + ' must be HTCLIENT')
+    }
 }
-module.exports = async ({ app, page, click, nativeShot, work, dash, chats, wait, ui }) => {
+module.exports = async ({ app, page, click, openAppearance, nativeShot, work, dash, chats, wait, ui }) => {
     await hitChecks(app, page)
+    assert.equal(await page.locator('.st-top > button').count(), 2)
+    await click('#tqmToggleBtn')
+    for (const id of ['tqmBack', 'tqmForward', 'tqmReload', 'tqmMute']) {
+        assert.ok(await page.locator('#tqmDropdown #' + id).isVisible(), id + ' is missing')
+    }
+    await click('#tqmMute')
+    assert.ok(await page.locator('#dndMenu.show').isVisible())
+    assert.equal(await page.locator('#tqmDropdown.show').count(), 0)
+    await page.keyboard.press('Escape')
     await click(work)
     if (process.platform === 'win32') {
         for (const full of [true, false]) {
@@ -66,7 +75,7 @@ module.exports = async ({ app, page, click, nativeShot, work, dash, chats, wait,
             if (full) await hitChecks(app, page)
         }
     }
-    await click('.st-top button:last-child')
+    await openAppearance()
     await wait(420)
     const grips = '.split-handle:visible'
     await nativeShot('cover')
@@ -111,7 +120,7 @@ module.exports = async ({ app, page, click, nativeShot, work, dash, chats, wait,
     await page.locator('#settingsModal.show').waitFor({ timeout: 2000 })
     assert.equal(await page.locator('#rightActivityBar').isVisible(), false, 'toolbar above settings')
     await click('#closeSettingsBtn')
-    await click('.st-top button:last-child')
+    await openAppearance()
     await click('.theme-item[data-theme=aurora]')
     await click('#closeSettingsBtn')
     await wait(400)
@@ -150,9 +159,11 @@ module.exports = async ({ app, page, click, nativeShot, work, dash, chats, wait,
     })
     await wait(350)
     await click(chats)
-    await click('.st-top button:last-child')
+    await openAppearance()
     await click('#studioChoice button:nth-of-type(2)')
     await click('#closeSettingsBtn')
+    assert.ok(await page.locator('.titlebar-right #tqmReload').isVisible())
+    assert.equal(await page.locator('#studioNav').isVisible(), false)
     await click('#splitBtn')
     await click('#splitLayoutPicker [data-layout="2x2"]')
     assert.ok(await page.locator(grips).count(), 'grip after layout')

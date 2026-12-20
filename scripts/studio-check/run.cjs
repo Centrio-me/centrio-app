@@ -1,3 +1,4 @@
+/* global document, window, innerWidth, getComputedStyle */
 'use strict'
 const { _electron } = require(process.env.PW_CORE || 'playwright-core')
 const http = require('node:http'),
@@ -45,6 +46,22 @@ async function click(q) {
     console.log('click', q)
     await page.locator(q).first().click({ timeout: 2200 })
     await wait(140)
+}
+async function openAppearance() {
+    await click('#tqmToggleBtn')
+    await click('#menuSettings')
+    await click('.settings-nav-item[data-section="appearance"]')
+}
+async function openBellNotification(messengerId) {
+    await app.evaluate(({ BrowserWindow }, id) => {
+        const main = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith('index.html'))
+        main.webContents.send('app-notifs:item-update', {
+            id: 'local-split-' + id, messengerId: id, title: 'Команда',
+            body: 'Статус проекта', isRead: false, createdAt: new Date().toISOString()
+        })
+    }, messengerId)
+    await click('#studioAlerts')
+    await click('#appNotifList .app-notif-item[data-id="local-split-' + messengerId + '"]')
 }
 const work = '#studioNav button:nth-child(2)',
     dash = '#studioNav button:nth-child(3)',
@@ -133,7 +150,7 @@ async function run() {
     await shot('intro')
     await click('#studioIntro .design-confirm')
     if (process.env.CENTRIO_FRAME === '1') {
-        await require('./frame.cjs')({ app, page, click, nativeShot, work, dash, chats, wait, ui })
+        await require('./frame.cjs')({ app, page, click, openAppearance, nativeShot, work, dash, chats, wait, ui })
         assert.deepEqual(errors, [])
         return
     }
@@ -279,11 +296,22 @@ async function run() {
     await wait(250)
     assert.equal(await page.locator('html.st-zoom').count(), 0)
     await guest(2)
+    await click('[data-st-member="test-0"] .st-expand')
+    await openBellNotification('test-0')
+    assert.equal(await page.locator('html.st-zoom').count(), 1)
+    await openBellNotification('test-2')
+    await page.waitForSelector('html.st-zoom', { state: 'detached', timeout: 1800 })
+    assert.equal((await ui()).visible.length, 2)
+    await guest(2)
     await click(chats)
     assert.equal((await ui()).panes.length, 0)
     await click('#studioNav button:nth-child(2)')
-    await click('.st-top button:last-child')
+    await openAppearance()
     await shot('settings')
+    await page.evaluate(() => { window.__centrioMorningSummary.showNow() })
+    const summary = page.locator('.ai-bubble.shown:not(.leaving)')
+    await summary.waitFor({ state: 'attached', timeout: 2500 })
+    assert.equal(await summary.isVisible(), false, 'summary covers settings')
     for (const theme of ['dock', 'light', 'adaptive', 'aurora', 'daytime', 'embedded']) {
         await click('.theme-item[data-theme=' + theme + ']')
         await wait(340)
@@ -293,13 +321,22 @@ async function run() {
         )
         await click('#closeSettingsBtn')
         await shot('theme-' + theme)
-        await click('.st-top button:last-child')
+        await openAppearance()
     }
     await click('#studioChoice button:nth-of-type(2)')
     await shot('classic-settings')
     assert.equal(await page.locator('html[data-studio]').count(), 0)
+    assert.equal(await summary.isVisible(), false, 'summary covers classic settings')
     await click('#studioChoice button:nth-of-type(1)')
     await click('#closeSettingsBtn')
+    await summary.waitFor({ state: 'visible', timeout: 2500 })
+    await summary.locator('.ai-bubble-x').click({ timeout: 2500 })
+    await openAppearance()
+    await click('.settings-nav-item[data-section="assistant"]')
+    await click('#morningSummaryGroup .vsc-btn-secondary')
+    await page.locator('#settingsModal').waitFor({ state: 'hidden', timeout: 2500 })
+    await summary.waitFor({ state: 'visible', timeout: 2500 })
+    await summary.locator('.ai-bubble-x').click({ timeout: 2500 })
     assert.ok(await page.locator('html[data-studio]').count())
     await app.evaluate(({ BrowserWindow }) =>
         BrowserWindow.getAllWindows()
@@ -317,6 +354,15 @@ async function run() {
     await click('.st-webbar[data-st-member="test-2"] .st-detach')
     await wait(560)
     await guest(0)
+    const detached = await app.browserWindow(app.windows().find((w) => w.url().endsWith('detachedWindow.html')))
+    await detached.evaluate((win) => win.minimize())
+    await wait(350)
+    assert.equal(await detached.evaluate((win) => win.isMinimized()), true)
+    await openBellNotification('test-2')
+    await wait(350)
+    assert.equal(await detached.evaluate((win) => win.isVisible() && !win.isMinimized()), true)
+    await detached.dispose()
+    await page.bringToFront()
     await click('.st-webbar[data-st-member="test-2"] .st-detach')
     await wait(700)
     await guest(0)

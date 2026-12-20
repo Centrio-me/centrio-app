@@ -48,8 +48,24 @@ function keepLocalIds(cloudData, localMessengers) {
     if (extra && typeof extra === 'object') {
         const next = { ...extra }
         if (typeof next.activeTabId === 'string') next.activeTabId = to(next.activeTabId)
-        if (Array.isArray(next.sidebarOrder)) next.sidebarOrder = next.sidebarOrder.map((id) => (typeof id === 'string' ? to(id) : id))
-        if (Array.isArray(next.splitPresets)) next.splitPresets = next.splitPresets.map((p) => (p && Array.isArray(p.memberIds) ? { ...p, memberIds: p.memberIds.map(to) } : p))
+        if (Array.isArray(next.sidebarOrder)) {
+            next.sidebarOrder = next.sidebarOrder.map((item) => {
+                if (typeof item === 'string') return to(item)
+                return item?.type === 'messenger' ? { ...item, id: to(item.id) } : item
+            })
+        }
+        if (Array.isArray(next.splitPresets)) {
+            next.splitPresets = next.splitPresets.map((preset) => {
+                if (!Array.isArray(preset?.memberIds)) return preset
+                const mapped = { ...preset, memberIds: preset.memberIds.map(to) }
+                // Grid slots are positional. Keep holes and tool IDs in place.
+                if (Array.isArray(preset.zoneIds)) mapped.zoneIds = preset.zoneIds.map(to)
+                if (preset.zooms && typeof preset.zooms === 'object' && !Array.isArray(preset.zooms)) {
+                    mapped.zooms = Object.fromEntries(Object.entries(preset.zooms).map(([id, zoom]) => [to(id), zoom]))
+                }
+                return mapped
+            })
+        }
         out.settings = { ...cloudData.settings, extra: next }
     }
     return out

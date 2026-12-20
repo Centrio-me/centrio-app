@@ -1669,6 +1669,8 @@ module.exports = {
     },
 
     notes: {
+        unsavedIndicator: 'Not saved',
+        retrySave: 'Retry',
         panelTitle: 'Notes',
         imageTooBig: "The picture is over 10 MB — not added",
         imageTooMany: "This note already has 40 pictures",

@@ -5,6 +5,7 @@ const { progressView, applyUpdate } = require('../shared/download-progress')
 // Keep the list and the brief notification next to the same button. The app
 // also supports horizontal sidebars, collapsed controls and small windows.
 function positionDownloadPopover(element, button) {
+    if (button?.closest?.('.st-overflow-actions')) button = document.getElementById('studioTools') || button
     const rect = button?.getBoundingClientRect()
     const margin = 12
     const width = element.offsetWidth

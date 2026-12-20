@@ -114,14 +114,17 @@ function createFoldersUiApi({
     }
 
     function updateFolderPanelPosition(folderId) {
-        const activityBar = document.querySelector('.activity-bar')
+        const activityBar = document.getElementById('activityBar')
         const rect = activityBar.getBoundingClientRect()
+        const rightSide = rect.left > window.innerWidth / 2
+        folderPanel.classList.toggle('opens-left', rightSide)
+        const place = (gap) => Math.max(6, rightSide ? rect.left - folderPanel.offsetWidth - gap : rect.right + gap)
         if (forceWidePanel() && folderId) {
             // New look: a floating card next to the folder, nothing is pushed aside.
             const header = document.querySelector(`#folder-${CSS.escape(folderId)} .folder-header`)
             const anchorTop = header ? header.getBoundingClientRect().top : 44
             const maxHeight = Math.max(240, window.innerHeight - 90)
-            folderPanel.style.left = `${rect.right + 10}px`
+            folderPanel.style.left = `${place(10)}px`
             folderPanel.style.bottom = 'auto'
             folderPanel.style.maxHeight = `${maxHeight}px`
             const height = Math.min(folderPanel.scrollHeight || 320, maxHeight)
@@ -137,7 +140,7 @@ function createFoldersUiApi({
             else folderPanel.style.removeProperty('--folder-color')
             return
         }
-        folderPanel.style.left = `${rect.right}px`
+        folderPanel.style.left = `${place(0)}px`
         folderPanel.style.top = 'calc(36px + var(--update-strip-h, 0px))'
         folderPanel.style.bottom = '26px'
         folderPanel.style.maxHeight = ''

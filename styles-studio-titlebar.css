@@ -1,0 +1,108 @@
+/* The central control stays still when a tab detaches, unread counts change
+   or a split replaces the active title. Free space belongs to the drag region. */
+html[data-studio] .titlebar {
+    display:grid;
+    grid-template-columns:minmax(0,1fr) max-content minmax(max-content,1fr);
+    grid-template-rows:100%;
+    gap:clamp(12px,1.8vw,32px);
+    padding-inline:10px 8px;
+
+    .titlebar-drag, #tabsBar:empty {display:none!important}
+    .titlebar-left {grid-column:1;grid-row:1;gap:8px;padding:0 0 0 9px;height:100%}
+    .titlebar-left > :is(.app-name,.app-logo) {flex:none}
+    .titlebar-left .app-name {top:0}
+    #titlebarActiveTab {padding:0;max-width:180px}
+    .titlebar-active-tab-icon {width:18px;height:18px;object-fit:contain}
+    .titlebar-active-tab-name {font-size:13px;font-weight:550}
+    .titlebar-active-tab-divider {margin:0 3px}
+    &:not(.tabs-hidden):has(#tabsBar .tab) #titlebarActiveTab {display:none!important}
+    #studioWindow {flex:none;color:var(--text-secondary)}
+    #studioWindow:hover {color:var(--text-primary)}
+    #studioWindow svg {width:16px;height:16px}
+
+    #studioNav {
+        grid-column:2;grid-row:1;gap:2px;padding:3px;border-radius:14px;
+        background:color-mix(in srgb,var(--st-control) 70%,transparent);
+        box-shadow:inset 0 0 0 1px var(--st-divider);
+    }
+    #studioNav .st-button {height:34px;gap:7px;padding-inline:12px;font-weight:550}
+    #studioNav .st-button:last-child {width:34px;padding:0}
+    #studioNav .st-button[aria-pressed=true] {
+        background:var(--st-tint);color:var(--st-ink);
+        border-color:color-mix(in srgb,var(--accent) 25%,transparent)
+    }
+
+    .titlebar-right {grid-column:3;grid-row:1;justify-self:end;gap:2px}
+    .st-top {gap:8px}
+    #studioSplit {gap:7px;padding-inline:10px}
+    #studioAlerts {width:auto;min-width:34px;gap:4px;padding-inline:6px;flex:none}
+    .st-counter {
+        position:static;min-width:17px;line-height:17px;font-size:10px;box-shadow:none;
+        pointer-events:none;letter-spacing:0
+    }
+    #titlebarQuickMenu {margin-right:8px;gap:12px}
+    #titlebarQuickMenu::after {content:"";width:1px;height:18px;background:var(--st-divider)}
+    .window-btn {width:34px;height:34px;flex:none;transform:none}
+    .window-btn:focus-visible {outline:2px solid var(--accent);outline-offset:-2px}
+    #tqmToggleBtn {opacity:1;color:var(--text-secondary)}
+    #tqmToggleBtn:is(:hover,.open) {color:var(--text-primary);background:var(--st-control)!important}
+    #updateDownloadText {max-width:clamp(64px,9vw,140px);overflow:hidden;text-overflow:ellipsis}
+}
+html[data-studio] body:has(.onb-screen[style*="display: flex"]) #studioWindow {display:none!important}
+/* macOS supplies its own traffic lights. Keep the menu and notifications. */
+html[data-studio] body.platform-darwin .titlebar {
+    .titlebar-left {padding-left:78px}
+    .titlebar-right {display:flex}
+    #titlebarQuickMenu {margin-right:0}
+    #titlebarQuickMenu::after, #minimizeBtn, #maximizeBtn, #closeBtn {display:none}
+}
+
+/* The existing menu is portalled to body when opened. */
+html[data-studio] #tqmDropdown {
+    &, .menu-submenu {
+        background:var(--st-paper);border:1px solid var(--st-divider);border-radius:16px;
+        box-shadow:0 16px 48px #0003,0 3px 10px #0001;padding:6px;min-width:230px
+    }
+    .titlebar-quickmenu-icons {
+        display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;
+        gap:5px;margin:0 4px 5px;padding:2px 2px 7px;border-bottom:1px solid var(--st-divider)
+    }
+    .window-btn {
+        width:42px;height:34px;border-radius:10px;transform:none;opacity:1;
+        color:var(--text-secondary)
+    }
+    #tqmMute.muted {color:var(--danger)}
+    .window-btn:is(:hover,:focus-visible) {background:var(--st-tint)!important;color:var(--st-ink)}
+    .window-btn:focus-visible {outline:2px solid var(--accent);outline-offset:-2px}
+    #pinnedPresets {flex:0 0 100%;margin:0;max-width:206px;overflow-x:auto;padding-block:2px}
+    .pinned-preset-btn {flex:none;width:26px;height:26px;border-radius:7px}
+}
+
+@media(max-width:1060px) {
+    html[data-studio] .titlebar {
+        #studioNav .st-button {padding-inline:8px}
+        #studioSplit {width:36px;padding:0}
+        #studioSplit :is(span,svg:last-child) {display:none}
+        #updateDownloadText {position:absolute;width:1px;height:1px;clip-path:inset(50%)}
+        .titlebar-left {gap:6px;padding:0}
+        .app-name {display:none}
+    }
+}
+@media(max-width:840px) {
+    html[data-studio] .titlebar {
+        #studioNav .st-button {width:34px;padding:0}
+        #studioNav .st-button span {display:none}
+        #titlebarQuickMenu {gap:6px;margin-right:3px}
+        .st-top {gap:2px}
+    }
+}
+@media(max-width:640px) {
+    html[data-studio] .titlebar {
+        gap:6px;padding-inline:5px;
+        #studioNav .st-button, .window-btn {width:30px}
+        .titlebar-left {gap:2px}
+        .app-logo, #titlebarActiveTab {display:none!important}
+        #titlebarQuickMenu {margin-right:0}
+        #titlebarQuickMenu::after {display:none}
+    }
+}

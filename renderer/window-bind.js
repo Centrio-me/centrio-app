@@ -22,8 +22,13 @@ function bindWindowUi({
         const choice = (store.get('notifOpenIn', {}) || {})[messengerId]
         const presets = splitApi?.getPresets?.() || []
         const target = pickNotificationTarget({ state, id: messengerId, choice, presets })
-        if (target.kind === 'pane' && splitApi?.focusPresetMember) {
+        function focusPane() {
+            // Like a sidebar click, reveal the destination before focusing its webview.
+            document.dispatchEvent(new CustomEvent('centrio-switch-request', { detail: { id: messengerId } }))
             splitApi.focusPresetMember(messengerId)
+        }
+        if (target.kind === 'pane' && splitApi?.focusPresetMember) {
+            focusPane()
             return
         }
         if (target.kind === 'window' && typeof detachMessenger === 'function') {
@@ -33,7 +38,7 @@ function bindWindowUi({
         if (target.kind === 'preset' && splitApi?.applyPreset) {
             const alreadyOpen = state.splitMode && state.splitPresetId === target.presetId
             if (alreadyOpen || splitApi.applyPreset(target.presetId)) {
-                splitApi.focusPresetMember(messengerId)
+                focusPane()
                 return
             }
         }
@@ -180,7 +185,7 @@ function bindWindowUi({
         if (!webview || typeof webview.loadURL !== 'function') { openOutside(); return }
         const load = () => { try { webview.loadURL(url).catch(openOutside) } catch { openOutside() } }
         // a tab that was asleep is just loading again: open the link once its page is ready
-        let ready = false
+        let ready
         try { ready = typeof webview.getWebContentsId === 'function' && !!webview.getWebContentsId() && !webview.isLoading() } catch { ready = false }
         if (ready) load()
         else webview.addEventListener('dom-ready', load, { once: true })

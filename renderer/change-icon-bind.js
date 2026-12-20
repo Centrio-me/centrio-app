@@ -1,3 +1,5 @@
+const { getMessengerIcon } = require('./constants')
+
 function bindChangeIconUi({
     state,
     saveData,
@@ -59,7 +61,7 @@ function bindChangeIconUi({
             try { return new URL(messenger.url).hostname } catch { return '' }
         })()
 
-        state.changeIconNewSrc = `https://www.google.com/s2/favicons?domain=${hostname}&sz=64`
+        state.changeIconNewSrc = getMessengerIcon({ url: messenger.url }) || `https://www.google.com/s2/favicons?domain=${hostname}&sz=64`
         updateChangeIconPreview(state.changeIconNewSrc, messenger.name)
     })
 
@@ -68,9 +70,9 @@ function bindChangeIconUi({
         const messenger = getMessengerById(state.changeIconTargetId)
         if (!messenger) return
 
-        const newIcon = state.changeIconNewSrc || messenger.icon
+        const newIcon = state.changeIconNewSrc || getMessengerIcon(messenger)
         messenger.icon = newIcon
-        messenger.customIcon = true
+        if (state.changeIconNewSrc) messenger.customIcon = true
 
         const sidebarItem = document.getElementById(`sidebar-${messenger.id}`)
         if (sidebarItem) {

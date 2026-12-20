@@ -20,6 +20,7 @@
 // in its new location. This file only owns Reload/Mute/Back and the
 // hamburger open/close toggle.
 const { isTabGone } = require("./tab-recovery")
+const { getFocusedMessengerId } = require('./focused-messenger')
 
 function bindTitlebarQuickMenuUi ({
     state,
@@ -31,7 +32,8 @@ function bindTitlebarQuickMenuUi ({
     const dropdown   = document.getElementById('tqmDropdown')
 
     function activeWebview () {
-        return state.activeTabId ? document.getElementById(`webview-${state.activeTabId}`) : null
+        const id = document.documentElement.dataset.studio ? getFocusedMessengerId(state) : state.activeTabId
+        return id ? document.getElementById(`webview-${id}`) : null
     }
 
     if (toggleBtn && dropdown) {
@@ -78,13 +80,13 @@ function bindTitlebarQuickMenuUi ({
         })
         document.addEventListener('close-all-popups', closeMenu)
 
-        // Any item inside the (moved-in) old menu closes the dropdown after
-        // acting — those items' own click handlers (menu-bind.js) only ever
-        // knew how to clear the OLD `.menu-item.open` state, which no longer
-        // exists now that they're flat rows in one dropdown instead of 5
-        // tabs; a single delegated listener here covers all of them without
-        // having to touch each individual handler.
-        dropdown.addEventListener('click', () => closeMenu())
+        // Release the webview shield before an item opens another panel.
+        // Navigation and DND measure their button first and dismiss separately.
+        dropdown.addEventListener('click', (e) => {
+            if (dropdown.classList.contains('show') && !e.target.closest('.titlebar-quickmenu-icons')) {
+                document.dispatchEvent(new CustomEvent('close-all-popups'))
+            }
+        }, true)
     }
 
     // Startup sync — switchTab() (renderer/messengers.js) keeps this synced
@@ -96,7 +98,7 @@ function bindTitlebarQuickMenuUi ({
 
     document.getElementById('tqmReload')?.addEventListener('click', () => {
         const active = activeWebview()
-        active?.reload()
+        active?.reload?.()
         // a tab whose page died (black, no right-click menu) comes back too, wherever it is — the other half of a split included
         document.querySelectorAll('webview').forEach((wv) => { if (wv !== active && isTabGone(wv)) { try { wv.reload() } catch {} } })
     })

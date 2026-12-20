@@ -53,10 +53,14 @@ function bindNotesUi({ store, tGet, authorizedInvoke, invokeIpc, openRightPanel,
     if (!btn || !panel || !listEl) return
 
     let notes = []
-    let loading = false
+    let loading = null
     let activeNote = null // текущая открытая заметка (полный объект с сервера)
     let savedLabelTimer = null // гасит подпись «Сохранено»; свой таймер, не общий с сохранением
-    const saveQueue = createSaveQueue({ delay: 500, send: (id, patch) => { sendNotePatch(id, patch) } })
+    const ownerId = () => store?.get?.('cloud.user', null)?.id ?? null
+    let owner = ownerId()
+    let accountVersion = 0
+    const saveQueue = createSaveQueue({ delay: 500, send: sendNotePatch, onResult: applySaveResult })
+    saveIndicator.setAttribute('role', 'status')
     let searchQuery = ''
     let viewingArchived = false
     let dragId = null // id перетаскиваемой карточки — drag&drop сортировка списка
@@ -65,6 +69,35 @@ function bindNotesUi({ store, tGet, authorizedInvoke, invokeIpc, openRightPanel,
     let folderFilter = 'all'
     let folders = []
     const changed = () => { try { onNotesChange?.(notes) } catch {} }
+
+    // Failed writes and drafts belong to one signed-in profile and one renderer
+    // lifetime. Never let a debounce timer submit them under a different user.
+    function sameAccount(version = accountVersion) {
+        const next = ownerId()
+        if (next === owner) return version === accountVersion
+        accountVersion++
+        owner = next
+        loading = null
+        saveQueue.clear()
+        clearTimeout(savedLabelTimer)
+        notes = []
+        folders = []
+        folderFilter = 'all'
+        viewingArchived = false
+        archiveToggleBtn?.classList.remove('active')
+        if (addItemInput) addItemInput.value = ''
+        contextNoteId = null
+        imagesFor = null
+        imagesEl.replaceChildren()
+        viewer.hidden = true
+        viewerImg.removeAttribute('src')
+        titleInput.value = ''
+        bodyTextarea.value = ''
+        editor.textContent = ''
+        checklistItemsEl.replaceChildren()
+        showList()
+        return false
+    }
 
     function escapeHtml(str) {
         const div = document.createElement('div')
@@ -91,6 +124,7 @@ function bindNotesUi({ store, tGet, authorizedInvoke, invokeIpc, openRightPanel,
     // The button is always visible (no gap in the right icon column); without
     // Pro a click shows the standard Pro upsell instead of the panel.
     function updateButtonVisibility() {
+        sameAccount()
         btn.style.visibility = ''
         btn.classList.toggle('pro-locked', !hasAccess())
         if (!hasAccess() && panel.classList.contains('active')) closeRightPanel?.()
@@ -165,7 +199,7 @@ function bindNotesUi({ store, tGet, authorizedInvoke, invokeIpc, openRightPanel,
                 <div class="note-card-body">
                     <div class="note-card-title">${escapeHtml(n.title) || `<span style="opacity:.5">${escapeHtml(tGet('notes.titlePlaceholder') || 'Без названия')}</span>`}</div>
                     <div class="note-card-preview">${escapeHtml(previewText(n))}</div>
-                    <div class="note-card-date">${escapeHtml(formatNoteDate(n.updatedAt || n.createdAt))}</div>
+                    <div class="note-card-date">${cardStatus(n)}</div>
                 </div>
                 ${n.pinned ? '<svg class="note-card-pin" width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l1.5 5.5L19 9l-5 3.5.5 5.5-2.5-3-2.5 3 .5-5.5L5 9l5.5-1.5z"/></svg>' : ''}
             </div>
@@ -183,6 +217,14 @@ function bindNotesUi({ store, tGet, authorizedInvoke, invokeIpc, openRightPanel,
         if (title) title.innerHTML = escapeHtml(note.title) || `<span style="opacity:.5">${escapeHtml(tGet('notes.titlePlaceholder') || 'Без названия')}</span>`
         const preview = card.querySelector('.note-card-preview')
         if (preview) preview.textContent = previewText(note)
+        const status = card.querySelector('.note-card-date')
+        if (status) status.innerHTML = cardStatus(note)
+    }
+
+    function cardStatus(note) {
+        if (saveQueue.failed(note.id)) return `<span style="color:var(--danger)">${escapeHtml(tGet('notes.unsavedIndicator'))}</span>`
+        if (saveQueue.has(note.id)) return escapeHtml(tGet('notes.savingIndicator'))
+        return escapeHtml(formatNoteDate(note.updatedAt || note.createdAt))
     }
 
     function showList() {
@@ -226,6 +268,7 @@ function bindNotesUi({ store, tGet, authorizedInvoke, invokeIpc, openRightPanel,
     }
 
     function showEdit(note) {
+        if (!sameAccount()) return
         activeNote = note
         listView.style.display = 'none'
         editView.style.display = ''
@@ -258,7 +301,7 @@ function bindNotesUi({ store, tGet, authorizedInvoke, invokeIpc, openRightPanel,
             bodyTextarea.value = note.body || ''
             showEditor()
         }
-        saveIndicator.textContent = ''
+        renderSaveStatus()
         updateCharCount()
         renderFolderSelect()
         loadImages(note.id)
@@ -433,13 +476,17 @@ function bindNotesUi({ store, tGet, authorizedInvoke, invokeIpc, openRightPanel,
         addPictureFiles(files)
     })
 
-    function setSaving() {
-        saveIndicator.textContent = tGet('notes.savingIndicator') || 'Сохранение…'
-    }
-    function setSaved() {
-        saveIndicator.textContent = tGet('notes.savedIndicator') || 'Сохранено'
+    function renderSaveStatus(acknowledged = false) {
         clearTimeout(savedLabelTimer)
-        savedLabelTimer = setTimeout(() => { saveIndicator.textContent = '' }, 1500)
+        const failed = saveQueue.failed(activeNote?.id)
+        const dirty = saveQueue.has(activeNote?.id)
+        if (saveBtn) saveBtn.textContent = tGet(failed ? 'notes.retrySave' : 'notes.saveBtn')
+        saveIndicator.style.color = failed ? 'var(--danger)' : ''
+        if (dirty) saveIndicator.textContent = tGet(failed ? 'notes.unsavedIndicator' : 'notes.savingIndicator')
+        else if (acknowledged) {
+            saveIndicator.textContent = tGet('notes.savedIndicator')
+            savedLabelTimer = setTimeout(() => { saveIndicator.textContent = '' }, 1500)
+        } else saveIndicator.textContent = ''
     }
 
     async function handleAuthError(result) {
@@ -453,8 +500,18 @@ function bindNotesUi({ store, tGet, authorizedInvoke, invokeIpc, openRightPanel,
     }
 
     async function loadNotes({ quiet = false } = {}) {
-        if (loading) return
-        loading = true
+        sameAccount()
+        if (loading?.archived === viewingArchived) return
+        // A successful save, creation or deletion can overtake this list response.
+        const request = { archived: viewingArchived, updates: new Map() }
+        loading = request
+        // The previous list may belong to the other section. Show this
+        // section's drafts immediately, even when the next request fails.
+        const local = saveQueue.merge(notes, viewingArchived)
+        if (!sameNotes(local, notes)) {
+            notes = local
+            renderList()
+        }
         // BUGFIX (2026-09-14, "клик — не открывается — двойной клик — опять
         // не открывается — переключил на задачи и обратно — всё ок, и так
         // каждый раз" — live-reproduced): this used to unconditionally wipe
@@ -475,8 +532,11 @@ function bindNotesUi({ store, tGet, authorizedInvoke, invokeIpc, openRightPanel,
         // existing (still fully clickable) list up while refreshing quietly
         // underneath it, same as any normal cache-then-revalidate list.
         if (!notes.length) listEl.innerHTML = `<div class="app-notif-empty">…</div>`
-        const result = await authorizedInvoke('api-notes-list', { archived: viewingArchived })
-        loading = false
+        let result
+        try { result = await authorizedInvoke('api-notes-list', { archived: viewingArchived }) }
+        catch { result = null }
+        if (!sameAccount() || loading !== request) return
+        loading = null
         if (!result?.success) {
             if (await handleAuthError(result)) return
             // a quiet refresh that failed leaves the list on screen as it is
@@ -486,7 +546,12 @@ function bindNotesUi({ store, tGet, authorizedInvoke, invokeIpc, openRightPanel,
             }
             return
         }
-        const fresh = result.data?.notes || []
+        const byId = new Map((result.data?.notes || []).map(note => [note.id, note]))
+        for (const [id, note] of request.updates) {
+            if (note) byId.set(id, note)
+            else byId.delete(id)
+        }
+        const fresh = saveQueue.merge([...byId.values()], viewingArchived)
         // a refresh that brings nothing new does not draw the list again (a click under way would be lost)
         if (quiet && sameNotes(fresh, notes)) return
         notes = fresh
@@ -510,13 +575,17 @@ function bindNotesUi({ store, tGet, authorizedInvoke, invokeIpc, openRightPanel,
     }
 
     async function createNote(type, seed = {}) {
+        sameAccount()
+        const version = accountVersion
         // a note made while a folder is open goes into that folder
         const inFolder = folderFilter !== 'all' && !seed.folderId ? { folderId: folderFilter } : {}
         const result = await authorizedInvoke('api-notes-create', { type, title: '', position: notes.length, ...inFolder, ...seed })
+        if (!sameAccount(version)) return
         if (!result?.success) {
             if (!(await handleAuthError(result))) showNotice('Не удалось создать заметку. Проверьте соединение и попробуйте ещё раз.')
             return
         }
+        loading?.updates.set(result.data.note.id, result.data.note)
         notes = [result.data.note, ...notes]
         // the list stands beside the note in the notes window: the new note is in it at once, and the counts follow
         renderList()
@@ -525,7 +594,7 @@ function bindNotesUi({ store, tGet, authorizedInvoke, invokeIpc, openRightPanel,
     }
 
     async function duplicateActiveNote() {
-        if (!activeNote) return
+        if (!sameAccount() || !activeNote) return
         const suffix = tGet('notes.copySuffix') || 'копия'
         await createNote(activeNote.type, {
             title: activeNote.title ? `${activeNote.title} (${suffix})` : '',
@@ -536,10 +605,9 @@ function bindNotesUi({ store, tGet, authorizedInvoke, invokeIpc, openRightPanel,
     }
 
     function patchActiveNote(patch, { immediate = false } = {}) {
-        if (!activeNote) return
+        if (!sameAccount() || !activeNote) return
         activeNote = { ...activeNote, ...patch }
         notes = notes.map(n => n.id === activeNote.id ? activeNote : n)
-        refreshCard(activeNote)
 
         // Захватываем id заметки СЕЙЧАС, а не читаем activeNote изнутри run() —
         // иначе к моменту срабатывания debounce/await пользователь мог уже
@@ -551,60 +619,66 @@ function bindNotesUi({ store, tGet, authorizedInvoke, invokeIpc, openRightPanel,
         // правка отменяла предыдущий отложенный запрос и отправляла только
         // свой кусок — заголовок, изменённый за полсекунды до текста,
         // терялся.
-        saveQueue.add(activeNote.id, patch)
-        if (immediate) saveQueue.flush()
+        saveQueue.add(activeNote.id, patch, activeNote)
+        if (immediate) saveQueue.flush(activeNote.id)
+        refreshCard(activeNote)
+        renderSaveStatus()
     }
 
     async function sendNotePatch(noteId, patch) {
-        setSaving()
+        if (!sameAccount()) return { success: false }
         const result = await authorizedInvoke('api-notes-update', noteId, patch)
-        if (!result?.success) { await handleAuthError(result); return }
-        // То, что человек успел изменить, пока запрос шёл, ещё не сохранено —
-        // ответ сервера не должен это затирать.
-        const server = { ...result.data.note, ...saveQueue.pending(noteId) }
-        notes = notes.map(n => n.id === noteId ? server : n)
-        // Применяем к activeNote/UI только если пользователь всё ещё
-        // редактирует ТУ ЖЕ заметку — иначе это уже состояние другой
-        // заметки или списка, трогать их нельзя.
-        if (activeNote?.id !== noteId) return
-        activeNote = server
-        setSaved()
-        if (editDateEl) {
-            const label = tGet('notes.editedLabel') || 'Изменено'
-            editDateEl.textContent = `${label}: ${formatNoteDate(activeNote.updatedAt)}`
+        if (!result?.success) return result
+        // Discarding the local patch requires an acknowledgement for this note.
+        return result.data?.note?.id === noteId ? result : { success: false }
+    }
+
+    function applySaveResult(noteId, ok, result) {
+        if (!sameAccount()) return
+        if (ok) {
+            const server = result.data.note
+            loading?.updates.set(noteId, server)
+            const latest = { ...server, ...saveQueue.pending(noteId) }
+            notes = notes.map(n => n.id === noteId ? latest : n)
+            if (activeNote?.id === noteId) {
+                activeNote = latest
+                if (editDateEl) {
+                    const label = tGet('notes.editedLabel') || 'Изменено'
+                    editDateEl.textContent = `${label}: ${formatNoteDate(latest.updatedAt)}`
+                }
+            }
         }
+        refreshCard(notes.find(n => n.id === noteId))
+        if (activeNote?.id === noteId) renderSaveStatus(ok)
+        if (!ok) handleAuthError(result)
     }
 
-    // Кнопка "Сохранить" — для клиентов, которым непонятно молчаливое
-    // автосохранение: дёргает уже отложенный запрос немедленно, либо (если
-    // сохранять нечего) просто мигает индикатором "Сохранено".
     function forceSave() {
-        if (!activeNote) return
-        if (!saveQueue.flush()) setSaved()
+        if (!sameAccount() || !activeNote) return
+        const hasDraft = saveQueue.flush(activeNote.id, true)
+        refreshCard(activeNote)
+        renderSaveStatus(!hasDraft)
     }
 
-    async function deleteActiveNote() {
-        if (!activeNote) return
-        const id = activeNote.id
-        const result = await authorizedInvoke('api-notes-delete', id)
-        if (!result?.success) { await handleAuthError(result); return }
-        notes = notes.filter(n => n.id !== id)
-        dropPictures(id)
-        showList()
-    }
-
-    // ── операции по id (для контекстного меню — карточка не обязательно
-    // открыта в редакторе, patchActiveNote/deleteActiveNote тут не подходят) ─
+    // Контекстное меню может менять заметку, которой сейчас нет в редакторе.
     async function patchNoteById(id, patch) {
-        const result = await authorizedInvoke('api-notes-update', id, patch)
-        if (!result?.success) { await handleAuthError(result); return }
-        notes = notes.map(n => n.id === id ? result.data.note : n)
-        if (activeNote?.id === id) activeNote = result.data.note
+        if (!sameAccount()) return
+        const note = notes.find(n => n.id === id)
+        if (!note) return
+        const edited = { ...note, ...patch }
+        notes = notes.map(n => n.id === id ? edited : n)
+        saveQueue.add(id, patch, edited)
+        saveQueue.flush(id)
+        if (activeNote?.id === id) {
+            activeNote = edited
+            renderSaveStatus()
+        }
         renderList()
     }
 
     async function deleteNoteById(id) {
-        const note = notes.find(n => n.id === id)
+        if (!sameAccount()) return
+        const version = accountVersion
         const ok = await window.showConfirmModal({
             title: tGet('notes.deleteConfirmTitle') || 'Удалить заметку?',
             message: tGet('notes.deleteConfirmText') || 'Действие нельзя отменить.',
@@ -612,9 +686,12 @@ function bindNotesUi({ store, tGet, authorizedInvoke, invokeIpc, openRightPanel,
             cancelText: tGet('notes.cancelBtn') || 'Отмена',
             danger: true
         })
-        if (!ok) return
+        if (!ok || !sameAccount(version)) return
         const result = await authorizedInvoke('api-notes-delete', id)
+        if (!sameAccount(version)) return
         if (!result?.success) { await handleAuthError(result); return }
+        loading?.updates.set(id, null)
+        saveQueue.discard(id)
         notes = notes.filter(n => n.id !== id)
         dropPictures(id)
         if (activeNote?.id === id) showList()
@@ -622,6 +699,8 @@ function bindNotesUi({ store, tGet, authorizedInvoke, invokeIpc, openRightPanel,
     }
 
     async function duplicateNoteById(id) {
+        if (!sameAccount()) return
+        const version = accountVersion
         const note = notes.find(n => n.id === id)
         if (!note) return
         const suffix = tGet('notes.copySuffix') || 'копия'
@@ -633,7 +712,9 @@ function bindNotesUi({ store, tGet, authorizedInvoke, invokeIpc, openRightPanel,
             color: note.color || '',
             position: notes.length
         })
+        if (!sameAccount(version)) return
         if (!result?.success) { await handleAuthError(result); return }
+        loading?.updates.set(result.data.note.id, result.data.note)
         notes = [result.data.note, ...notes]
         renderList()
     }
@@ -797,7 +878,7 @@ function bindNotesUi({ store, tGet, authorizedInvoke, invokeIpc, openRightPanel,
 
     archiveBtn?.addEventListener('click', (e) => {
         e.stopPropagation()
-        if (!activeNote) return
+        if (!sameAccount() || !activeNote) return
         const nextArchived = !activeNote.archived
         patchActiveNote({ archived: nextArchived }, { immediate: true })
         notes = notes.filter(n => n.id !== activeNote.id)
@@ -929,7 +1010,7 @@ function bindNotesUi({ store, tGet, authorizedInvoke, invokeIpc, openRightPanel,
 
     pinBtn?.addEventListener('click', (e) => {
         e.stopPropagation()
-        if (!activeNote) return
+        if (!sameAccount() || !activeNote) return
         patchActiveNote({ pinned: !activeNote.pinned }, { immediate: true })
         pinBtn.classList.toggle('active', !!activeNote.pinned)
     })
@@ -948,17 +1029,9 @@ function bindNotesUi({ store, tGet, authorizedInvoke, invokeIpc, openRightPanel,
         colorRow.querySelectorAll('.notes-color-swatch').forEach(el => el.classList.toggle('active', el === sw))
     })
 
-    deleteBtn?.addEventListener('click', async (e) => {
+    deleteBtn?.addEventListener('click', (e) => {
         e.stopPropagation()
-        if (!activeNote) return
-        const ok = await window.showConfirmModal({
-            title: tGet('notes.deleteConfirmTitle') || 'Удалить заметку?',
-            message: tGet('notes.deleteConfirmText') || 'Действие нельзя отменить.',
-            confirmText: tGet('notes.deleteBtn') || 'Удалить',
-            cancelText: tGet('notes.cancelBtn') || 'Отмена',
-            danger: true
-        })
-        if (ok) deleteActiveNote()
+        if (sameAccount() && activeNote) return deleteNoteById(activeNote.id)
     })
 
     checklistItemsEl?.addEventListener('click', (e) => {
@@ -1004,6 +1077,7 @@ function bindNotesUi({ store, tGet, authorizedInvoke, invokeIpc, openRightPanel,
     })
 
     function openPanel() {
+        sameAccount()
         viewingArchived = false
         archiveToggleBtn?.classList.remove('active')
         if (addNoteBtn) addNoteBtn.style.display = ''
@@ -1033,6 +1107,7 @@ function bindNotesUi({ store, tGet, authorizedInvoke, invokeIpc, openRightPanel,
     return {
         updateButtonVisibility,
         finishSplitEdit() {
+            sameAccount()
             saveQueue.flush()
             showList()
         },
@@ -1040,7 +1115,7 @@ function bindNotesUi({ store, tGet, authorizedInvoke, invokeIpc, openRightPanel,
         setFolderFilter(id) { folderFilter = id || 'all'; renderList() },
         setFolders(list) { folders = Array.isArray(list) ? list : []; if (folderFilter !== 'all' && !folders.some(fd => fd.id === folderFilter)) folderFilter = 'all'; renderFolderSelect(); renderList() },
         moveToFolder(id, folderId) { return patchNoteById(id, { folderId: folderId || null }) },
-        getNotes: () => notes,
+        getNotes() { sameAccount(); return notes },
         // a note made of a message in «Все мессенджеры» (3.8.3)
         // pictures given as data URLs (a message's photos) are added to the note open now; returns how many were added
         async addPictures(dataUrls) {
@@ -1060,10 +1135,15 @@ function bindNotesUi({ store, tGet, authorizedInvoke, invokeIpc, openRightPanel,
         // при следующем открытии панели заново подтянуть актуальный список
         // (например, после входа в другой аккаунт на этом же устройстве).
         invalidate() {
+            sameAccount()
             // the list on screen is refreshed from the server underneath it, not wiped (notes-cache.js)
             const open = panel.classList.contains('active') || document.body.classList.contains('notes-window-open')
             if (staleAction(open) === 'refresh') loadNotes({ quiet: true })
-            else notes = []
+            else {
+                loading = null
+                notes = saveQueue.merge([], viewingArchived)
+                renderList()
+            }
         }
     }
 }
