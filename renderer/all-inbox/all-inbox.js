@@ -199,6 +199,8 @@ function createAllInbox({ state, switchTab, tGet, ipcRenderer, canOpen, openInSp
     // the chat each messenger's tab had open before ours was opened in it (tab-home.js)
     const tabHomes = createTabHomes({ run: (id, code) => { const v = webviewOf(id); return v ? withTimeout(v.executeJavaScript(code).catch(() => null), READ_TIMEOUT_MS) : Promise.resolve(null) } })
     const chats = contentArea ? createChatController({ state, webviewOf: (id) => document.getElementById(`webview-${id}`), host: contentArea, ipcRenderer, onSubtitle, onClosed: () => { openToken++ },
+        // Ask just the tab that acknowledged the read. The usual poll covers a read already in flight.
+        onRead: (id) => { if (open && loadedOnce) readAll(id) },
         // the right chat not in the tab: it is opened again (chat-controller.js); the second time not by a remembered address
         onReopen: (chat, attempt) => bringTabToChat(chat, { forget: attempt > 1 }),
         // «Открыть в мессенджере» from a split: the messenger comes into the focused pane
@@ -256,7 +258,7 @@ function createAllInbox({ state, switchTab, tGet, ipcRenderer, canOpen, openInSp
     const newListSession = (id) => { listSessions.set(id, `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`); return listSessions.get(id) }
     const listSessionOf = (id) => listSessions.get(id) || newListSession(id)
     const avatarsOf = (id) => listAvatars.get(id) || (listAvatars.set(id, new Map()), listAvatars.get(id))
-    async function readAll() {
+    async function readAll(onlyId) {
         if (reading) return
         if (loadedOnce && (isHidden() || (isAway() && Date.now() - lastReadAt < AWAY_POLL_MS))) return
         lastReadAt = Date.now()
@@ -267,7 +269,9 @@ function createAllInbox({ state, switchTab, tGet, ipcRenderer, canOpen, openInSp
             // TEAM strict mode: the personal messengers hidden from the sidebar are not read either (their chats and
             // counts showed here, 3.8.3 check)
             const shownMessengers = visibleMessengers(state.activeMessengers || [], { strict: !!state.orgStrict, teamWorkspaceActive: true })
+            const reuse = typeof onlyId === 'string' ? new Map(sources.map(s => [s.messenger.id, s])) : null
             const readOne = async (m) => {
+                if (reuse && m.id !== onlyId) return reuse.get(m.id)
                 // a sleeping tab has no page at all: it keeps the chats it gave last time (it vanished from the list)
                 if (state.sleepingTabs?.has(m.id)) return kept(m)
                 const view = webviewOf(m.id)
@@ -603,7 +607,13 @@ function createAllInbox({ state, switchTab, tGet, ipcRenderer, canOpen, openInSp
         let shown = list.slice(0, drawLimit)
         // the mouse over the list: the rows keep their places, with fresh contents (list-stability.js); a new filter,
         // search or messenger is the person's own change and is drawn at once
-        if (hold.on && hold.rows && hold.key === viewKey) shown = holdOrder(list, hold.rows, drawLimit > hold.limit ? drawLimit : hold.rows.length)
+        if (hold.on && hold.rows && hold.key === viewKey) {
+            // A just-read row drops out of the Unread filter. Keep its place under
+            // the pointer, but use the current counter until the hold ends.
+            const fresh = filter === 'unread' ? new Map(all.map(c => [c.id, c])) : null
+            const held = fresh ? hold.rows.map(c => fresh.get(c.id) || c) : hold.rows
+            shown = holdOrder(list, held, drawLimit > hold.limit ? drawLimit : held.length)
+        }
         drawnChats = shown
         // messengers out of their account say so at the top of the list, with the way to sign in again
         const off = sources.filter((s) => s.signedOut && (!source || s.messenger.id === source)).map((s) => s.messenger)

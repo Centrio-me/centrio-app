@@ -120,7 +120,7 @@ function clickAt(view, point) {
  *   ipcRenderer: { send: Function, invoke: Function } }} deps — the IPC shim of renderer.js (the page has no Node)
  */
 function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle = () => {}, onClosed = () => {}, onHidden = () => {},
-    onReopen = () => Promise.resolve(false), onOpenTab = () => {} }) {
+    onReopen = () => Promise.resolve(false), onOpenTab = () => {}, onRead = () => {} }) {
     let current = null // { chat, adapter }
     let timer = null
     let lastOlder = 0
@@ -156,6 +156,9 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         onDismissPending: (id) => { pending.drop(id); redraw() },
         onOlder: older,
         onNewest: jumpToNewest,
+        onReachEnd: () => {
+            if (current?.readTarget) markRead(tab())
+        },
         canReply: () => !!(current && typeof current.adapter.REPLY === 'function'),
         // edit an own message and react (3.8.3)
         onEdit: (m, text) => edit(m, text),
@@ -386,6 +389,9 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         lastRows = buildTimeline(cur.history, Date.now())
         redraw()
         view.setCanWrite(data.canWrite !== false)
+        // A scroll may reach the end before the next poll. Keep the identity of
+        // what was actually rendered, never a placeholder while history loads.
+        cur.readTarget = data.messages.length && data.atEnd !== false ? data.readTarget : null
         markRead(w)
         // pictures on their way: read again shortly, also while our window is not in front (it waited 6 s then, and the
         // photos looked stuck at «Фото загружается…»)
@@ -470,14 +476,21 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         w.executeJavaScript(current.adapter.BOTTOM).catch(() => {})
     }
 
-    let lastMarked = 0
     function markRead(w) {
-        if (!current || !view.isReading()) return
-        const code = isData(current) ? current.adapter.data.READ(current.chat.key, current.thread) : current.adapter.READ
+        // Electron can keep keyboard focus in the guest behind the conversation.
+        // Native window attention still tells us when Centrio is in front.
+        if (!w || !current || isAway() || !view.isReading()) return
+        const tracked = isData(current) && (current.service === 'whatsapp' || current.service === 'max')
+        if (tracked ? !current.readTarget : !document.hasFocus()) return
+        if (current.markTarget === current.readTarget && Date.now() - (current.lastMarked || 0) < MARK_READ_EVERY_MS) return
+        const code = isData(current) ? current.adapter.data.READ(current.chat.key, current.thread, current.readTarget) : current.adapter.READ
         if (typeof code !== 'string') return
-        if (Date.now() - lastMarked < MARK_READ_EVERY_MS) return
-        lastMarked = Date.now()
-        w.executeJavaScript(code).catch(() => {})
+        current.lastMarked = Date.now()
+        current.markTarget = current.readTarget
+        const id = current.chat.messengerId
+        w.executeJavaScript(code).then(ok => {
+            if (tracked && ok === true && webviewOf(id) === w) onRead(id)
+        }).catch(() => {})
     }
 
     const run = (w, code, ms = READ_TIMEOUT_MS) => withTimeout(w.executeJavaScript(forPeer(current, code)).catch(() => null), ms)

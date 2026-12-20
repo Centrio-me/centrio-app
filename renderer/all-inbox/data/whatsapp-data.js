@@ -5,7 +5,7 @@
 // had drawn could be read, and a WhatsApp update that changed the page broke it (owner 2026-12-08).
 // Checked live on 2026-12-08: loadEarlierMsgs({ chat }) loads the history of a chat that is not open (1 → 51 messages)
 // and leaves the tab's own chat as it was. Page scripts are plain strings.
-const { WA_STORE } = require('../whatsapp')
+const { WA_STORE, WA_READ_STATE, WA_SEEN } = require('../whatsapp')
 
 const FIRST = 60
 const STEP = 60
@@ -40,7 +40,7 @@ function __wdFill(chat, st) {
 function whatsappData({ IMAGE_HELPER }) {
     /** The conversation of one chat by its id: page script → { title, subtitle, canWrite, messages, atEnd, atStart } */
     function HISTORY(chatId) {
-        return `(function () {${IMAGE_HELPER}${WA_STORE}${WA_DATA_HELPER}
+        return `(function () {${IMAGE_HELPER}${WA_STORE}${WA_DATA_HELPER}${WA_READ_STATE}
     var id = ${JSON.stringify(String(chatId || ''))};
     var C = __waStore();
     if (!C || !C.Chat) return null;
@@ -149,6 +149,7 @@ function whatsappData({ IMAGE_HELPER }) {
         subtitle: subtitle,
         canWrite: canWrite,
         messages: out,
+        readTarget: __waUnread(chat) ? __waTarget(chat) : null,
         dropped: dropped,
         held: all.length,
         atEnd: true,
@@ -208,16 +209,10 @@ function whatsappData({ IMAGE_HELPER }) {
     }
 
     /** The chat read (WhatsApp's own «seen»), only when something in it is unread. */
-    function READ(chatId) {
-        return `(function () {${WA_STORE}
+    function READ(chatId, _thread, target = null) {
+        return `(function () {${WA_STORE}${WA_SEEN}
     var C = __waStore(), chat = C && C.Chat && C.Chat.get(${JSON.stringify(String(chatId || ''))});
-    if (!chat || !(chat.unreadCount > 0)) return false;
-    try {
-        var U = window.require('WAWebUpdateUnreadChatAction');
-        return Promise.resolve(U.sendSeen({ chat: chat, threadId: undefined })).then(function () { return true; }, function () {
-            return Promise.resolve(U.sendSeen(chat, false)).then(function () { return true; }, function () { return false; });
-        });
-    } catch (e) { return false; }
+    return __waSeen(chat, ${JSON.stringify(target)});
 })()`
     }
 

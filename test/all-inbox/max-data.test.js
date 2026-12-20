@@ -4,11 +4,12 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const vm = require('node:vm')
 const { chatAdapterFor } = require('../../renderer/all-inbox/chat-adapters')
+const { adapterFor } = require('../../renderer/all-inbox/adapters')
 
 const mx = chatAdapterFor('max')
 const ME = 1001, OLEG = 2002, BIG = '115623648203093036'
 
-function fakeMax({ chats, history = [], hidden = [], names = {}, path = '/77' } = {}) {
+function fakeMax({ chats, history = [], hidden = [], names = {}, path = '/77', read = () => ({}) } = {}) {
     const asked = []
     const words = { asks: 0 }
     const listeners = []
@@ -32,7 +33,7 @@ function fakeMax({ chats, history = [], hidden = [], names = {}, path = '/77' } 
                 80: () => ({ url: 'https://up.oneme.ru/upload?photoIds=7' }),
                 87: () => ({ info: [{ url: 'https://fu.oneme.ru/file', fileId: 55, token: 't' }] }),
                 202: () => (++words.asks > 1 ? { transcription: 'привет всем', transcriptionStatus: 1 } : { transcriptionStatus: 0 }),
-                67: () => ({ message: {} }), 66: () => ({}), 178: () => ({ reactionInfo: {} }), 179: () => ({}), 50: () => ({})
+                67: () => ({ message: {} }), 66: () => ({}), 178: () => ({ reactionInfo: {} }), 179: () => ({}), 50: read
             })[f.opcode]
             const body = ctx.__mxPack(answer ? answer(f.payload) : { error: 'unknown' })
             const u = new Uint8Array(10 + body.length)
@@ -89,6 +90,68 @@ test('max data: a chat named in Centrio\'s list is found by its name and read by
     assert.equal(byId['6'].forwarded, 'Аня')
     assert.equal(byId['8'].kind, 'file')
     assert.equal(byId['8'].size, '2 КБ')
+})
+
+function maxRows(f) {
+    const row = { key: 'Олег Т', title: 'Олег Т', unread: '1', preview: 'Привет', time: '10:00' }
+    f.ctx.window.__ciMaxChats = { 'Олег Т': { row }, 'Аня': { row: { key: 'Аня', title: 'Аня', unread: '2' } } }
+    f.ctx.document.querySelector = () => null
+    f.ctx.document.querySelectorAll = () => []
+    const script = adapterFor('https://web.max.ru/').listScript({ sweep: false })
+    return async () => (await f.run(script)).map(c => Number(c.unread))
+}
+
+test('MAX: a title containing s resolves to the same conversation as the chat list', async () => {
+    const f = fakeMax({ history: [msg(1)], names: { [OLEG]: 'Boss Smith' } })
+    const result = await f.run(mx.data.HISTORY('Boss Smith'))
+    assert.equal(result.title, 'Boss Smith')
+    assert.equal(await f.run(mx.data.READ('Boss Smith', 0, result.readTarget)), true)
+    assert.equal(f.asked.find(a => a.opcode === 50).payload.chatId, 77)
+})
+
+test('MAX: a failed receipt stays unread, a retry clears only its own cached row', async () => {
+    let attempts = 0
+    const f = fakeMax({ history: [msg(BIG)], read: () => ++attempts === 1 ? { error: 'temporary' } : {} })
+    const rows = maxRows(f)
+    await f.run(mx.data.HISTORY('Олег Т'))
+    assert.equal(await f.run(mx.data.READ('Олег Т')), false)
+    assert.deepEqual(await rows(), [1, 2])
+    assert.equal(await f.run(mx.data.READ('Олег Т')), true)
+    assert.deepEqual(await rows(), [0, 2])
+    assert.equal(await f.run(mx.data.READ('Олег Т')), false)
+    assert.equal(attempts, 2)
+    f.push(128, { chatId: 77, message: msg(2) })
+    assert.deepEqual(await rows(), [1, 2])
+})
+
+test('MAX: an incoming message invalidates an in-flight receipt even with unchanged preview', async () => {
+    const f = fakeMax({ history: [msg(1)], read: () => {
+        f.push(128, { chatId: 77, message: msg(2) })
+        return {}
+    } })
+    const rows = maxRows(f)
+    await f.run(mx.data.HISTORY('Олег Т'))
+    await f.run(mx.data.READ('Олег Т'))
+    assert.deepEqual(await rows(), [1, 2])
+})
+
+test('MAX: concurrent reads send just one receipt and do not round message ids', async () => {
+    const f = fakeMax({ history: [msg(BIG)] })
+    await f.run(mx.data.HISTORY('Олег Т'))
+    const code = mx.data.READ('Олег Т')
+    const results = await Promise.all([f.run(code), f.run(code)])
+    assert.deepEqual(results, [true, false])
+    const sent = f.asked.filter(a => a.opcode === 50)
+    assert.equal(sent.length, 1)
+    assert.equal(String(sent[0].payload.messageId), BIG)
+})
+
+test('MAX: a stale history cannot mark a message which arrived after drawing', async () => {
+    const f = fakeMax({ history: [msg(1)] })
+    const { readTarget } = await f.run(mx.data.HISTORY('Олег Т'))
+    f.push(128, { chatId: 77, message: msg(2) })
+    assert.equal(await f.run(mx.data.READ('Олег Т', 0, readTarget)), false)
+    assert.equal(f.asked.filter(a => a.opcode === 50).length, 0)
 })
 
 test('max data: a name MAX does not know falls back to the tab', async () => {

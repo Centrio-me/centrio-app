@@ -4,6 +4,7 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const vm = require('node:vm')
 const { chatAdapterFor } = require('../../renderer/all-inbox/chat-adapters')
+const { adapterFor } = require('../../renderer/all-inbox/adapters')
 
 const wa = chatAdapterFor('whatsapp').data
 const CHAT = '79990001122@c.us'
@@ -16,7 +17,7 @@ function fakeWhatsApp(chats, { send = true } = {}) {
     const calls = { loadEarlier: 0, loadRecent: 0, sent: [], seen: [] }
     const contacts = { 'p1@c.us': { name: 'Олег' } }
     const C = {
-        Chat: { get: (id) => chats[id] || null, getActive: () => null },
+        Chat: { get: (id) => chats[id] || null, getActive: () => null, getModelsArray: () => Object.values(chats) },
         Contact: { get: (id) => contacts[id && id._serialized || id] || null },
         Reactions: { get: () => null }
     }
@@ -31,17 +32,82 @@ function fakeWhatsApp(chats, { send = true } = {}) {
     if (send) modules.WAWebSendTextMsgChatAction = { sendTextMsgToChat: async (chat, text, opts) => { calls.sent.push({ chat: chat.id._serialized, text, quoted: opts.quotedMsg ? opts.quotedMsg.id.id : null }) } }
     const window = { require: (n) => { if (!(n in modules)) throw new Error('no ' + n); return modules[n] } }
     window.window = window
-    const document = { querySelector: (sel) => (String(sel).includes('#pane-side') ? {} : null) }
+    const document = { querySelector: (sel) => (String(sel).includes('#pane-side') ? {} : null), querySelectorAll: () => [] }
     const ctx = vm.createContext({ ...window, window, document, Promise, Date, Math, String, Number, Array, Object, JSON, setTimeout, URL, Blob: class {}, fetch: async () => ({ ok: false }) })
     const run = async (code) => { const v = await vm.runInContext(code, ctx); return v === undefined ? v : JSON.parse(JSON.stringify(v)) }
-    return { run, calls }
+    const list = () => run(adapterFor('https://web.whatsapp.com/').LIST)
+    return { run, calls, modules, list }
 }
 
 function chatOf(id, list, older = [], extra = {}) {
     const chat = { id: wid(id), list, older, unreadCount: 0, ...extra }
-    chat.msgs = { msgLoadState: { noEarlierMsgs: !older.length }, getModelsArray: () => chat.list, get length() { return chat.list.length } }
+    chat.msgs = { msgLoadState: { noEarlierMsgs: !older.length }, getModelsArray: () => chat.list, last: () => chat.list.at(-1), get length() { return chat.list.length } }
     return chat
 }
+
+test('WhatsApp: a confirmed read clears the stale row and mentions only until the next message', async () => {
+    const chat = chatOf(CHAT, [msg(1)], [], { t: 10, unreadCount: 1, unreadMentionCount: 1 })
+    const w = fakeWhatsApp({ [CHAT]: chat })
+    assert.equal((await w.list())[0].unread, 1)
+    assert.equal(await w.run(wa.READ(CHAT)), true)
+    const [row] = await w.list()
+    assert.equal(row.unread, 0)
+    assert.equal(row.mentions, 0)
+    assert.equal(await w.run(wa.READ(CHAT)), false)
+    chat.list.push(msg(2, { body: 'm1' }))
+    assert.equal((await w.list())[0].unread, 1)
+})
+
+test('WhatsApp: a manual unread mark and synchronous legacy sendSeen are supported', async () => {
+    const chat = chatOf(CHAT, [msg(1)], [], { t: 10, unreadCount: -1 })
+    const w = fakeWhatsApp({ [CHAT]: chat })
+    w.modules.WAWebUpdateUnreadChatAction.sendSeen = (value) => {
+        if (value !== chat) throw Error('expected chat')
+    }
+    assert.equal((await w.list())[0].unread, 1)
+    assert.equal(await w.run(wa.READ(CHAT)), true)
+    assert.equal((await w.list())[0].unread, 0)
+    chat.unreadCount = 0
+    await w.list()
+    chat.unreadCount = -1
+    assert.equal((await w.list())[0].unread, 1)
+})
+
+test('WhatsApp: a failed read is retried and an old receipt cannot clear a new message', async () => {
+    const chat = chatOf(CHAT, [msg(1)], [], { t: 10, unreadCount: 1 })
+    const w = fakeWhatsApp({ [CHAT]: chat })
+    const action = w.modules.WAWebUpdateUnreadChatAction
+    action.sendSeen = async () => false
+    assert.equal(await w.run(wa.READ(CHAT)), false)
+    assert.equal((await w.list())[0].unread, 1)
+    action.sendSeen = async () => { chat.list.push(msg(2)) }
+    assert.equal(await w.run(wa.READ(CHAT)), true)
+    assert.equal((await w.list())[0].unread, 1)
+})
+
+test('WhatsApp: a newer message between drawing and marking is not marked as read', async () => {
+    const chat = chatOf(CHAT, [msg(1)], [], { t: 10, unreadCount: 1 })
+    const w = fakeWhatsApp({ [CHAT]: chat })
+    const { readTarget } = await w.run(wa.HISTORY(CHAT))
+    chat.list.push(msg(2))
+    assert.equal(await w.run(wa.READ(CHAT, 0, readTarget)), false)
+    assert.equal(w.calls.seen.length, 0)
+})
+
+test('WhatsApp: overlapping polls share the pending read, a rejection leaves the badge intact', async () => {
+    const chat = chatOf(CHAT, [msg(1)], [], { t: 10, unreadCount: 1 })
+    const w = fakeWhatsApp({ [CHAT]: chat })
+    let reject, requests = 0
+    const pending = new Promise((resolve, fail) => { reject = fail })
+    w.modules.WAWebUpdateUnreadChatAction.sendSeen = () => { requests++; return pending }
+    const first = w.run(wa.READ(CHAT))
+    assert.equal(await w.run(wa.READ(CHAT)), false)
+    assert.equal(requests, 1)
+    assert.equal((await w.list())[0].unread, 1)
+    reject(new Error('offline'))
+    assert.equal(await first, false)
+    assert.equal((await w.list())[0].unread, 1)
+})
 
 test('a chat is read from the store by its id, not from the page', async () => {
     const chat = chatOf(CHAT, [msg(1), msg(2, { id: { _serialized: `true_${CHAT}_M2`, id: 'M2', fromMe: true }, ack: 3, body: '*жирный*' }), { id: { _serialized: 'e2e' }, type: 'e2e_notification', t: 1 }], [], { contact: { name: 'Аня' } })

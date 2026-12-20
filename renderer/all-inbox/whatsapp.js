@@ -44,13 +44,58 @@ const WA_AVATARS_AT_ONCE = 6
 // a voice message's wave as WhatsApp keeps it (a level per step, its own scale) → levels 0..31 for our player; it ran in
 // the page, so it is plain ES5 and takes nothing from outside (3.15.1, Oleg: «у голосовых ровная полоса»)
 function __waWave(levels) {
-    var a = []
+    var a
     try { a = levels && typeof levels.length === 'number' ? Array.prototype.slice.call(levels, 0, 200) : [] } catch (e) { a = [] }
     var top = 0
     for (var i = 0; i < a.length; i++) { var v = Number(a[i]); a[i] = v > 0 && isFinite(v) ? v : 0; if (a[i] > top) top = a[i] }
     if (!top) return []
     return a.map(function (x) { return Math.round((x / top) * 31) })
 }
+
+// The list can lag behind sendSeen in a chat that isn't open in WhatsApp's own tab.
+// Only suppress the exact acknowledged snapshot. Never change WhatsApp's models.
+const WA_READ_STATE = `
+var __waReads = window.__ciWaReads || (window.__ciWaReads = new WeakMap());
+function __waTarget(chat) {
+    var last = chat.msgs && chat.msgs.last && chat.msgs.last();
+    var id = last && last.id || {}, received = chat.lastReceivedKey || {};
+    return JSON.stringify([id._serialized || id.id || '', received._serialized || received.id || '', chat.t, chat.unreadCount]);
+}
+function __waUnread(chat) {
+    var count = chat.unreadCount === -1 ? 1 : Math.max(0, Number(chat.unreadCount) || 0);
+    var saved = __waReads.get(chat);
+    if (saved && count && saved.target === __waTarget(chat)) return saved.done ? 0 : count;
+    if (saved) __waReads.delete(chat);
+    return count;
+}
+`
+
+const WA_SEEN = `${WA_READ_STATE}
+function __waSeen(chat, target) {
+    if (!chat || !__waUnread(chat)) return false;
+    var key = __waTarget(chat), pending = __waReads.get(chat);
+    if ((target != null && target !== key) || (pending && Date.now() - pending.at < 10000)) return false;
+    var U;
+    try { U = window.require('WAWebUpdateUnreadChatAction'); } catch (e) { return false; }
+    if (!U || typeof U.sendSeen !== 'function') return false;
+    var receipt = { target: key, at: Date.now() };
+    __waReads.set(chat, receipt);
+    function finish(ok) {
+        if (__waReads.get(chat) === receipt) {
+            if (ok && __waTarget(chat) === key) receipt.done = true;
+            else __waReads.delete(chat);
+        }
+        return ok;
+    }
+    // Older builds take the model directly and may throw synchronously on the object argument.
+    return Promise.resolve().then(function () {
+        return U.sendSeen({ chat: chat, threadId: undefined });
+    }).catch(function () {
+        if (__waTarget(chat) !== key) return false;
+        return U.sendSeen(chat, false);
+    }).then(function (result) { return finish(result !== false && !(result && result.error)); }, function () { return finish(false); });
+}
+`
 
 // the part shared by the list and the conversation: the store and how a message reads in one line
 const WA_STORE = `
@@ -186,7 +231,7 @@ function whatsappList({ AVATAR_HELPER }) {
     return {
         id: 'whatsapp',
         match: (url) => /^https:\/\/web\.whatsapp\.com\//.test(url),
-        LIST: `(function () {${AVATAR_HELPER}${WA_STORE}
+        LIST: `(function () {${AVATAR_HELPER}${WA_STORE}${WA_READ_STATE}
             // pictures of the rows on screen, by their title (the store rarely has the small avatars loaded)
             var seen = window.__ciWaAv || (window.__ciWaAv = {});
             var rows = document.querySelectorAll('#pane-side [role=listitem], #pane-side [role=row]');
@@ -224,15 +269,16 @@ function whatsappList({ AVATAR_HELPER }) {
                 }
                 var ack = last && last.id && last.id.fromMe ? last.ack : -1;
                 var server = c.id.server || '';
+                var unread = __waUnread(c);
                 out.push({
                     key: c.id._serialized,
                     title: title,
                     preview: line,
                     at: (c.t || 0) * 1000,
-                    unread: c.unreadCount > 0 ? c.unreadCount : (c.unreadCount === -1 ? 1 : 0),
+                    unread: unread,
                     muted: !!(c.muteExpiration && (c.muteExpiration === -1 || c.muteExpiration * 1000 > now)),
                     pinned: !!c.pin,
-                    mentions: c.unreadMentionCount || 0,
+                    mentions: unread ? c.unreadMentionCount || 0 : 0,
                     kind: __waGroup(c) ? 'group' : (server === 'newsletter' ? 'channel' : 'user'),
                     outState: ack >= 3 ? 'read' : (ack >= 1 ? 'sent' : ''),
                     avatar: typeof avatar === 'string' && /^(https:|data:image)/.test(avatar) ? avatar : ''
@@ -568,16 +614,8 @@ function whatsappChat({ AVATAR_HELPER, IMAGE_HELPER }) {
             return chain.then(function () { return true; }, function () { return false; });
         })()`,
         // the open chat read, through WhatsApp's own «seen» (only when something in it is unread)
-        READ: `(function () {${WA_STORE}
-            var C = __waStore();
-            var chat = __waChatNow(C);
-            if (!chat || !(chat.unreadCount > 0)) return false;
-            try {
-                var U = window.require('WAWebUpdateUnreadChatAction');
-                return Promise.resolve(U.sendSeen({ chat: chat, threadId: undefined })).then(function () { return true; }, function () {
-                    return Promise.resolve(U.sendSeen(chat, false)).then(function () { return true; }, function () { return false; });
-                });
-            } catch (e) { return false; }
+        READ: `(function () {${WA_STORE}${WA_SEEN}
+            return __waSeen(__waChatNow(__waStore()));
         })()`,
         // more of what the page holds is read first; once all of it is, WhatsApp loads earlier messages with its own command
         // (the page's scroll to the top did not always load them in a tab hidden behind our window), the scroll as a fallback
@@ -599,4 +637,4 @@ function whatsappChat({ AVATAR_HELPER, IMAGE_HELPER }) {
     }
 }
 
-module.exports = { whatsappList, whatsappChat, __waWave, WA_STORE }
+module.exports = { whatsappList, whatsappChat, __waWave, WA_STORE, WA_READ_STATE, WA_SEEN }

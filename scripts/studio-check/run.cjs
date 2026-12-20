@@ -220,6 +220,11 @@ async function run() {
     }
     await shot('intro')
     await click('#studioIntro .design-confirm')
+    if (process.env.CENTRIO_INBOX_READS === '1') {
+        await require('./inbox-reads.cjs')({ app, page, click })
+        assert.deepEqual(errors, [])
+        return
+    }
     if (process.env.CENTRIO_DOCUMENTS === '1') {
         await require('./documents.cjs')({ app, page, click, wait, shot, work, pick, change })
         assert.deepEqual(errors, [])

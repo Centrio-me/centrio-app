@@ -104,7 +104,7 @@ function stuckCard(chat, service, { onReload, onOpenInTab }) {
     return box
 }
 
-function createChatView({ onReloadTab = null, onNewest = () => {}, onDismissPending = () => {}, host, onSend, onOpenInTab, onClose, onOlder, onLink, onPicture, onPickFiles, onDescribeFiles, onPasteImage, canReply = () => false, onEdit = null, canEdit = () => false, onReact = null, reactionsFor = () => [], onDelete = null, canDelete = () => false, onMedia = () => Promise.resolve(null), canPlay = () => false, onFile = null, canFile = () => false, onInfo = null, canInfo = () => false, onVote = null, canVote = () => false, onTopic = null, onTopicEdit = null, canTopicEdit = () => false, onTranscribe = null, canTranscribe = () => false }) {
+function createChatView({ onReloadTab = null, onNewest = () => {}, onReachEnd = () => {}, onDismissPending = () => {}, host, onSend, onOpenInTab, onClose, onOlder, onLink, onPicture, onPickFiles, onDescribeFiles, onPasteImage, canReply = () => false, onEdit = null, canEdit = () => false, onReact = null, reactionsFor = () => [], onDelete = null, canDelete = () => false, onMedia = () => Promise.resolve(null), canPlay = () => false, onFile = null, canFile = () => false, onInfo = null, canInfo = () => false, onVote = null, canVote = () => false, onTopic = null, onTopicEdit = null, canTopicEdit = () => false, onTranscribe = null, canTranscribe = () => false }) {
     const root = el('section', 'aic')
     root.hidden = true
     root.dataset.bg = readBackground()
@@ -326,6 +326,7 @@ function createChatView({ onReloadTab = null, onNewest = () => {}, onDismissPend
         else if (stick) scroll.scrollTop = scroll.scrollHeight
         if (scroll.scrollTop < TOP_LOAD_PX) onOlder()
         refreshDown()
+        if (atBottom()) onReachEnd()
     }, { passive: true })
     let seenIds = new Set()
     let byId = new Map()
@@ -880,7 +881,8 @@ function createChatView({ onReloadTab = null, onNewest = () => {}, onDismissPend
         setTopics,
         isShown: () => !root.hidden,
         // the person really sees the newest messages: our window on screen, Centrio in focus, the conversation at its end
-        isReading: () => !root.hidden && !lightbox.isOpen() && document.visibilityState === 'visible' && document.hasFocus() && atBottom(),
+        isReading: () => !root.hidden && scroll.clientHeight > 0 && !lightbox.isOpen() && infoBox.hidden &&
+            document.visibilityState === 'visible' && atBottom(),
         // the person is at the newest messages (not reading above): the tab behind may be brought to its newest too
         isAtBottom: () => !root.hidden && atBottom()
     }

@@ -19,6 +19,11 @@ const pkg = require('../../package.json')
 pkg.centrioPreview = true
 pkg.centrioUpdateMode = 'pinned'
 const store = require('../../main/services/store')
+if (process.env.CENTRIO_INBOX_READS === '1') {
+    store.set('allInbox', { enabled: true, folders: [
+        { id: 'fqa', name: 'Проверка', chats: ['test-1::First@c.us', 'test-0::Second'] }
+    ] })
+}
 const url = new URL(process.env.CENTRIO_DESKTOP_URL)
 if (url.hostname !== '127.0.0.1') throw Error('Expected local server')
 const messengers = ['Telegram', 'WhatsApp', 'VK'].map((name, i) => ({

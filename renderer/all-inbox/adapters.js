@@ -351,7 +351,25 @@ const max = {
             return out;
         }
         var cache = window.__ciMaxChats || (window.__ciMaxChats = {});
-        function remember(rows) { var t = Date.now(); for (var i = 0; i < rows.length; i++) cache[rows[i].key] = { row: rows[i], at: t }; }
+        // A virtual row may keep showing the old badge long after MAX acknowledged our read.
+        // Preserve the receipt only while the same row is being redrawn.
+        function remember(rows) {
+            var t = Date.now();
+            rows.forEach(function (row) {
+                var entry = cache[row.key], prev = entry && entry.row;
+                if (!prev || prev.unread !== row.unread || prev.time !== row.time || prev.preview !== row.preview) {
+                    entry = cache[row.key] = {};
+                }
+                entry.row = row;
+                entry.at = t;
+            });
+        }
+        function snapshot() {
+            return Object.keys(cache).map(function (k) {
+                var entry = cache[k];
+                return entry.receipt && entry.receipt.valid ? Object.assign({}, entry.row, { unread: 0 }) : entry.row;
+            });
+        }
         function listBox() { var cell = document.querySelector('.scrollListContent > div.item button.cell'); return cell && cell.closest('.scrollListScrollable'); }
         function walk() {
             var box = listBox();
@@ -386,11 +404,11 @@ const max = {
         var folderAll = document.querySelector('.foldersViewport button.button');
         if (${sweep ? 1 : 0} && folderAll && !/button--active/.test(folderAll.className)) {
             folderAll.click();
-            return Object.keys(cache).map(function (k) { return cache[k].row; });
+            return snapshot();
         }
         remember(readCells());
         if (${sweep ? 1 : 0} && !window.__ciMaxWalking && Date.now() - (window.__ciMaxWalkedAt || 0) > ${MAX_WALK_EVERY_MS}) walk();
-        return Object.keys(cache).map(function (k) { return cache[k].row; });
+        return snapshot();
     })()`,
     locate: (key) => `(function () {${AVATAR_HELPER}${MAX_TITLE_HELPER}
         var key = ${JSON.stringify(String(key))};

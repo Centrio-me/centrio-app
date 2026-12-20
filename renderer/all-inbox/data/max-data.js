@@ -30,8 +30,17 @@ var __mxd = window.__ciMxData || (window.__ciMxData = { chats: {}, people: {}, m
         var p = f.payload || {}, id = p.chatId != null ? p.chatId : (p.message && p.message.chatId);
         // the words of a voice or round message, when MAX sends them later (its answer said «processing»)
         if (p.transcription != null && p.messageId != null) (__mxd.words || (__mxd.words = {}))[String(p.messageId)] = { text: String(p.transcription || ''), status: p.transcriptionStatus };
-        if (id != null && __mxd.hist[id]) __mxd.hist[id].stale = true;
-        else for (var k in __mxd.hist) __mxd.hist[k].stale = true;
+        function invalidate(h) {
+            h.stale = true;
+            // Even two identical messages in the same minute are different receipts.
+            if (f.opcode === 128) {
+                h.readPending = null;
+                if (h.receipt) h.receipt.valid = false;
+                h.receipt = null;
+            }
+        }
+        if (id != null && __mxd.hist[id]) invalidate(__mxd.hist[id]);
+        else if (id == null) for (var k in __mxd.hist) invalidate(__mxd.hist[k]);
         if (f.opcode === 128 || f.opcode === 135) __mxd.listAt = 0;
         // a file uploaded by us is ready on MAX's side (its message can be sent)
         if (f.opcode === 136 && p.fileId != null) (__mxd.ready || (__mxd.ready = {}))[String(p.fileId)] = 1;
@@ -44,7 +53,7 @@ function __mxdNames(p) {
     var out = [];
     ns.forEach(function (n) {
         if (!n) return;
-        [[n.firstName, n.lastName].filter(Boolean).join(' '), n.name, n.firstName].forEach(function (v) { v = String(v || '').replace(/\s+/g, ' ').trim(); if (v && out.indexOf(v) < 0) out.push(v); });
+        [[n.firstName, n.lastName].filter(Boolean).join(' '), n.name, n.firstName].forEach(function (v) { v = String(v || '').replace(/\\s+/g, ' ').trim(); if (v && out.indexOf(v) < 0) out.push(v); });
     });
     return out;
 }
@@ -55,7 +64,7 @@ function __mxdOther(c) {
     return __mxd.me;
 }
 function __mxdTitlesOf(c) {
-    if (c.type !== 'DIALOG') return [String(c.title || '').replace(/\s+/g, ' ').trim()];
+    if (c.type !== 'DIALOG') return [String(c.title || '').replace(/\\s+/g, ' ').trim()];
     var other = __mxdOther(c);
     if (other === __mxd.me) return ['Избранное'];
     return __mxdNames(__mxd.people[other]);
@@ -339,6 +348,7 @@ function __mxdBuild(chatId, h) {
         subtitle: subtitle,
         canWrite: !channel || String(chat.owner) === __mxd.me,
         messages: out,
+        readTarget: msgs.length ? String(chatId) + ':' + msgs[msgs.length - 1].id : '',
         atEnd: true,
         picturesLoading: (function () { var all = window.__centrioInboxImages || {}; for (var k in all) if (all[k] && all[k].busy) return true; return false; })(),
         atStart: !!h.atStart
@@ -389,14 +399,28 @@ function maxData({ IMAGE_HELPER }) {
             h.limit += ${OLDER_STEP}; h.stale = true;
             return true;`),
         // MAX's own «read» up to the newest message, when the chat has something unread
-        READ: (key) => forChat(key, `
+        READ: (key, _thread, target = null) => forChat(key, `
             var c = __mxd.chats[String(chatId)], h = __mxd.hist[chatId];
-            var last = h && h.msgs && h.msgs.length ? h.msgs.reduce(function (a, b) { return (b.time || 0) > (a.time || 0) ? b : a; }) : null;
-            if (!last || (c && !(c.newMessages > 0) && h.readAt === last.id)) return false;
-            h.readAt = last.id;
+            function newest() {
+                return h && h.msgs && h.msgs.length ? h.msgs.reduce(function (a, b) { return (b.time || 0) >= (a.time || 0) ? b : a; }) : null;
+            }
+            var last = newest(), target = ${JSON.stringify(target)};
+            if (!last || h.stale || h.readPending || (target != null && target !== String(chatId) + ':' + last.id)) return false;
+            if (h.readAt === last.id && !(c && c.newMessages > 0)) return false;
+            var entry = window.__ciMaxChats && window.__ciMaxChats[key];
+            var pending = h.readPending = {};
             return __mxAsk(50, { type: 'READ_MESSAGE', chatId: __mxdI64(chatId), messageId: __mxdI64(last.id), mark: Date.now() }, 8000).then(function (r) {
+                if (h.readPending !== pending) return false;
+                h.readPending = null;
+                var now = newest();
+                if (!r || r.error || !now || now.id !== last.id) return false;
+                h.readAt = last.id;
                 if (c) c.newMessages = 0;
-                return !!(r && !r.error);
+                if (entry && entry.row && entry.row.unread && window.__ciMaxChats[key] === entry) {
+                    // A tiny shared token, so history never retains a discarded row and its avatar.
+                    h.receipt = entry.receipt = { valid: true };
+                }
+                return true;
             });`),
         // the message goes to the chat by its id; Telegram-style marks come as MAX's elements
         SEND: (key, text, opts = {}) => forChat(key, `
