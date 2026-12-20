@@ -409,7 +409,8 @@ window.splitCheck = (async () => {
                     ]
                 })
             }
-            click('.ai-row[data-id]')
+            // Only key0 receives the delayed photo. The first row depends on local time.
+            click('.ai-row[data-id="tg::key0"]')
         }
     }
 
