@@ -8,6 +8,7 @@ const orgAssignedPartitions = require('../services/orgAssignedPartitions')
 const { getWebviewPreloadPath, waitForPendingSyncPush } = require('../ipc/api')
 const { wireSessionDownloads } = require('../ipc/downloads')
 const { attachServiceWorkerNotifBridge } = require('../services/swNotifPatcher')
+const { waNoticeSource } = require('../../shared/notice-peer')
 const {
     createPopupWindow, wireOAuthPopup,
     ensureGoogleAccountsWebAuthnBlock, isGoogleAccountsUrl,
@@ -362,6 +363,9 @@ const NOTIF_PATCH_SCRIPT = `(function() {
                 if (pid != null && String(pid).match(/^-?[0-9]{1,20}$/)) peer = String(pid)
                 var mid = (custom && (custom.messageId || custom.mid || custom.msg_id)) || (rawData && rawData.messageId)
                 if (mid != null && /^[a-zA-Z0-9_@.:-]{1,128}$/.test(String(mid))) messageId = String(mid)
+                var wa = ${waNoticeSource('rawData')}
+                peer = wa.peer || peer
+                messageId = wa.messageId || messageId
             } catch (e) {}
 
             var rawIcon = (options && options.icon) || ''

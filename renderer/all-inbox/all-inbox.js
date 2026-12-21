@@ -9,6 +9,7 @@ const { contactPhoto } = require('./contact-photo')
 const { withListMemo, resolveListAvatars } = require('./list-memo')
 const { mergeInbox, filterInbox } = require('./merge')
 const { notifiedChat } = require('./notice')
+const { showTeamNotice } = require('../team-toast')
 const { attachPanelResize } = require('./panel-resize')
 const { createChatController, clickAt } = require('./chat-controller')
 const { chatAdapterFor } = require('./chat-adapters')
@@ -742,16 +743,22 @@ function createAllInbox({ state, switchTab, tGet, ipcRenderer, canOpen, openInSp
             v !== webviewOf(id) || state.detachedTabs?.has(id) || adapterFor(v.getURL()) !== adapter) return true
         const fresh = resolveListAvatars(raw, avatarsOf(id))
         if (fresh.missing) newListSession(id)
-        if (!Array.isArray(fresh.chats)) return false
-        const list = mergeInbox([{ messenger: { ...m, service: adapter.id }, chats: fresh.chats }], Date.now())
+        const whatsapp = adapter.id === 'whatsapp'
+        const ready = Array.isArray(fresh.chats)
+        if (!ready && !whatsapp) return false
+        const list = mergeInbox([{ messenger: { ...m, service: adapter.id }, chats: ready ? fresh.chats : [] }], Date.now())
         const found = notifiedChat(list, adapter.id, notice)
-        if (!found && notice.kind !== 'count') return false
+        if (!found && !whatsapp && notice.kind !== 'count') return false
         if (!open) setOpen(true, { quiet: true })
         if (!open) return false
         if (found) {
             const target = { messageId: notice.messageId, body: notice.body }
             if (activeId === found.id && chats.isOpen()) chats.revealNotice(target)
             else await openChat({ ...found, notice: target })
+        } else if (whatsapp && notice.kind !== 'count') {
+            // An uncertain match must not discard the current split, draft or selection.
+            showTeamNotice(t('noticeUnknown', 'Не удалось определить чат WhatsApp. Выберите его в списке чатов.'))
+            if (wasOpen) readAll(id)
         }
         return true
     }
@@ -845,11 +852,13 @@ function createAllInbox({ state, switchTab, tGet, ipcRenderer, canOpen, openInSp
         document.body.classList.remove('all-inbox-open')
         host.append(panel)
         if (chat) host.append(chat)
+        resize.setSplitHost(host)
         setOpen(true, { quiet: true })
         return () => {
             splitHost = removePane = null
             if (chat) contentArea.append(chat)
             place()
+            resize.setSplitHost(null)
             if (wasOpen && !state.splitMode && (!canOpen || canOpen({ quiet: true }))) {
                 setOpen(true, { quiet: true })
             } else setOpen(false)

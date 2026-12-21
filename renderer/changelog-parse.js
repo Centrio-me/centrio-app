@@ -15,7 +15,7 @@ const MAX_HIGHLIGHTS = 3
 /** Coloured pictures are not drawn in this window: emoji and their joiners are taken out, arrows and letters stay. */
 function stripEmoji(text) {
     return String(text || '')
-        .replace(/[\p{Extended_Pictographic}‍︎️⃣]/gu, '')
+        .replace(/\p{Extended_Pictographic}|\u200d|\ufe0e|\ufe0f|\u20e3/gu, '')
         .replace(/[ \t]{2,}/g, ' ')
         .replace(/\s+([,.;:!?])/g, '$1')
         .trim()
@@ -52,9 +52,14 @@ function formatDate(iso, { short = false } = {}) {
     return short ? `${day} ${MONTHS_SHORT[month - 1]}` : `${day} ${MONTHS[month - 1]} ${m[1]}`
 }
 
+/** Use the same changelog entry for a beta and its numbered fixes. */
+function baseVersion(version) {
+    return String(version || '').replace(/^v/i, '').replace(/-beta\.\d+(?:\.\d+)?$/, '')
+}
+
 /** «Бета 4» for the version the app is a beta of, '' otherwise */
 function versionTag(version, appVersion) {
-    const m = /^(\d+\.\d+\.\d+)-beta\.(\d+)$/.exec(String(appVersion || ''))
+    const m = /^(\d+\.\d+\.\d+)-beta\.(\d+(?:\.\d+)?)$/.exec(String(appVersion || ''))
     return m && m[1] === version ? `Бета ${m[2]}` : ''
 }
 
@@ -73,4 +78,4 @@ function buildEntry({ version, date = '', hl = '', items = [] }) {
     return { version: String(version || '').replace(/^v/i, ''), date: String(date || ''), highlights: parseHighlights(hl), groups, counts }
 }
 
-module.exports = { classify, stripEmoji, parseHighlights, formatDate, versionTag, buildEntry, KINDS }
+module.exports = { classify, stripEmoji, parseHighlights, formatDate, versionTag, baseVersion, buildEntry, KINDS }

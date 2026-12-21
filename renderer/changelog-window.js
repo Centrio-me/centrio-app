@@ -2,7 +2,7 @@
 // «История изменений»: the window with the versions on the left and the chosen version on the right (concept approved by
 // the owner 2026-11-17). Everything is built from the lists already written in index.html (.changelog-source); the icons
 // are one colour (the accent), no emoji. The rules are in changelog-parse.js.
-const { buildEntry, formatDate, versionTag } = require('./changelog-parse')
+const { buildEntry, formatDate, versionTag, baseVersion } = require('./changelog-parse')
 
 const ICONS = {
     megaphone: '<path d="M4 10v4h3l7 4V6L7 10H4Z"/><path d="M17.5 9a4 4 0 0 1 0 6"/>',
@@ -67,11 +67,9 @@ function createChangelogWindow({ root = document, getAppVersion = () => '' } = {
     let filter = 'all'
     let appVersion = ''
 
-    const plain = (v) => String(v || '').replace(/^v/i, '').replace(/-beta\.\d+$/, '')
-
     function drawRail() {
         rail.replaceChildren(el('h4', 'cl-rail-title', 'Версии'))
-        const current = plain(appVersion)
+        const current = baseVersion(appVersion)
         for (const e of entries) {
             const item = el('button', `cl-ver${e.version === selected ? ' is-on' : ''}`)
             item.type = 'button'
@@ -153,7 +151,7 @@ function createChangelogWindow({ root = document, getAppVersion = () => '' } = {
         async refresh() {
             try { appVersion = String((await getAppVersion()) || '') } catch { appVersion = '' }
             entries = readSource(root)
-            const wanted = plain(appVersion)
+            const wanted = baseVersion(appVersion)
             selected = entries.some((x) => x.version === wanted) ? wanted : (entries[0] && entries[0].version) || ''
             filter = 'all'
             draw()

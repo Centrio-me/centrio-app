@@ -119,7 +119,7 @@ function whatsappData({ IMAGE_HELPER }) {
             size: kind === 'file' ? size(m.size) : '',
             duration: kind === 'voice' || kind === 'video' ? dur(m.duration) : '',
             wave: kind === 'voice' ? __waWave(m.waveform) : [],
-            reply: quoted ? String(quoted.caption || quoted.body || __waLine(quoted)).slice(0, 140) : '',
+            reply: __waQuote(quoted),
             replyTitle: quoted ? (quoted.id && quoted.id.fromMe ? 'Вы' : __waName(C, quoted.author || quoted.from)) : '',
             forwarded: m.isForwarded ? 'пересланное' : '',
             round: type === 'ptv',

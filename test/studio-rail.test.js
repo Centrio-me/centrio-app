@@ -1,8 +1,20 @@
 'use strict'
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { railLayout } = require('../renderer/studio-rail')
+const { railLayout, frequentTools } = require('../renderer/studio-rail')
 const actions = ['profile', 'settings', 'vpn', 'notes', 'todos', 'downloads', 'passwords', 'lock', 'screenshot']
+
+test('only repeated use promotes a tool, and hidden tools never take a slot', () => {
+    const tools = ['notes', 'todos', 'passwords', 'quickReplies', 'assistant']
+    assert.deepEqual(frequentTools(tools, ['todos', 'todos']), [])
+    const uses = ['notes', 'todos', 'todos', 'notes', 'todos', 'notes', 'todos']
+    assert.deepEqual(frequentTools(tools, uses), ['todos', 'notes'])
+    assert.deepEqual(frequentTools(['notes'], uses), ['notes'])
+    assert.deepEqual(frequentTools(tools, null), [])
+    assert.deepEqual(frequentTools(tools, uses.concat(Array(24).fill('quickReplies'))), ['quickReplies'])
+    assert.deepEqual(frequentTools(tools, Array(5).fill('unrecognized')), [])
+})
+
 const layout = (height, options = {}) => railLayout({ height, services: 9, spaces: 2, inbox: true, expanded: false, actions, ...options })
 
 test('eight services, a folder and two workspaces fit at the reference heights', () => {

@@ -25,6 +25,7 @@
 // Пул-модель та же, что и для остального пайплайна (см. NOTIF_DRAIN_SCRIPT):
 // патч копит уведомления в self.__centrioPendingNotifs, мы периодически
 // вычитываем их через Runtime.evaluate + returnByValue.
+const { waNoticeSource } = require('../../shared/notice-peer')
 const NOTIF_POLL_MS = 2000
 
 let log
@@ -70,7 +71,10 @@ const SW_PATCH_SCRIPT = `(function() {
                 value: function __centrioShowNotification(title, options) {
                     try {
                         ${EXTRACT_URL_SNIPPET}
+                        var wa = ${waNoticeSource('__rawData')}
                         self.__centrioPendingNotifs.push({
+                            peer: wa.peer || '',
+                            messageId: wa.messageId || '',
                             title: String(title || ''),
                             body: String((options && options.body) || ''),
                             tag: String((options && options.tag) || ''),

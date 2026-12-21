@@ -334,6 +334,11 @@ async function run() {
     await page.evaluate(() => {
         document.getElementById('lockBtn').style.display = 'flex'
     })
+    if (process.env.CENTRIO_ADAPTIVE_QA === '1') {
+        await require('./adaptive.cjs')({ app, page, out, measure })
+        assert.deepEqual(errors, [])
+        return
+    }
     const results = []
     const longFolder = process.env.CENTRIO_SIDEBAR_LONG_FOLDER === '1'
     for (const [w, h, zoom] of longFolder ? [[900, 550, 1]] : [

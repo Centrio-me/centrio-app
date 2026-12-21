@@ -8,7 +8,7 @@ test('the gallery holds single photos and every photo of an album, oldest first'
         { type: 'day', label: 'Сегодня' },
         { type: 'msg', kind: 'photo', media: 'a', picture: 'ka', author: 'Оля', time: '10:00', out: false },
         { type: 'msg', kind: 'text', text: 'привет' },
-        { type: 'msg', kind: 'photo', album: [{ src: 'b', picture: 'kb' }, { src: 'c', picture: '' }], time: '10:05', out: true }
+        { type: 'msg', kind: 'photo', album: [{ src: 'b', picture: 'kb' }, { src: 'poster', video: true }, { src: 'c', picture: '' }], time: '10:05', out: true }
     ]
     const g = galleryOf(rows)
     assert.deepEqual(g.map((x) => x.src), ['a', 'b', 'c'])

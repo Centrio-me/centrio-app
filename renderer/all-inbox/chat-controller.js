@@ -188,10 +188,10 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
             return ok
         },
         // the sound or video of a message, taken from the tab by the messenger's own downloader
-        onMedia: async (id) => {
+        onMedia: async (id, videoId) => {
             const w = tab()
             if (!w || !current || typeof current.adapter.MEDIA !== 'function') return null
-            const got = await withTimeout(w.executeJavaScript(forPeer(current, current.adapter.MEDIA(String(id).split('+')[0]))).catch(() => null), MEDIA_TIMEOUT_MS)
+            const got = await withTimeout(w.executeJavaScript(forPeer(current, current.adapter.MEDIA(String(id).split('+')[0], videoId))).catch(() => null), MEDIA_TIMEOUT_MS)
             // a file the messenger no longer has: told as it is (the window says so), not as a failure to open in the tab
             if (got && got.gone) return { gone: String(got.gone) }
             // only a sound or a video, in the type the data itself declares

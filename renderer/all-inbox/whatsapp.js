@@ -224,6 +224,20 @@ function __waLine(m) {
     if (t === 'call_log') return 'Звонок';
     return m.caption || (t === 'interactive' || t === 'notification_template' || t === 'template' ? body.split('\\n')[0] : '');
 }
+// A quoted attachment can have a base64 thumbnail in body, even when its type is missing.
+function __waQuote(m) {
+    if (!m) return '';
+    var caption = String(m.caption || '');
+    if (caption.trim()) return caption.slice(0, 140);
+    if (m.type === 'image') return 'Фото';
+    if (m.type === 'video' || m.type === 'ptv') return 'Видео';
+    if (!m.type || m.type === 'unknown') {
+        var body = String(m.body || '');
+        if (String(m.mimetype || '').startsWith('image/') || body.startsWith('/9j/') || body.startsWith('iVBORw0KGgo') || body.startsWith('data:image/')) return 'Фото';
+        return body.slice(0, 140);
+    }
+    return String(__waLine(m) || 'Сообщение').slice(0, 140);
+}
 `
 
 /** @param {{ AVATAR_HELPER: string }} helpers */
@@ -434,7 +448,7 @@ function whatsappChat({ AVATAR_HELPER, IMAGE_HELPER }) {
                     duration: kind === 'voice' && m ? dur(m.duration) : '',
                     // the voice message's own wave, as WhatsApp keeps it (a level per step): it was a flat line (3.15.1, Oleg)
                     wave: kind === 'voice' && m ? __waWave(m.waveform) : [],
-                    reply: quoted ? String(quoted.caption || quoted.body || __waLine(quoted)).slice(0, 140) : '',
+                    reply: __waQuote(quoted),
                     replyTitle: quoted ? (quoted.id && quoted.id.fromMe ? 'Вы' : __waName(C, quoted.author || quoted.from)) : '',
                     forwarded: m && m.isForwarded ? 'пересланное' : '',
                     // a video note (the round one) is drawn round

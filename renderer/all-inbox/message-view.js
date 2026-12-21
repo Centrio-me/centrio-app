@@ -294,16 +294,19 @@ function album(m, onZoom, onVideo) {
             img.alt = ''
             img.decoding = 'async'
             cell.append(img)
-            cell.classList.add('is-zoomable')
-            cell.addEventListener('click', () => onZoom(m, item.src, item.picture || ''))
+            if (!item.video) {
+                cell.classList.add('is-zoomable')
+                cell.addEventListener('click', () => onZoom(m, item.src, item.picture || ''))
+            }
         }
         // a video among the pictures plays on a click, like a video of its own
-        if (item.video && item.mid && onVideo) {
+        if (item.video && (item.mid || item.videoId) && onVideo) {
+            cell.classList.add('is-playable')
             const play = el('button', 'aic-album-play')
             play.type = 'button'
             play.setAttribute('aria-label', 'Воспроизвести видео')
             play.append(el('span', 'aic-album-play-tri'))
-            play.addEventListener('click', (e) => { e.stopPropagation(); onVideo({ ...m, id: item.mid }, cell) })
+            cell.addEventListener('click', (e) => { e.stopPropagation(); onVideo({ ...m, id: item.mid || m.id, videoId: item.videoId }, cell) })
             cell.append(play)
             if (item.duration) cell.append(el('span', 'aic-album-play-time', item.duration))
         }

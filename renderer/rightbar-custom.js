@@ -56,6 +56,8 @@ function bindRightbarCustom({ store, tGet, hasEffectivePro, requirePro, closeRig
     function apply() {
         const pro = hasEffectivePro()
         const layout = getLayout()
+        document.getElementById('rightActivityBar')?.classList.toggle('rb-manual-order',
+            pro && layout.order.some((key, index) => key !== ITEMS[index].id))
         layout.order.forEach((id, index) => {
             const item = ITEMS.find((candidate) => candidate.id === id)
             const button = document.getElementById(item.buttonId)

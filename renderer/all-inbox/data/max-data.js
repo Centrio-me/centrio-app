@@ -267,23 +267,31 @@ function __mxdBuild(chatId, h) {
             continue;
         }
         var text = String(src.text || '');
-        var photos = atts.filter(function (a) { return a._type === 'PHOTO' && a.baseUrl; });
-        var first = atts.filter(function (a) { return a._type !== 'PHOTO'; })[0];
+        var visual = atts.filter(function (a) { return (a._type === 'PHOTO' && a.baseUrl) || a._type === 'VIDEO'; });
+        var first = visual[0] || atts.filter(function (a) { return a._type !== 'PHOTO'; })[0];
         var kind = 'text', media = '', mediaW = 0, mediaH = 0, name = '', size = '', duration = '', wave = null, round = false, phone = '', webpage = null, picture = '', poll = null, grid = null;
-        if (photos.length === 1) {
-            kind = 'photo'; mediaW = photos[0].width || 0; mediaH = photos[0].height || 0;
-            media = __mxdPic('mx:' + m.id, photos[0].baseUrl);
+        if (visual.length === 1 && first._type === 'PHOTO') {
+            kind = 'photo'; mediaW = first.width || 0; mediaH = first.height || 0;
+            media = __mxdPic('mx:' + m.id, first.baseUrl);
             picture = 'mx:' + m.id;
-        } else if (photos.length > 1) {
+        } else if (visual.length > 1) {
             kind = 'photo';
-            var n = photos.length, rows = [];
-            for (var a0 = 0; a0 < n; a0 += (n % 3 === 1 && a0 === 0 ? 2 : (n === 2 ? 2 : 3))) rows.push(photos.slice(a0, a0 + (n % 3 === 1 && a0 === 0 ? 2 : (n === 2 ? 2 : 3))));
+            var rows = [];
+            for (var a0 = 0; a0 < visual.length;) {
+                var left = visual.length - a0;
+                var cols = left === 4 ? 2 : Math.min(left, 3);
+                rows.push(visual.slice(a0, a0 + cols));
+                a0 += cols;
+            }
             grid = [];
             rows.forEach(function (row, ri) {
                 row.forEach(function (p, ci) {
-                    var pk = 'mx:' + m.id + ':' + p.photoId;
-                    var pd = __mxdPic(pk, p.baseUrl);
-                    grid.push({ key: 'm' + m.id + '_' + p.photoId, src: pd, picture: pk, x: ci / row.length, y: ri / rows.length, w: 1 / row.length, h: 1 / rows.length, ratio: 1, video: false, duration: '', mid: String(m.id) });
+                    var video = p._type === 'VIDEO';
+                    var vid = video ? String(p.videoId || p.id || '') : '';
+                    var pk = 'mx:' + m.id + ':' + (video ? 'v' + vid : p.photoId);
+                    grid.push({ key: pk, src: __mxdPic(pk, video ? p.thumbnail : p.baseUrl), picture: video ? '' : pk,
+                        x: ci / row.length, y: ri / rows.length, w: 1 / row.length, h: 1 / rows.length, ratio: 1,
+                        video: video, duration: video ? __mxdDur(p.duration) : '', mid: String(m.id), videoId: vid });
                 });
             });
         } else if (first) {
@@ -582,24 +590,46 @@ function maxData({ IMAGE_HELPER }) {
                 }
                 return ask(0);`),
             // a voice message or a video: its file, from MAX's own address of it
-            MEDIA: (id) => forMessage(`
+            MEDIA: (id, videoId) => forMessage(`
                 var m = __mxdFind(chatId, ${JSON.stringify(String(id))});
                 if (!m) return null;
                 var src = m.link && m.link.type === 'FORWARD' && m.link.message ? m.link.message : m;
-                var a = (src.attaches || []).filter(function (x) { return x._type === 'AUDIO' || x._type === 'VIDEO'; })[0];
-                if (!a) return null;
-                var where = a._type === 'AUDIO' ? Promise.resolve(a.url || '') : __mxAsk(83, { chatId: __mxdI64(chatId), messageId: __mxdI64(src.id || m.id), videoId: a.videoId }, 10000).then(function (r) {
-                    if (!r || r.error) return '';
-                    // the best MP4 MAX offers
-                    var best = '', q = 0;
-                    for (var k in r) { var mq = /^MP4_([0-9]+)$/.exec(k); if (mq && typeof r[k] === 'string' && Number(mq[1]) > q) { q = Number(mq[1]); best = r[k]; } }
-                    return best || (typeof r.url === 'string' ? r.url : '');
+                var selected = ${JSON.stringify(String(videoId || ''))};
+                var files = (src.attaches || []).filter(function (x) {
+                    if (selected) return x._type === 'VIDEO' && String(x.videoId || x.id) === selected;
+                    return x._type === 'AUDIO' || x._type === 'VIDEO';
                 });
-                return where.then(function (url) {
+                if (files.length !== 1) return null;
+                var a = files[0];
+                async function load(url) {
                     if (!/^https:/i.test(url)) return null;
-                    return fetch(url, { credentials: 'omit' }).then(function (r) { return r.ok ? r.blob() : null; }).then(function (blob) {
-                        return __mxdData(blob, '', ${MEDIA_MAX_BYTES}).then(function (d) { if (d && !d.mime) d.mime = a._type === 'AUDIO' ? 'audio/ogg' : 'video/mp4'; return d; });
-                    });
+                    var res = await fetch(url, { credentials: 'omit' });
+                    if (!res.ok || (res.headers && Number(res.headers.get('content-length')) > ${MEDIA_MAX_BYTES})) return null;
+                    var blob = await res.blob();
+                    if (a._type === 'VIDEO' && !/^video[/]/i.test(blob.type)) {
+                        if (await blob.slice(4, 8).text() !== 'ftyp') return null;
+                        blob = blob.slice(0, blob.size, 'video/mp4');
+                    }
+                    return __mxdData(blob, '', ${MEDIA_MAX_BYTES});
+                }
+                if (a._type === 'AUDIO') return load(a.url).catch(function () { return null; });
+                async function video(chat, message) {
+                    var r = await __mxAsk(83, { chatId: __mxdI64(chat), messageId: __mxdI64(message), videoId: __mxdI64(a.videoId || a.id) }, 10000);
+                    if (!r || r.error) return null;
+                    var keys = Object.keys(r).filter(function (k) { return /^MP4_[0-9]+$/.test(k); });
+                    keys.sort(function (a, b) { return Number(b.slice(4)) - Number(a.slice(4)); });
+                    var urls = new Set(keys.concat('url').map(function (k) { return r[k]; }));
+                    for (var url of urls) {
+                        if (typeof url !== 'string') continue;
+                        var data = await load(url).catch(function () { return null; });
+                        if (data) return data;
+                    }
+                    return null;
+                }
+                // MAX needs a matching chat and message. A forward may be available only under its original pair.
+                return video(chatId, m.id).then(function (result) {
+                    if (result || src === m || !m.link.chatId || !src.id) return result;
+                    return video(m.link.chatId, src.id);
                 }).catch(function () { return null; });`),
             FILE: (id) => forMessage(`
                 var m = __mxdFind(chatId, ${JSON.stringify(String(id))});

@@ -9,7 +9,7 @@ const { adapterFor } = require('../../renderer/all-inbox/adapters')
 const mx = chatAdapterFor('max')
 const ME = 1001, OLEG = 2002, BIG = '115623648203093036'
 
-function fakeMax({ chats, history = [], hidden = [], names = {}, path = '/77', read = () => ({}) } = {}) {
+function fakeMax({ chats, history = [], hidden = [], names = {}, path = '/77', read = () => ({}), video = () => ({}) } = {}) {
     const asked = []
     const words = { asks: 0 }
     const listeners = []
@@ -29,6 +29,7 @@ function fakeMax({ chats, history = [], hidden = [], names = {}, path = '/77', r
                 48: (p) => ({ chats: hidden.filter((c) => p.chatIds.includes(c.id)) }),
                 32: (p) => ({ contacts: p.contactIds.map((id) => ({ id, names: names[id] ? [{ name: names[id], type: 'ONEME' }] : id === OLEG ? [{ name: 'Олег Т', type: 'ONEME' }] : [{ firstName: 'Анна', type: 'ONEME' }, { name: 'Аня', type: 'CUSTOM' }] })) }),
                 49: () => ({ messages: history }),
+                83: video,
                 64: () => ({ message: { id: 1 } }),
                 80: () => ({ url: 'https://up.oneme.ru/upload?photoIds=7' }),
                 87: () => ({ info: [{ url: 'https://fu.oneme.ru/file', fileId: 55, token: 't' }] }),
@@ -183,6 +184,62 @@ test('max data: edit, delete and reactions go by MAX\'s message id', async () =>
     assert.equal(await f.run(peer(mx.REACT(BIG, '🔥'))), true)
     assert.deepEqual(f.asked.find((a) => a.opcode === 178).payload, { chatId: 77, messageId: BIG, reaction: { reactionType: 'EMOJI', id: '🔥' } })
     assert.equal(await f.run(peer(mx.EDIT('404', 'x', []))), false)
+})
+
+test('MAX forwarded videos keep separate playable attachments under the same message', async () => {
+    const { buildTimeline, signature } = require('../../renderer/all-inbox/timeline')
+    const attaches = [31, 32].map(videoId => ({ _type: 'VIDEO', duration: 13, videoId }))
+    const link = { type: 'FORWARD', chatId: -500, message: { id: 8, attaches } }
+    const f = fakeMax({ names: { [OLEG]: 'Тест' }, history: [msg(BIG, { link })],
+        video: p => p.chatId === 77 ? { error: 'unavailable' } : { MP4_720: 'https://test.invalid/' + p.videoId } })
+    const { messages } = await f.run(mx.data.HISTORY('Тест'))
+    const rows = buildTimeline(messages, Date.now())
+    const album = rows.find(r => r.id === BIG).album
+    assert.deepEqual(album.map(a => [a.video, a.mid, a.videoId, a.duration]), [[true, BIG, '31', '0:13'], [true, BIG, '32', '0:13']])
+    const before = signature(rows)
+    album.reverse()
+    assert.notEqual(signature(rows), before)
+    f.ctx.window.__ciPeerOverride = 'Тест'
+    const urls = []
+    f.ctx.fetch = async url => {
+        urls.push(url)
+        return { ok: true, blob: async () => new Blob(['0000ftypisom'], { type: 'application/octet-stream' }) }
+    }
+    f.ctx.FileReader = class { readAsDataURL(blob) { this.result = 'data:' + blob.type + ';base64,AAAA'; this.onload() } }
+    for (const tile of album) {
+        const got = await f.run(mx.MEDIA(tile.mid, tile.videoId))
+        assert.match(got.data, /^data:video\/mp4;/)
+    }
+    assert.equal(await f.run(mx.MEDIA(BIG, '404')), null)
+    assert.deepEqual(urls, ['https://test.invalid/32', 'https://test.invalid/31'])
+    assert.deepEqual(f.asked.filter(q => q.opcode === 83).map(q => q.payload), [32, 31].flatMap(videoId => [
+        { chatId: 77, messageId: BIG, videoId }, { chatId: -500, messageId: 8, videoId }
+    ]))
+})
+
+test('MAX skips an oversized stream and retries the same attachment at a smaller resolution', async () => {
+    const f = fakeMax({ names: { [OLEG]: 'Тест' }, history: [msg(BIG, { attaches: [{ _type: 'VIDEO', videoId: 31 }] })],
+        video: () => ({ MP4_360: 'https://test.invalid/small', MP4_720: 'https://test.invalid/large', MP4_1080: 'http://test.invalid/invalid' }) })
+    const urls = []
+    f.ctx.fetch = async url => {
+        urls.push(url)
+        if (url.endsWith('large')) return { ok: true, headers: { get: () => '2000000000' }, blob: () => assert.fail('oversized') }
+        return { ok: true, blob: async () => new Blob(['sample'], { type: 'video/mp4' }) }
+    }
+    f.ctx.FileReader = class { readAsDataURL(blob) { this.result = 'data:' + blob.type + ';base64,AAAA'; this.onload() } }
+    await f.run(mx.data.HISTORY('Тест'))
+    f.ctx.window.__ciPeerOverride = 'Тест'
+    assert.equal((await f.run(mx.MEDIA(BIG))).mime, 'video/mp4')
+    assert.deepEqual(urls, ['https://test.invalid/large', 'https://test.invalid/small'])
+})
+
+test('MAX keeps a video between two photos, and a single video stays a video', async () => {
+    const v = { _type: 'VIDEO', videoId: 42, duration: 13 }
+    const photo = id => ({ _type: 'PHOTO', photoId: id, baseUrl: 'https://test.invalid/' + id })
+    const f = fakeMax({ names: { [OLEG]: 'Тест' }, history: [msg(9, { attaches: [photo(1), v, photo(2)] }), msg(10, { attaches: [v] })] })
+    const { messages } = await f.run(mx.data.HISTORY('Тест'))
+    assert.deepEqual(messages.find(m => m.id === '9').album.map(a => a.video ? a.videoId : a.picture), ['mx:9:1', '42', 'mx:9:2'])
+    assert.equal(messages.find(m => m.id === '10').kind, 'video')
 })
 
 test('max data: the words of a voice message, asked again while MAX is still working on them', async () => {

@@ -1,4 +1,5 @@
 const { ipcMain } = require('electron')
+const { noticePeer } = require('../../shared/notice-peer')
 const store = require('../services/store')
 
 // ── Центр уведомлений: локальная история уведомлений от мессенджеров ────────
@@ -106,7 +107,7 @@ function normalizeRecord(input) {
         actionUrl: typeof input.actionUrl === 'string' ? input.actionUrl.slice(0, 2000) : null,
         // short id of the page-side notification object, valid only until that page reloads
         nid: typeof input.nid === 'string' && /^n\d{1,9}$/.test(input.nid) ? input.nid : '',
-        peer: typeof input.peer === 'string' && /^-?[0-9]{1,20}$/.test(input.peer) ? input.peer : '',
+        peer: noticePeer(input.peer),
         messageId: typeof input.messageId === 'string' && /^[a-zA-Z0-9_@.:-]{1,128}$/.test(input.messageId) ? input.messageId : '',
         kind: input.kind === 'count' ? 'count' : ''
     }

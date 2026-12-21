@@ -191,6 +191,15 @@ html[data-studio] .st-overflow-actions {
 }
 .st-overflow-actions:empty, html:not([data-studio]) .st-overflow-actions {display:none!important}
 html[data-studio] .st-overflow-actions .activity-btn {position:relative}
+html[data-studio] #rightActivityBar:not(.rb-manual-order) {
+    & > .activity-top:has([data-st-rank]) {order:-1}
+    & > .activity-top [data-st-rank="0"] {order:-3!important}
+    & > .activity-top [data-st-rank="1"] {order:-2!important}
+    & > .activity-top [data-st-rank="2"] {order:-1!important}
+    &:has([data-st-rank]) .st-overflow-actions {
+        border-bottom:0;padding-bottom:0;border-top:1px solid var(--st-divider);padding-top:4px;
+    }
+}
 html[data-studio] #rightActivityBar .activity-btn:not(.active,:disabled,.connected) {
     color:var(--text-secondary);
     opacity:1;

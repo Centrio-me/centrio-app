@@ -43,6 +43,8 @@ html[data-studio] .titlebar {
 
     .titlebar-right {grid-column:3;grid-row:1;justify-self:end;gap:2px}
     .st-top {gap:8px}
+    #studioPlayer {color:var(--text-secondary)}
+    #studioPlayer:is(.is-playing,[aria-expanded=true]) {color:var(--st-ink);background:var(--st-tint)}
     #studioSplit {gap:7px;padding-inline:10px}
     #studioAlerts {width:auto;min-width:34px;gap:4px;padding-inline:6px;flex:none}
     .st-counter {

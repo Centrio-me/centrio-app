@@ -72,6 +72,7 @@ html[data-studio] #activityBar .activity-bottom {gap:3px}
 html[data-studio] #activityBar .messenger-list {min-height:44px}
 .st-shelf {flex-direction:column;border-top:1px solid var(--st-divider);padding-top:6px;gap:3px}
 .st-shelf .st-button {flex:none;position:relative}
+.st-shelf .st-button.st-unpin {display:none!important}
 .st-shelf [data-st-member] svg {height:20px;width:20px}
 .st-shelf .active:after {content:"";position:absolute;bottom:5px;right:5px;width:5px;height:5px;border-radius:50%;background:var(--st-ink)}
 #activityBar.sidebar-expanded .st-shelf {flex-direction:row;flex-wrap:wrap;justify-content:center}
@@ -204,9 +205,9 @@ html[data-studio] .aic-line {padding:4px 10px 4px 5px;border-radius:17px;border:
 html[data-studio] .aic-bar {box-shadow:none;background:none;border:0}
 html[data-studio] .aic-send {border-radius:12px}
 @container split-pane (width >= 720px) {
-    html[data-studio] .split-tool-body:has(> .aic:not([hidden])) > .all-inbox-panel {width:clamp(265px,32cqi,348px)!important}
+    html[data-studio] .split-tool-body:has(> .aic:not([hidden])) > .all-inbox-panel {width:var(--ai-split-width,clamp(265px,32cqi,348px))!important}
     html[data-studio] .split-tool[data-tool=inbox]:has(.aic:not([hidden])) > .split-tool-bar {
-        position:absolute;top:0;left:0;z-index:6;width:clamp(265px,32cqi,348px);
+        position:absolute;top:0;left:0;z-index:6;width:var(--ai-split-width,clamp(265px,32cqi,348px));
         height:64px;background:var(--st-paper);border-bottom:none;border-right:1px solid var(--st-divider)
     }
     html[data-studio] .split-tool[data-tool=inbox]:has(.aic:not([hidden])) :is(.ai-tools,.ai-rail[data-position=left]) {margin-top:64px}
@@ -270,13 +271,13 @@ html[data-studio] .ai-rail[data-position=top] .ai-folder-add .ai-rail-ic {displa
 html[data-studio] .ai-rail[data-position=top] .ai-folder-add svg {width:16px;height:16px}
 html[data-studio] .ai-rail[data-position=top] .ai-folder-input {flex:none;width:140px}
 @container inbox-folders (max-width:370px) {
-    html[data-studio] .ai-rail[data-position=left] {width:50px}
+    html[data-studio] .ai-rail[data-position=left] {width:var(--ai-rail-width,50px)}
     html[data-studio] .ai-rail[data-position=left] .ai-filters {padding-inline:4px}
     html[data-studio] .ai-rail[data-position=left] .ai-filters button {min-height:44px;justify-content:center}
-    html[data-studio] .ai-rail[data-position=left] :not(.ai-folder) > .ai-rail-label {position:absolute;width:1px;height:1px;clip-path:inset(50%)}
-    html[data-studio] .ai-rail[data-position=left] .ai-folder .ai-rail-label {display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:10px}
+    html[data-studio] .ai-rail[data-position=left]:not(.ai-rail-wide) :not(.ai-folder) > .ai-rail-label {position:absolute;width:1px;height:1px;clip-path:inset(50%)}
+    html[data-studio] .ai-rail[data-position=left]:not(.ai-rail-wide) .ai-folder .ai-rail-label {display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:10px}
     html[data-studio] .ai-rail[data-position=left] .ai-rail-n {right:-2px;top:-2px}
-    html[data-studio] .ai-rail[data-position=left]:has(.ai-folder-input) {width:84px}
+    html[data-studio] .ai-rail[data-position=left]:has(.ai-folder-input) {min-width:84px}
     html[data-studio] .ai-tools {padding-inline:12px}
     html[data-studio] .ai-list {padding-inline:4px}
     html[data-studio] .ai-row {gap:8px;padding-inline:8px}

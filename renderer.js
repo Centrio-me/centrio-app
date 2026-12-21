@@ -95,7 +95,7 @@ try {
 } catch { /* use the default palette */ }
 window.electronAPI?.getAppVersion?.().then(version => {
     const badge = document.getElementById('startupVersion')
-    const release = /^(\d+\.\d+)\.\d+(?:-(beta|preview)\.(\d+))?$/i.exec(version)
+    const release = /^(\d+\.\d+)\.\d+(?:-(beta|preview)\.(\d+(?:\.\d+)?))?$/i.exec(version)
     if (badge && release) badge.textContent = release[1] + (release[2] ? ' ' + release[2].toUpperCase() + ' ' + release[3] : '')
     if (!String(version).includes('-preview.')) return
     document.documentElement.dataset.previewBuild = 'true'
@@ -4656,7 +4656,7 @@ function applyTabZoom(level) {
     splitApi.renderPinnedPresets()
 
     require('./renderer/studio').bindStudio({
-        state, splitApi, store, switchTab, contentArea, hasEffectivePro, requirePro,
+        state, splitApi, store, switchTab, contentArea, hasEffectivePro, requirePro, mediaPlayerUiApi,
         onExtensionToggle, getCurrentLanguage, detachedApi, isChatWidgetMessenger, applySettings
     })
 

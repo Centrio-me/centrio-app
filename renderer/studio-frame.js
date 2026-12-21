@@ -91,7 +91,9 @@ function bindStudioFrame({ root, button, enabled, tr, extras }) {
         window.addEventListener('resize', position)
         if (e.detail === 0)
             Array.from(rail.querySelectorAll('button'))
-                .find((b) => b.offsetWidth && !b.disabled)
+                .filter((b) => b.offsetWidth && !b.disabled)
+                .sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top ||
+                    a.getBoundingClientRect().left - b.getBoundingClientRect().left)[0]
                 ?.focus()
     }
     rail.addEventListener(

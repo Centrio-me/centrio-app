@@ -866,7 +866,10 @@ const max = {
                         album = [];
                         for (var ti = 0; ti < tiles.length; ti++) {
                             var st = tiles[ti].style;
-                            album.push({ key: 'mx' + id + '_' + ti, src: tileSrc(tiles[ti], 'mx' + id + '_' + ti), picture: tileKey,
+                            // In the DOM fallback MAX exposes only the tile position, starting at 1 here.
+                            var clip = tiles[ti].querySelector('video');
+                            album.push({ key: 'mx' + id + '_' + ti, src: tileSrc(tiles[ti], 'mx' + id + '_' + ti), picture: clip ? '' : tileKey,
+                                video: !!clip, videoId: clip ? String(ti + 1) : '',
                                 x: (parseFloat(st.left) || 0) / 100, y: (parseFloat(st.top) || 0) / 100, w: (parseFloat(st.width) || 100) / 100, h: (parseFloat(st.height) || 100) / 100,
                                 ratio: gw && gh ? gw / gh : 1 });
                         }
@@ -1213,12 +1216,16 @@ const max = {
     })()`,
     // a voice message: MAX gives the address of its sound only to its own player — its play button is pressed with the
     // sound off, the address is taken and MAX's player stopped; the sound is then asked for as a plain request
-    MEDIA: (id) => `(function () {${AVATAR_HELPER}${MAX_ID_HELPER}
+    MEDIA: (id, videoId) => `(function () {${AVATAR_HELPER}${MAX_ID_HELPER}
         // one at a time: MAX has one player, a second press while the first is taken would hand over the wrong sound
         function take() {
         var w = __mxFind(${JSON.stringify(String(id))});
         // a video: MAX's player in the message already holds the file's address (3.8.3)
-        var vd = w && w.querySelector('[class*=grid] video, div.video video');
+        var index = ${JSON.stringify(Number(videoId || 0))};
+        var grid = index && w && w.querySelector('[class*=grid][aria-label], [class*=grid]');
+        var tile = grid && grid.querySelectorAll('[class*=tile]')[index - 1];
+        var vd = index ? tile && tile.querySelector('video') : w && w.querySelector('[class*=grid] video, div.video video');
+        if (index && !vd) return null;
         var vsrc = vd && (vd.currentSrc || (vd.querySelector('source') || {}).src || vd.src || '');
         // a round video message: its player gets the file once pressed — pressed silently, the address taken, paused
         var round = !vd && w && w.querySelector('div.videoMessage');

@@ -1,6 +1,13 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { classify, stripEmoji, parseHighlights, formatDate, versionTag, buildEntry } = require('../renderer/changelog-parse')
+const { classify, stripEmoji, parseHighlights, formatDate, versionTag, baseVersion, buildEntry } = require('../renderer/changelog-parse')
+
+test('a patch of the current beta keeps the 4.0 entry in both release views', () => {
+    assert.equal(baseVersion('v4.0.0-beta.6.1'), '4.0.0')
+    assert.equal(versionTag('4.0.0', '4.0.0-beta.6.1'), 'Бета 6.1')
+    assert.equal(baseVersion('3.18.1'), '3.18.1')
+    assert.equal(versionTag('3.18.1', '4.0.0-beta.6.1'), '')
+})
 
 test('a line that starts with «Новое» is new, and the label is taken off', () => {
     assert.deepEqual(classify('Новое: у групп Telegram с темами появились вкладки'), { kind: 'new', text: 'У групп Telegram с темами появились вкладки' })

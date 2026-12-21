@@ -60,7 +60,9 @@ function cleanAlbum(album) {
         // a video among the pictures (3.9.1): its length, and the number of its own message to take it by
         video: !!(a && a.video === true),
         duration: a && a.video === true ? String(a.duration || '').slice(0, 12) : '',
-        mid: a && a.video === true ? String(a.mid || '').replace(/[^0-9]/g, '').slice(0, 20) : ''
+        mid: a && a.video === true ? String(a.mid || '').replace(/[^0-9]/g, '').slice(0, 20) : '',
+        // MAX can place several independent videos under a single message id.
+        ...(a && a.video === true && /^-?[0-9]{1,20}$/.test(String(a.videoId)) ? { videoId: String(a.videoId) } : {})
     }))
 }
 
@@ -264,7 +266,7 @@ function print(value) {
 function signature(rows) {
     return rows.map((r) => {
         if (r.type === 'day') return `#${r.label}`
-        const album = r.album ? r.album.map((a) => print(a.src)).join(',') : ''
+        const album = r.album ? r.album.map((a) => [print(a.src), a.mid, a.videoId, a.duration, a.picture].join(':')).join(',') : ''
         const reacts = (r.reactions || []).map((x) => (x.e || (x.img ? 'p' + x.img.length : '')) + x.n + (x.mine ? '*' : '')).join(',')
         return [r.id, r.read ? 1 : 0, r.kind, r.text || '', print(r.media), print(r.avatar), album, reacts, r.pending || '',
             r.name || '', r.size || '', r.duration || '', r.author || '', print(r.authorBadge), r.reply || '', r.forwarded || '', r.phone || '', r.marked || '',

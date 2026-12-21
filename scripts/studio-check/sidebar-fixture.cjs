@@ -53,6 +53,13 @@ const messengers = names.map((name, i) => ({
     folderId: i >= 8 ? 'personal' : null,
     workspaceId: i < 4 ? 'work' : null
 }))
+if (process.env.CENTRIO_ADAPTIVE_QA === '1') {
+    Object.assign(messengers[1], { category: 'media', name: 'Музыка', icon: 'assets/logo.png' })
+    store.set('allInbox', { folders: [
+        { id: 'work-a', name: 'Проекты · Москва', chats: [] },
+        { id: 'work-b', name: 'Проекты · Санкт-Петербург', chats: [] }
+    ] })
+}
 store.set({
     settings: {
         theme: process.env.CENTRIO_SIDEBAR_THEME || 'embedded',

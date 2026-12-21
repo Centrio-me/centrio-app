@@ -36,7 +36,7 @@ function fakeWhatsApp(chats, { send = true } = {}) {
     const ctx = vm.createContext({ ...window, window, document, Promise, Date, Math, String, Number, Array, Object, JSON, setTimeout, URL, Blob: class {}, fetch: async () => ({ ok: false }) })
     const run = async (code) => { const v = await vm.runInContext(code, ctx); return v === undefined ? v : JSON.parse(JSON.stringify(v)) }
     const list = () => run(adapterFor('https://web.whatsapp.com/').LIST)
-    return { run, calls, modules, list }
+    return { run, calls, modules, list, document }
 }
 
 function chatOf(id, list, older = [], extra = {}) {
@@ -108,6 +108,39 @@ test('WhatsApp: overlapping polls share the pending read, a rejection leaves the
     assert.equal(await first, false)
     assert.equal((await w.list())[0].unread, 1)
 })
+
+for (const source of ['history', 'page']) {
+    test(`WhatsApp ${source}: quotes show text, captions or attachment labels, never the thumbnail bytes`, async () => {
+        const jpeg = '/9j/4AAQSkZJRgAB' + 'A'.repeat(160)
+        const cases = [
+            [{ type: 'image', body: jpeg, id: { fromMe: true } }, 'Фото'],
+            [{ type: 'image', body: jpeg, caption: 'Снимок' }, 'Снимок'],
+            [{ type: 'image', body: jpeg, caption: '  ' }, 'Фото'],
+            [{ body: jpeg }, 'Фото'],
+            [{ type: 'video', body: jpeg }, 'Видео'],
+            [{ type: 'ptv', body: jpeg }, 'Видео'],
+            [{ type: 'sticker', body: 'encoded' }, 'Стикер'],
+            [{ type: 'document', body: jpeg, filename: 'plan.pdf' }, '📄 plan.pdf'],
+            [{ type: 'ptt', body: 'encoded' }, 'Голосовое сообщение'],
+            [{ type: 'chat', body: '/9j/ — это текст' }, '/9j/ — это текст'],
+            [{ type: 'chat', body: 'я'.repeat(150) }, 'я'.repeat(140)],
+            [{ body: 'Текст' }, 'Текст'],
+            [null, '']
+        ]
+        const chat = chatOf(CHAT, cases.map(([quotedMsg], i) => msg(i + 1, { quotedMsg })))
+        const w = fakeWhatsApp({ [CHAT]: chat })
+        if (source === 'page') {
+            w.modules.WAWebCollections.Chat.getActive = () => chat
+            const rows = chat.list.map(m => ({ querySelector: sel => sel === '[data-id]' ? { getAttribute: () => m.id.id } : null }))
+            const main = { querySelector: () => null, querySelectorAll: sel => sel === '[role=row]' ? rows : [] }
+            w.document.querySelector = sel => sel.includes('#main') ? main : null
+        }
+        const { messages } = await w.run(source === 'history' ? wa.HISTORY(CHAT) : chatAdapterFor('whatsapp').CHAT)
+        assert.deepEqual(messages.map(m => m.reply), cases.map(([, expected]) => expected))
+        assert.equal(messages[0].replyTitle, 'Вы')
+        assert.equal(messages[0].text, 'm1')
+    })
+}
 
 test('a chat is read from the store by its id, not from the page', async () => {
     const chat = chatOf(CHAT, [msg(1), msg(2, { id: { _serialized: `true_${CHAT}_M2`, id: 'M2', fromMe: true }, ack: 3, body: '*жирный*' }), { id: { _serialized: 'e2e' }, type: 'e2e_notification', t: 1 }], [], { contact: { name: 'Аня' } })

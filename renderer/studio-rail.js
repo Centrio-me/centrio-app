@@ -1,5 +1,55 @@
 'use strict'
 
+// Local, bounded history of tool names only. A single exploratory click
+// shouldn't move a shortcut, and old habits should fade out.
+const HISTORY_KEY = 'centrio-studio-tool-usage'
+const RECENT = 24
+function frequentTools(keys, history) {
+    if (!Array.isArray(history)) return []
+    const counts = new Map()
+    for (const key of history.slice(-RECENT)) counts.set(key, (counts.get(key) || 0) + 1)
+    return keys.filter(key => counts.get(key) >= 3).sort((a, b) => counts.get(b) - counts.get(a))
+}
+
+function bindToolUsage({ bar, rail, enabled, proxies, schedule }) {
+    const keys = proxies.map(p => p.key)
+    let history = []
+    try {
+        const saved = JSON.parse(localStorage.getItem(HISTORY_KEY))
+        if (Array.isArray(saved)) history = saved.filter(k => keys.includes(k)).slice(-RECENT)
+    } catch { /* Optional local preference. */ }
+    let ranked = frequentTools(keys, history)
+    let pending = false
+    let dragging = false
+    function settle() {
+        if (!pending || dragging || bar.matches(':hover') || rail.matches(':hover') ||
+            bar.querySelector(':focus-visible') || document.documentElement.classList.contains('st-extra')) return
+        pending = false
+        ranked = frequentTools(keys, history)
+        schedule()
+    }
+    for (const { key, original, proxy } of proxies) {
+        proxy.dataset.stTool = key
+        const record = (e) => {
+            // A shortcut can forward its click to the real control.
+            if (!enabled() || !e.isTrusted || original.classList.contains('active') || original.disabled) return
+            history = [...history, key].slice(-RECENT)
+            try { localStorage.setItem(HISTORY_KEY, JSON.stringify(history)) } catch { /* Session only. */ }
+            pending = true
+            requestAnimationFrame(settle)
+        }
+        original.addEventListener('click', record, true)
+        proxy.addEventListener('click', record, true)
+    }
+    bar.addEventListener('dragstart', () => { dragging = true })
+    bar.addEventListener('dragend', () => { dragging = false; settle() })
+    for (const area of [bar, rail]) {
+        area.addEventListener('pointerleave', settle)
+        area.addEventListener('focusout', () => requestAnimationFrame(settle))
+    }
+    return () => enabled() ? ranked : []
+}
+
 // Spend height on services first. Optional shortcuts are an enhancement to
 // the tools menu. A workspace menu still gives access to every space.
 function railLayout({ height, services, spaces, inbox, expanded, actions, density }) {
@@ -43,8 +93,10 @@ function bindStudioRail({ root, enabled, extras, proxies }) {
         node.before(marker)
         return { node, marker }
     })
-    const actions = ['cloudBtn', 'settingsBtn', 'vpnBtn', proxies[0].proxy, proxies[1].proxy,
-        'downloadsBtn', proxies[2].proxy, 'lockBtn', 'screenshotBtn'].map(a => typeof a === 'string' ? byId(a) : a)
+    const shortcuts = new Map(proxies.map(p => [p.key, p.proxy]))
+    const actions = ['cloudBtn', 'settingsBtn', 'vpnBtn', 'notes', 'todos', 'downloadsBtn', 'passwords',
+        'lockBtn', 'screenshotBtn'].map(key => shortcuts.get(key) || byId(key))
+    const ranking = bindToolUsage({ bar, rail, enabled, proxies, schedule })
     let scheduled = 0
     let lastActive = null
     let lastHeight = 0
@@ -70,12 +122,15 @@ function bindStudioRail({ root, enabled, extras, proxies }) {
             if (child.classList.contains('sidebar-divider')) separators += child.offsetHeight + 8
             else services++
         }
-        const available = actions.filter(n => !n.hidden && n.style.display !== 'none' && !n.classList.contains('rb-user-hidden'))
+        const promoted = ranking().map(key => shortcuts.get(key))
+        const available = [...new Set([...promoted, ...actions])].filter(n =>
+            !n.hidden && !(n.dataset.stTool && n.disabled) && n.style.display !== 'none' && !n.classList.contains('rb-user-hidden'))
+        const ordered = available.filter(n => n.dataset.stTool)
         // In the expanded sidebar all three tools share the dots row. The profile
         // occupies its own row, and the remaining system controls fit side-by-side.
         const dock = expanded ? [
             available.filter(n => n.id === 'cloudBtn'),
-            available.filter(n => n.id !== 'cloudBtn' && !n.dataset.stMember)
+            available.filter(n => n.id !== 'cloudBtn' && !n.dataset.stTool)
         ].filter(row => row.length) : available
         const { pitch, rows, singleSpace, visible } = railLayout({
             height: bar.clientHeight - separators, density: root.dataset.density, services, spaces: count, expanded,
@@ -89,7 +144,24 @@ function bindStudioRail({ root, enabled, extras, proxies }) {
             bar.style.removeProperty('--rail-max')
         }
         bar.classList.toggle('st-one-space', vertical && singleSpace)
-        for (const { proxy } of proxies) proxy.classList.toggle('st-unpin', vertical && !expanded && !visible.has(proxy))
+        // The expanded rail shares a single row with the tools menu. Move
+        // existing nodes only if needed so keyboard order follows the icons.
+        const shown = vertical && !expanded ? ordered.filter(n => visible.has(n)) : ordered.slice(0, 3)
+        // Even when every slot is needed for messengers, the first few
+        // frequent tools stay within easy reach at the top of the menu.
+        const overflow = promoted.filter(n => available.includes(n) && !shown.includes(n)).slice(0, 3)
+        for (const { proxy, original } of proxies) {
+            proxy.classList.toggle('st-unpin', !shown.includes(proxy))
+            const rank = overflow.indexOf(proxy)
+            if (rank === -1) delete original.dataset.stRank
+            else original.dataset.stRank = String(rank)
+        }
+        const shelf = extras.parentElement
+        let next = shelf.firstElementChild
+        for (const proxy of shown) {
+            if (next !== proxy) shelf.insertBefore(proxy, next)
+            next = proxy.nextElementSibling
+        }
         for (const { node, marker } of controls) {
             const overflow = vertical && !visible.has(node) && available.includes(node)
             if (overflow === (node.parentNode === group)) continue
@@ -131,8 +203,10 @@ function bindStudioRail({ root, enabled, extras, proxies }) {
     changes.observe(bar, { attributes: true, attributeFilter: ['class'] })
     changes.observe(container, { attributes: true, attributeFilter: ['class'] })
     changes.observe(root, { attributes: true, attributeFilter: ['data-studio', 'data-density'] })
-    for (const node of actions) changes.observe(node, { attributes: true, attributeFilter: ['hidden','style'] })
+    for (const node of new Set([...actions, ...shortcuts.values()])) {
+        changes.observe(node, { attributes: true, attributeFilter: ['hidden','style','disabled'] })
+    }
     window.addEventListener('resize', schedule)
     measure()
 }
-module.exports = { bindStudioRail, railLayout }
+module.exports = { bindStudioRail, railLayout, frequentTools }

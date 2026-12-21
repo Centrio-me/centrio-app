@@ -37,7 +37,7 @@ app.whenReady()
         window.testLaunch = function(lang) {
             setCurrentLanguage(lang)
             const el = (id)=> document.getElementById(id)
-            el('startupVersion').textContent=${JSON.stringify(require('../../package.json').version.replace(/^(\d+\.\d+)\.\d+(?:-beta\.(\d+))?$/, (_, v, n) => (n ? v + ' BETA ' + n : v)))}
+            el('startupVersion').textContent=${JSON.stringify(require('../../package.json').version.replace(/^(\d+\.\d+)\.\d+(?:-beta\.(\d+(?:\.\d+)?))?$/, (_, v, n) => (n ? v + ' BETA ' + n : v)))}
             el('startupSubtitle').textContent=tGet('startup.subtitle')
             el('startupStageText').textContent=tGet('startup.data.label')
             el('startupHintText').textContent=tGet('startup.data.hint')

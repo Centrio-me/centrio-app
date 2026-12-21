@@ -22,7 +22,7 @@ function galleryOf(rows) {
     for (const r of rows || []) {
         if (r.type !== 'msg') continue
         const who = { author: r.out ? '' : r.author, time: r.time, out: r.out }
-        if (r.album) for (const a of r.album) { if (a.src) out.push({ src: a.src, picture: a.picture || '', ...who }) }
+        if (r.album) for (const a of r.album) { if (!a.video && a.src) out.push({ src: a.src, picture: a.picture || '', ...who }) }
         // a WhatsApp photo the page never drew has no small copy, only its key: it is shown once the full one comes
         else if (r.kind === 'photo' && (r.media || r.picture)) out.push({ src: r.media || '', picture: r.picture || '', ...who })
     }
@@ -37,9 +37,9 @@ function el(tag, cls, html) {
 }
 
 /**
- * @param {{ root: HTMLElement, onPicture: (key: string) => Promise<string>, label?: (who: object) => string }} deps
+ * @param {{ root: HTMLElement, onPicture: (key: string) => Promise<string>, onVideoError?: () => void }} deps
  */
-function createLightbox({ root, onPicture }) {
+function createLightbox({ root, onPicture, onVideoError }) {
     const box = el('div', 'aic-lightbox')
     box.tabIndex = -1
     box.hidden = true
@@ -54,6 +54,11 @@ function createLightbox({ root, onPicture }) {
     video.hidden = true
     stage.append(img, video)
     let videoUrl = ''
+    video.addEventListener('error', () => {
+        if (!video.error || !videoUrl || video.currentSrc !== videoUrl || box.hidden) return
+        hide()
+        onVideoError?.()
+    })
     function dropVideo() {
         video.pause()
         video.removeAttribute('src')

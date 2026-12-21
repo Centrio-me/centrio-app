@@ -97,7 +97,7 @@
 .split-tool .notes-edit-header { flex-wrap: wrap; }
 .split-tool .notes-edit-header input { flex: 1 1 90px; min-width: 60px; }
 .split-tool .all-inbox-panel { width: 100% !important; min-width: 0; margin: 0; border-radius: 0; box-shadow: none; animation: none; }
-.split-tool .ai-resize, .split-tool .ai-close { display: none; }
+.split-tool .ai-list-resize, .split-tool .ai-close { display: none; }
 .split-tool .aic { border-radius: 0; box-shadow: none; right: 0; }
 .content-area.split-inbox-first .tabs-content :is(webview,.detached-pane,.chat-widget-pane).active { opacity: 0 !important; pointer-events: none !important; }
 .content-area .tabs-content .detached-pane {pointer-events:auto;overflow:auto}
@@ -108,9 +108,10 @@
 body.all-inbox-chat-open:not(:has(.split-has-inbox)) .split-tool { visibility: hidden; }
 @container split-pane (min-width: 720px) {
     .split-tool-body:has(> .aic:not([hidden])) > .all-inbox-panel {
-        width: clamp(310px, 40cqi, 394px) !important;
+        width: var(--ai-split-width, clamp(310px, 40cqi, 394px)) !important;
         border-right: 1px solid var(--border);
     }
+    .split-tool-body:has(> .aic:not([hidden])) .ai-list-resize { display: block; }
     .split-tool-body > .aic:not([hidden]) { position: relative; flex: 1; min-width: 0; }
 }
 @container split-pane (width < 720px) {

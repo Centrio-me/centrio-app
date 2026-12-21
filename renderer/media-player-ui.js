@@ -67,6 +67,55 @@ function createMediaPlayerUiApi({ state, tGet, switchTab, mediaPlayerBtn }) {
     const mediaState = new Map() // messengerId -> { title, hasNext, hasPrev, playing, addedAt }
     let popupEl = null
     let popupOpen = false
+    let shortcut = null
+    let pauseTimer = null
+    let shortcutOpen = false
+    let wasPlaying = false
+
+    // Keep a short route back to play after a pause. A second source can
+    // still be playing, and a card can stay open while its slider is in use.
+    function syncShortcut() {
+        if (!shortcut) return
+        const playing = playingIds().length > 0
+        if (playing || !mediaState.size) {
+            clearTimeout(pauseTimer)
+            pauseTimer = null
+        } else if (wasPlaying) {
+            pauseTimer = setTimeout(() => {
+                pauseTimer = null
+                syncShortcut()
+            }, 15000)
+        }
+        wasPlaying = playing
+        const disabled = mediaPlayerBtn.hidden || mediaPlayerBtn.disabled || mediaPlayerBtn.style.display === 'none' ||
+            mediaPlayerBtn.classList.contains('rb-user-hidden')
+        shortcut.hidden = disabled || !(playing || pauseTimer || shortcutOpen)
+        shortcut.classList.toggle('is-playing', playing)
+        shortcut.setAttribute('aria-expanded', String(shortcutOpen))
+    }
+
+    function bindStudioShortcut(node) {
+        shortcut = node
+        shortcut.setAttribute('aria-controls', 'centrioMediaPopup')
+        shortcut.addEventListener('click', (e) => {
+            e.stopPropagation()
+            if (!popupOpen) document.dispatchEvent(new CustomEvent('close-all-popups'))
+            togglePopup(true)
+        })
+        document.addEventListener('close-all-popups', () => {
+            if (document.documentElement.dataset.studio) closePopup()
+        })
+        document.addEventListener('keydown', (e) => {
+            if (e.key !== 'Escape' || !popupOpen || !document.documentElement.dataset.studio) return
+            const trigger = shortcutOpen ? shortcut : document.getElementById('studioTools')
+            closePopup()
+            trigger?.focus({ preventScroll: true })
+        })
+        new MutationObserver(syncShortcut).observe(mediaPlayerBtn, {
+            attributes: true, attributeFilter: ['class', 'hidden', 'disabled', 'style']
+        })
+        syncShortcut()
+    }
 
     function getMessenger(id) {
         return state.activeMessengers.find((m) => m.id === id)
@@ -171,8 +220,11 @@ function createMediaPlayerUiApi({ state, tGet, switchTab, mediaPlayerBtn }) {
     }
 
     function closePopup() {
+        if (!popupOpen) return
         popupOpen = false
+        shortcutOpen = false
         if (popupEl) popupEl.classList.remove('show')
+        syncShortcut()
     }
 
     function ensurePopup() {
@@ -180,6 +232,7 @@ function createMediaPlayerUiApi({ state, tGet, switchTab, mediaPlayerBtn }) {
 
         popupEl = document.createElement('div')
         popupEl.className = 'media-player-popup'
+        popupEl.id = 'centrioMediaPopup'
         document.body.appendChild(popupEl)
 
         document.addEventListener('click', (e) => {
@@ -196,6 +249,13 @@ function createMediaPlayerUiApi({ state, tGet, switchTab, mediaPlayerBtn }) {
         if (!popupEl || !mediaPlayerBtn) return
         // The Studio toolbar is dismissed before the player opens. Anchor to
         // its persistent trigger on either side of the window.
+        if (shortcutOpen && shortcut?.offsetWidth) {
+            const anchor = shortcut.getBoundingClientRect()
+            const right = Math.max(8, Math.min(window.innerWidth - popupEl.offsetWidth - 8, window.innerWidth - anchor.right))
+            popupEl.style.top = Math.round(anchor.bottom + 10) + 'px'
+            popupEl.style.right = Math.round(right) + 'px'
+            return
+        }
         const tools = document.getElementById('studioTools')
         if (document.documentElement.dataset.studio && tools?.offsetWidth) {
             const anchor = tools.getBoundingClientRect()
@@ -382,7 +442,7 @@ function createMediaPlayerUiApi({ state, tGet, switchTab, mediaPlayerBtn }) {
         close.addEventListener('click', (e) => {
             e.stopPropagation()
             mediaState.delete(id)
-            renderPopup()
+            render()
         })
         prev.addEventListener('click', (e) => { e.stopPropagation(); sendCommand(id, 'previous') })
         next.addEventListener('click', (e) => { e.stopPropagation(); sendCommand(id, 'next') })
@@ -495,13 +555,15 @@ function createMediaPlayerUiApi({ state, tGet, switchTab, mediaPlayerBtn }) {
         existing.forEach((card) => card.remove())
     }
 
-    function togglePopup() {
+    function togglePopup(fromShortcut = false) {
         if (popupOpen) {
             closePopup()
             return
         }
         renderPopup()
         popupOpen = true
+        shortcutOpen = fromShortcut
+        syncShortcut()
         ensurePopup().classList.add('show')
         positionPopup()
     }
@@ -515,6 +577,7 @@ function createMediaPlayerUiApi({ state, tGet, switchTab, mediaPlayerBtn }) {
     // message (see above) when nothing is playing instead of the button
     // disappearing.
     function render() {
+        syncShortcut()
         if (popupOpen) {
             renderPopup()
             positionPopup()
@@ -596,6 +659,7 @@ function createMediaPlayerUiApi({ state, tGet, switchTab, mediaPlayerBtn }) {
     }
 
     return {
+        bindStudioShortcut,
         onMediaState,
         onMessengerRemoved,
         getPlayingSources,

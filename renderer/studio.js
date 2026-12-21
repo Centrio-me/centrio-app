@@ -5,6 +5,7 @@ const { icon, label } = require('./split-tools')
 const { tGet } = require('./i18n')
 
 const paths = {
+    sound: '<path d="M4 10v4m4-8v12m4-15v18m4-14v10m4-7v4" stroke-width="2"/>',
     back: '<path d="M19 12H5m7-7-7 7 7 7"/>',
     forward: '<path d="M5 12h14m-7-7 7 7-7 7"/>',
     reload: '<path d="M20 5v6h-6m6 0a8 8 0 1 0-1.6 6"/>',
@@ -60,7 +61,8 @@ function bindStudio({
     getCurrentLanguage,
     detachedApi,
     applySettings,
-    isChatWidgetMessenger
+    isChatWidgetMessenger,
+    mediaPlayerUiApi
 }) {
     const tr = (ru, en) => (getCurrentLanguage() === 'ru' ? ru : en)
     const root = document.documentElement
@@ -484,7 +486,11 @@ function bindStudio({
     const closeAlerts = button('close', tr('Закрыть уведомления', 'Close notifications'), () => notice.click(), true)
     closeAlerts.classList.add('st-alert-close')
     by('appNotifPanel').querySelector('.app-notif-header-actions').append(closeAlerts)
-    top.append(windowButton, split, alerts)
+    const player = button('sound', tr('Медиаплеер', 'Media player'), null, true)
+    player.id = 'studioPlayer'
+    player.hidden = true
+    top.append(windowButton, player, split, alerts)
+    mediaPlayerUiApi?.bindStudioShortcut(player)
     const setTitlebar = require('./studio-titlebar').bindStudioTitlebar({ enabled, tr })
     const proxies = []
     for (const k of ['notes', 'todos', 'passwords']) {
@@ -517,23 +523,33 @@ function bindStudio({
         proxy.draggable = true
         proxy.dataset.stMember = id
         shelf.append(proxy)
-        proxies.push({ original, proxy })
+        proxies.push({ key: k, original, proxy })
+    }
+    // These two tools can become shortcuts but aren't split members.
+    for (const key of ['quickReplies', 'assistant']) {
+        const original = by(key + 'Btn')
+        const proxy = button('', original.title || tGet('rightbar.' + key), () => original.click(), true)
+        proxy.append(original.querySelector('svg').cloneNode(true))
+        shelf.append(proxy)
+        proxies.push({ key, original, proxy })
     }
     const extras = button('dots', tr('Все инструменты', 'All tools'), null, true)
     shelf.append(extras)
     const hideTools = require('./studio-frame').bindStudioFrame({ root, button, enabled, tr, extras })
-    require('./studio-rail').bindStudioRail({ root, enabled, extras, proxies })
     function syncProxies() {
         for (const { original, proxy } of proxies) {
             proxy.hidden =
                 original.hidden || original.classList.contains('rb-user-hidden') || original.style.display === 'none'
+            proxy.disabled = original.disabled
             proxy.classList.toggle('active', original.classList.contains('active'))
         }
     }
+    syncProxies()
+    require('./studio-rail').bindStudioRail({ root, enabled, extras, proxies })
     new MutationObserver(syncProxies).observe(by('rightActivityBar'), {
         subtree: true,
         attributes: true,
-        attributeFilter: ['class', 'style', 'hidden']
+        attributeFilter: ['class', 'style', 'hidden', 'disabled']
     })
     const barFor = (id) =>
         [...contentArea.querySelectorAll('.st-webbar,.split-tool-bar')].find((x) => x.dataset.stMember === id)

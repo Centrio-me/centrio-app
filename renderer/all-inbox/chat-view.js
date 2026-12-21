@@ -164,7 +164,9 @@ function createChatView({ onReloadTab = null, onNewest = () => {}, onReachEnd = 
     // the «down» button and the toast stand above the field, however tall it grows (styles-all-inbox.css)
     new ResizeObserver(() => root.style.setProperty('--aic-compose-h', `${composer.el.offsetHeight}px`)).observe(composer.el)
     root.append(composer.el)
-    const lightbox = createLightbox({ root, onPicture })
+    const lightbox = createLightbox({ root, onPicture,
+        onVideoError: () => flash('Не удалось воспроизвести видео. Попробуйте «Открыть в мессенджере» в меню сообщения.')
+    })
     // voice messages play here; every drawn bubble of a message shows the player's state again
     const player = createMediaPlayer({
         load: onMedia,
@@ -205,7 +207,7 @@ function createChatView({ onReloadTab = null, onNewest = () => {}, onReachEnd = 
         const key = `${chatId}|${m.id}`
         holder.classList.add('is-loading')
         // a round video played once is played again from what was taken, not asked of the messenger anew
-        const got = (inCircle && roundData.get(key)) || await Promise.resolve(onMedia(m.id)).catch(() => null)
+        const got = (inCircle && roundData.get(key)) || await Promise.resolve(onMedia(m.id, m.videoId)).catch(() => null)
         holder.classList.remove('is-loading')
         if (inCircle && got && got.data) { roundData.delete(key); roundData.set(key, got); for (const k of roundData.keys()) { if (roundData.size <= 4) break; roundData.delete(k) } }
         // the chat may have been drawn anew while the video came: the circle of the message now
@@ -215,6 +217,7 @@ function createChatView({ onReloadTab = null, onNewest = () => {}, onReachEnd = 
         if (got && got.gone) { flash(got.gone === 'phone' ? 'WhatsApp просит файл с телефона: откройте WhatsApp на телефоне и нажмите на видео там' : 'WhatsApp уже не хранит это видео, его не открыть и в самом WhatsApp'); return }
         // a round video stays in the chat: the person is not sent to the web page for it (Oleg, 3.15.1)
         if (!got && inCircle) { flash('Видеосообщение не загрузилось, нажмите на него ещё раз'); return }
+        if (!got && openingFor.service === 'max') { flash('Видео не загрузилось. Нажмите ещё раз или выберите «Открыть в мессенджере» в меню сообщения.'); return }
         if (!got) { onOpenInTab(); return }
         if (inCircle) { round.start(m.id, fresh || holder, dataToBlobUrl(got.data, got.mime)); return }
         round.stop()
@@ -425,7 +428,7 @@ function createChatView({ onReloadTab = null, onNewest = () => {}, onReachEnd = 
         }
         // a task or a note made of the message (3.8.3): the main window makes them (renderer.js, «all-inbox-make»)
         const what = selected || m.text || m.name || ''
-        const hasPictures = !selected && !!(m.album || (m.kind === 'photo' && (m.media || m.picture)) || (m.kind === 'sticker' && m.media))
+        const hasPictures = !selected && (m.album ? m.album.some(a => !a.video) : !!((m.kind === 'photo' && (m.media || m.picture)) || (m.kind === 'sticker' && m.media)))
         if (what) item('Создать задачу', ICON_TASK, () => document.dispatchEvent(new CustomEvent('all-inbox-make', { detail: { kind: 'task', text: what, from: q('.aic-title').textContent, done: flash } })))
         // a note keeps the message's pictures too, at full size (owner 2026-11-13: only the text went)
         if (what || hasPictures) {
@@ -444,7 +447,7 @@ function createChatView({ onReloadTab = null, onNewest = () => {}, onReachEnd = 
     // ── pictures: the full size from the tab, copied as PNG or saved through the main process (3.8.3) ──────────
     // every picture of a message at full size: each photo of an album, or the one photo
     async function picturesOf(m) {
-        const list = m.album ? m.album.map((a) => ({ picture: a.picture, media: a.src })) : [m]
+        const list = m.album ? m.album.filter(a => !a.video).map((a) => ({ picture: a.picture, media: a.src })) : [m]
         const out = []
         for (const p of list) {
             const src = await fullPictureOf(p).catch(() => '')

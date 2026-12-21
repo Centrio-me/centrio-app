@@ -622,6 +622,7 @@ html[data-mode="light"] .aic-row.is-out .aic-check, html[data-theme="light"] .ai
 .aic-play { position: absolute; left: 50%; top: 50%; width: 48px; height: 48px; margin: -24px 0 0 -24px; border-radius: 50%; display: grid; place-items: center; background: rgba(0, 0, 0, .45); color: #fff; backdrop-filter: blur(4px); }
 .aic-album { position: relative; max-width: 100%; }
 .aic-album-item { position: absolute; padding: 1px; box-sizing: border-box; }
+.aic-album-item.is-playable { cursor: pointer; background: rgba(100, 110, 130, .14); }
 .aic-album-item img { display: block; width: 100%; height: 100%; object-fit: cover; background: rgba(127, 127, 127, .14); }
 .aic-photo.is-zoomable, .aic-album-item.is-zoomable { cursor: zoom-in; }
 /* a video among the pictures of an album (3.9.1): a round button over it and its length */
@@ -1086,7 +1087,12 @@ button.aic-poll-opt:disabled { cursor: default; }
     background: var(--text-muted); opacity: 0; transition: opacity .15s, height .15s, margin .15s, background .15s;
 }
 .ai-resize:hover::after, .ai-resize:focus-visible::after { opacity: .55; }
-body.ai-resizing .ai-resize::after { opacity: 1; height: 72px; margin-top: -36px; background: var(--accent, #7c6cf0); }
+.ai-resize.is-dragging::after { opacity: 1; height: 72px; margin-top: -36px; background: var(--accent, #7c6cf0); }
+.ai-rail[data-position=left] { position: relative; width: var(--ai-rail-width, 72px); }
+.ai-rail[data-position=top] .ai-folder-resize { display: none; }
+.ai-folder-resize { right: -5px; }
+.ai-rail.ai-rail-wide[data-position=left] .ai-filters button { font-size: 12px; padding-inline: 5px; }
+.ai-rail.ai-rail-wide[data-position=left] .ai-rail-label { overflow-wrap: anywhere; }
 body.ai-resizing { cursor: col-resize; user-select: none; }
 body.ai-resizing webview, body.ai-resizing .aic { pointer-events: none !important; }
 

@@ -1,4 +1,5 @@
 const { adapterFor } = require('./notif-reply')
+const { whatsappPeer } = require('../shared/notice-peer')
 
 const DUPLICATE_WINDOW_MS = 8000
 const CROSS_CHANNEL_WINDOW_MS = 1500 // the page and the service worker report one message almost at the same moment
@@ -149,8 +150,11 @@ function createWebviewNotifyApi({
         }
 
         const isFallbackNotice = tag === 'unread-fallback'
-        const peer = /^-?[0-9]{1,20}$/.test(String(payload.peer || '')) ? String(payload.peer) : ''
-        const messageId = /^[a-zA-Z0-9_@.:-]{1,128}$/.test(String(payload.messageId || '')) ? String(payload.messageId) : ''
+        const wa = adapterFor(messenger.url)?.id === 'whatsapp'
+        const peer = wa ? whatsappPeer(payload.peer) || whatsappPeer(payload.messageId) || whatsappPeer(tag)
+            : /^-?[0-9]{1,20}$/.test(String(payload.peer || '')) ? String(payload.peer) : ''
+        const mid = payload.messageId || (wa && /^(?:false|true)_/.test(tag) && whatsappPeer(tag) ? tag : '')
+        const messageId = /^[a-zA-Z0-9_@.:-]{1,128}$/.test(String(mid)) ? String(mid) : ''
         // ── Добавляем в панель уведомлений как уведомление от мессенджера ──
         if (typeof addMessengerNotification === 'function') {
             addMessengerNotification(title, body, messenger.name, messenger.id, actionUrl, payload.nid, isFallbackNotice ? 'count' : '', peer, messageId)

@@ -9,9 +9,9 @@ function whatsapp() {
     const now = Math.floor(Date.now() / 1000)
     window.reads = []
     const make = (name, count) => {
-        const key = name + '@c.us'
+        const key = name === 'Long' ? '123456789@c.us' : name + '@c.us'
         const rows = Array.from({ length: count }, (_, n) => ({
-            type: 'chat', id: { _serialized: key + n, fromMe: false }, t: now - count + n, body: 'Сообщение ' + n
+            type: 'chat', id: { _serialized: 'false_' + key + '_' + n, fromMe: false }, t: now - count + n, body: 'Сообщение ' + n
         }))
         return {
             id: { _serialized: key, server: 'c.us' }, name, t: now, unreadCount: count,
@@ -42,11 +42,18 @@ function max(decode) {
         ], at: now, atStart: true } }
     }
     window.testReplies = []
+    window.testVideos = []
     window.__ciMx = {
         seq: 60000, wait: {}, ws: { readyState: 1, send(frame) {
             const seq = frame[2] * 256 + frame[3]
             const op = frame[4] * 256 + frame[5]
             if (op === 50) window.reads.push('Second')
+            if (op === 83) {
+                const { videoId } = decode(frame).payload
+                window.testVideos.push(videoId)
+                return window.__ciMx.wait[seq]({ payload: videoId === 32
+                    ? { MP4_360: 'https://test.invalid/32' } : { error: 'unavailable' } })
+            }
             if (op === 64) {
                 const { chatId, message } = decode(frame).payload
                 window.testReplies.push([chatId, message.link?.type, message.link?.messageId])
@@ -55,6 +62,33 @@ function max(decode) {
             window.__ciMx.wait[seq]({ payload: op === 50 ? {} : { error: 'unused' } })
         } }
     }
+}
+
+async function addVideoFixture() {
+    // Generate a tiny local clip. The second tile is playable and the first simulates an expired video.
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 48
+    const stream = canvas.captureStream(10)
+    const recorder = new window.MediaRecorder(stream, { mimeType: 'video/webm' })
+    const clip = new Promise(resolve => { recorder.ondataavailable = e => resolve(e.data) })
+    recorder.start()
+    for (let i = 0; i < 6; i++) {
+        canvas.getContext('2d').fillRect(0, 0, 8 * (i + 1), 48)
+        stream.getVideoTracks()[0].requestFrame()
+        await new Promise(resolve => setTimeout(resolve, 120))
+    }
+    recorder.stop()
+    const blob = await clip
+    stream.getTracks().forEach(track => track.stop())
+    if (blob.size < 100) throw Error('Empty test video')
+    let attempts = 0
+    window.fetch = async url => {
+        if (url !== 'https://test.invalid/32') return new window.Response('', { status: 404 })
+        if (++attempts === 1) return new window.Response(blob)
+        return new window.Response('broken video', { headers: { 'Content-Type': 'video/mp4' } })
+    }
+    window.__ciMxData.hist[7].msgs[0].link = { type: 'FORWARD', message: { id: 8, text: 'Тест видео',
+        attaches: [31, 32].map(videoId => ({ _type: 'VIDEO', duration: 13, videoId })) } }
 }
 
 module.exports = async function check({ app, page, click }) {
@@ -84,7 +118,7 @@ module.exports = async function check({ app, page, click }) {
         const b = document.querySelector('#allInboxBtn .ai-badge')
         return Number(b.textContent) === n && b.hidden === (n === 0)
     }, n, { timeout: 4500 })
-    const row = name => '.ai-row[data-id*="::' + name + '"]'
+    const row = name => '.ai-row[data-id*="::' + (name === 'Long' ? '123456789' : name) + '"]'
     const destinations = page.locator('#folderSelectMenu.show, #folderPickMenu.show')
     for (const id of ['test-0', 'test-1']) {
         const menu = async () => {
@@ -156,7 +190,7 @@ module.exports = async function check({ app, page, click }) {
         assert.ok(await scroll.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight < 4))
     }
     await reopen('test-0', 'Second', 'Second', 1, 'max')
-    await reopen('test-1', 'Long@c.us', 'Long', 48, 'whatsapp')
+    await reopen('test-1', '123456789@c.us', 'Long', 48, 'whatsapp')
     console.log('PASS old list snapshots no longer pull a read conversation back to the unread boundary')
     await click('#allInboxBtn')
     const notify = (channel, payload) => app.evaluate(({ BrowserWindow }, [event, data]) => {
@@ -170,15 +204,15 @@ module.exports = async function check({ app, page, click }) {
         const b = row.getBoundingClientRect(), p = panel.getBoundingClientRect()
         return b.top >= p.top && b.bottom <= p.bottom
     }, id, { timeout: 5000 })
-    await notify('notification-clicked-id', { messengerId: 'test-1', title: 'Long', messageId: 'Long@c.us12', body: 'Скрытый текст' })
-    await targetVisible('Long@c.us12')
+    await notify('notification-clicked-id', { messengerId: 'test-1', title: 'WhatsApp', messageId: 'false_123456789@c.us_12', body: 'Скрытый текст' })
+    await targetVisible('false_123456789@c.us_12')
     assert.ok(await page.evaluate(() => window.__centrioAllInbox.isOpen()))
     assert.ok(await scroll.evaluate(el => el.scrollTop > 0 && el.scrollTop + el.clientHeight < el.scrollHeight))
     const bell = { id: 'local-inbox-qa', messengerId: 'test-1', title: 'WhatsApp: Long', body: 'Сообщение 39', createdAt: new Date().toISOString() }
     await notify('app-notifs:item-update', bell)
     await click('#studioAlerts')
     await click('#appNotifList .app-notif-item[data-id="local-inbox-qa"]')
-    await targetVisible('Long@c.us39')
+    await targetVisible('false_123456789@c.us_39')
     console.log('PASS popup to the exact message and bell to another message in the same conversation')
     await click('#allInboxBtn')
     await click('#studioNav button:nth-child(2)')
@@ -194,6 +228,11 @@ module.exports = async function check({ app, page, click }) {
     assert.equal(await input.inputValue(), 'Неотправленный черновик')
     assert.ok(await original.isVisible())
     console.log('PASS an inbox notification preserves the open split and MAX draft')
+    await notify('notification-clicked-id', { messengerId: 'test-1', title: 'Невозможно сопоставить' })
+    await page.locator('.team-notice').filter({ hasText: 'чат WhatsApp' }).waitFor({ timeout: 5000 })
+    assert.ok(await original.isVisible())
+    assert.equal(await input.inputValue(), 'Неотправленный черновик')
+    console.log('PASS unknown WhatsApp notification preserves split, chat and unsent draft')
     const replace = async (before, after) => {
         await click('.st-webbar[data-st-member="' + before + '"] button:first-child')
         await click('#studioPopup [data-member="' + after + '"]')
@@ -241,6 +280,30 @@ module.exports = async function check({ app, page, click }) {
     const links = await page.evaluate(() => document.getElementById('webview-test-0').executeJavaScript('window.testReplies'))
     assert.deepEqual(links, [[7, 'REPLY', 4], [7, 'REPLY', 4], [7, 'REPLY', 5]])
     console.log('PASS quoted message IDs, double click, arrow, draft and reply restored after failure')
+    const guest = code => page.evaluate(code => document.getElementById('webview-test-0').executeJavaScript(code), code)
+    await guest('(' + addVideoFixture.toString() + ')()')
+    const clips = pane.locator('.aic-album-item')
+    await clips.nth(1).waitFor({ timeout: 8000 })
+    assert.equal(await clips.count(), 2)
+    await clips.nth(1).click({ position: { x: 8, y: 8 } })
+    const video = pane.locator('.aic-lightbox:not([hidden]) video')
+    await video.waitFor({ timeout: 5500 })
+    assert.equal(await video.evaluate(v => new Promise(resolve => {
+        const check = () => resolve(v.error?.message || v.videoWidth)
+        if (v.error || v.readyState >= 2) return check()
+        v.addEventListener('loadeddata', check, { once: true })
+        v.addEventListener('error', check, { once: true })
+        setTimeout(check, 5000)
+    })), 48)
+    await pane.locator('.aic-lb-close').click()
+    await clips.first().locator('.aic-album-play').click()
+    await pane.locator('.aic-toast').filter({ hasText: 'Видео не загрузилось' }).waitFor({ timeout: 5000 })
+    await clips.nth(1).locator('.aic-album-play').click()
+    await pane.locator('.aic-toast').filter({ hasText: 'Не удалось воспроизвести' }).waitFor({ timeout: 5000 })
+    assert.ok(await pane.locator('.aic-lightbox').isHidden())
+    assert.deepEqual(await guest('window.testVideos'), [32, 31, 32])
+    assert.ok(await original.isVisible())
+    console.log('PASS forwarded MAX album plays the selected clip, expired and corrupt clips stay in the split')
     await click('.split-tool[data-tool="inbox"] .split-tool-change')
     await click('#studioPopup [data-member="test-1"]')
     assert.ok(!await original.isVisible(), 'Replacing the inbox itself should close the conversation')

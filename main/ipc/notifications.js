@@ -6,6 +6,7 @@ const tracker = require('../services/tracker')
 const lockState = require('../services/lockState')
 const store = require('../services/store')
 const toastManager = require('../toast/toastManager')
+const { noticePeer } = require('../../shared/notice-peer')
 
 const lastNotifTime = {}
 const REPEAT_WINDOW_MS = 1500
@@ -31,7 +32,7 @@ function registerNotificationsIpc({ getMainWindow, showMainWindow }) {
         safeSendToWindow(getMainWindow, IPC_CHANNELS.NOTIFICATION_CLICKED_ID, {
             messengerId, nid: safeNid, url: safeUrl.slice(0, 2000),
             title: String(title || '').slice(0, 500), body: String(body || '').slice(0, 2000),
-            peer: /^-?\d{1,20}$/.test(String(peer || '')) ? String(peer) : '',
+            peer: noticePeer(String(peer || '')),
             messageId: /^[a-zA-Z0-9_@.:-]{1,128}$/.test(String(messageId || '')) ? String(messageId) : '',
             kind: kind === 'count' ? 'count' : ''
         })
@@ -138,7 +139,7 @@ function registerNotificationsIpc({ getMainWindow, showMainWindow }) {
                         app: typeof appLabel === 'string' ? appLabel.slice(0, 60) : '',
                         messengerId,
                         nid: typeof nid === 'string' ? nid : '',
-                        peer: typeof peer === 'string' && /^-?[0-9]{1,20}$/.test(peer) ? peer : '',
+                        peer: noticePeer(peer),
                         messageId, kind,
                         url: typeof url === 'string' ? url : '',
                         canReply: !!canReply && typeof nid === 'string' && nid !== '',

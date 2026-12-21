@@ -3,7 +3,7 @@
 // update right now (checking / found / downloading / up to date), a short «what's new» taken from the version history, and
 // a button that copies the details for a support message. It keeps the ids the update check already uses:
 // #appVersionText, #updateStatusBadge, #checkUpdatesBtn.
-const { buildEntry, formatDate } = require('./changelog-parse')
+const { buildEntry, formatDate, baseVersion } = require('./changelog-parse')
 
 const LAST_CHECK_KEY = 'lastUpdateCheckAt'
 const COPIED_VISIBLE_MS = 1600
@@ -64,7 +64,7 @@ function relativeFrom(timestamp, lang, tGet) {
 
 /** The entry of this version from the lists written in index.html, if there is one */
 function readEntry(version) {
-    const bare = String(version || '').replace(/^v/i, '').replace(/-beta\.\d+$/, '')
+    const bare = baseVersion(version)
     for (const entry of document.querySelectorAll('.changelog-source .changelog-entry')) {
         const v = entry.querySelector('.changelog-version')?.textContent.trim().replace(/^v/i, '')
         if (v !== bare) continue
