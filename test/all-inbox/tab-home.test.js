@@ -68,6 +68,35 @@ test('a tab that did not answer is left as it is', async () => {
     assert.equal(await homes.restore('m1'), false)
 })
 
+test('a timed-out MAX lookup is not permission to navigate back to the list', async () => {
+    for (const answers of [[null, '/-2'], ['/-1', null]]) {
+        const tabs = fakeTabs({})
+        const homes = createTabHomes({ run: (id, code) => code === CURRENT.max ? answers.shift() : tabs.run(id, code) })
+        await homes.remember('m1', max)
+        assert.equal(await homes.restore('m1'), false)
+        assert.deepEqual(tabs.ran, [])
+    }
+})
+
+test('a delayed restore cannot undo a new selection or reopening the tab', async () => {
+    for (const action of ['remember', 'letGo']) {
+        const tabs = fakeTabs({ m1: '/-1' })
+        const homes = createTabHomes(tabs)
+        await homes.remember('m1', max)
+        tabs.shows.m1 = '/-2'
+        const restoring = homes.restore('m1')
+        await Promise.resolve()
+        await homes[action]('m1', max)
+        assert.equal(await restoring, false)
+        assert.deepEqual(tabs.ran, [])
+        if (action === 'remember') {
+            tabs.shows.m1 = '/-3'
+            assert.equal(await homes.restore('m1'), true)
+            assert.deepEqual(tabs.ran, [{ id: 'm1', code: max.navigate('/-1') }])
+        }
+    }
+})
+
 test('a messenger with no way to tell its chat is not noted', async () => {
     const homes = createTabHomes(fakeTabs({}))
     await homes.remember('v1', adapterFor('https://vk.com/im'))

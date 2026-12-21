@@ -81,6 +81,12 @@ function createSplitTools({ state, contentArea, focus, choose, remove }) {
         }
         return pane
     }
+    function resize(rects) {
+        for (const { host, index } of panes.values()) {
+            const r = rects[index]
+            if (r) Object.assign(host.style, { left: r.left + '%', top: r.top + '%', width: r.width + '%', height: r.height + '%' })
+        }
+    }
     function sync(rects) {
         const slots = placeTools(state)
         for (const [key, pane] of panes) {
@@ -101,8 +107,8 @@ function createSplitTools({ state, contentArea, focus, choose, remove }) {
             const { host } = pane
             host.querySelector('.split-tool-change').disabled = locked() || index === 0
             host.querySelector('.split-tool-close').hidden = locked()
-            Object.assign(host.style, { left: r.left + '%', top: r.top + '%', width: r.width + '%', height: r.height + '%' })
         }
+        resize(rects)
     }
 
     function picker(list, selected, chooseId) {
@@ -154,7 +160,7 @@ function createSplitTools({ state, contentArea, focus, choose, remove }) {
             }).observe(button, { attributes: true, attributeFilter: ['class', 'hidden'] })
         }
     }
-    return { bindPanels: deps => bindPanels(bind, deps), enabled, sync, picker, focusTool, text, has: key => panes.has(key),
+    return { bindPanels: deps => bindPanels(bind, deps), enabled, sync, resize, picker, focusTool, text, has: key => panes.has(key),
         get active() { return panes.size > 0 },
         available: () => keys.some(enabled),
         canUse: id => toolKey(id) ? enabled(toolKey(id)) : state.activeMessengers.some(m =>

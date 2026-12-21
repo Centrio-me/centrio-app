@@ -11,6 +11,40 @@ function runInTab(script, win) {
 
 const PIC = 'data:image/jpeg;base64,AAAA'
 
+test('switching between an embedded avatar and a URL never restores the wrong photo', () => {
+    const win = {}
+    const cache = new Map()
+    const script = withListMemo('window.rows', 'switch')
+    for (const avatar of [PIC, 'https://i.example/other.jpg', PIC]) {
+        win.rows = [{ key: '17', avatar }]
+        const result = resolveListAvatars(runInTab(script, win), cache)
+        assert.equal(result.chats[0].avatar, avatar)
+        assert.equal(result.missing, false)
+    }
+})
+
+test('both sides retire old avatars without losing a large active list or thrashing on a partial read', () => {
+    const win = {}
+    const cache = new Map()
+    const script = withListMemo('window.rows', 'large')
+    function read(rows) {
+        win.rows = rows
+        const raw = runInTab(script, win)
+        const resolved = resolveListAvatars(raw, cache)
+        assert.equal(resolved.missing, false)
+        assert.deepEqual(resolved.chats, rows)
+        return raw
+    }
+    const list = Array.from({ length: 1200 }, (_, i) => ({ key: String(i), avatar: PIC + i }))
+    const next = list.map(c => ({ ...c, key: 'new-' + c.key }))
+    read(list)
+    read(next)
+    read(next.slice(0, 3))
+    assert.ok(read(next).every(c => c.avatar === '@' + c.key))
+    assert.ok(!cache.has('0'))
+    assert.equal(read(list)[0].avatar, PIC + '0')
+})
+
 test('equal-size replacement in an async list crosses once without mutating the source chat', async () => {
     const win = { rows: [{ key: '17', avatar: PIC }] }
     const script = withListMemo('Promise.resolve(window.rows)', 'one')

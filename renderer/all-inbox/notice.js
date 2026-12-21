@@ -14,14 +14,20 @@ function notifiedChat(chats, service, notice) {
     if (service === 'whatsapp') {
         const peer = whatsappPeer(notice.peer)
         const fromMessage = whatsappPeer(notice.messageId)
-        if (peer && fromMessage && peer !== fromMessage) return null
-        if (peer || fromMessage) return one(account.filter(c => whatsappPeer(c.key) === (peer || fromMessage)))
+        const matches = (c, id) => {
+            const key = whatsappPeer(c.key)
+            if (id === key) return true
+            const opposite = (key.endsWith('@lid') && id.endsWith('@c.us')) || (key.endsWith('@c.us') && id.endsWith('@lid'))
+            return opposite && Array.isArray(c.aliases) && c.aliases.some(a => whatsappPeer(a) === id)
+        }
+        const ids = [peer, fromMessage].filter(Boolean)
+        if (ids.length) return one(account.filter(c => ids.every(id => matches(c, id))))
         const name = value => clean(value).replace(/[\u202a-\u202e\u2066-\u2069]/g, '').trim()
         const title = name(notice.title)
         if (!title) return null
         const phone = /^\+?[0-9][0-9 ()-]*$/.test(title) ? title.replace(/\D/g, '') : ''
         return one(account.filter(c => name(c.title) === title ||
-            (phone.length >= 5 && whatsappPeer(c.key) === phone + '@c.us')))
+            (phone.length >= 5 && matches(c, phone + '@c.us'))))
     }
     let title = clean(notice.title)
     if (service === 'telegram') title = title.replace(/\s*➜.*$/, '').split(/\s@\s/).pop().trim()
@@ -42,4 +48,15 @@ function notifiedRow(rows, notice) {
     return one(incoming.filter(r => clean(r.text) === text || (r.author && clean(r.text) && clean(r.author + ': ' + r.text) === text)))
 }
 
-module.exports = { notifiedChat, notifiedRow }
+// Stay in this conversation. Duplicate captions and labels like «Фото» are never safe navigation keys.
+function quoteRow(rows, reply) {
+    const id = reply.replyId
+    const end = rows.findIndex(row => row.id === reply.id)
+    if (!id || end < 1) return null
+    const isTarget = key => key === id || (typeof key === 'string' && whatsappPeer(key) &&
+        /^(true|false)_/.test(key) && key.split('_')[2] === id)
+    return one(rows.slice(0, end).filter(row => row.type === 'msg' && !row.pending &&
+        (isTarget(row.id) || row.album?.some(item => isTarget(item.mid)))))
+}
+
+module.exports = { notifiedChat, notifiedRow, quoteRow }

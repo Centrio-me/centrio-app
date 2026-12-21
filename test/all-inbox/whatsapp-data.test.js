@@ -36,7 +36,7 @@ function fakeWhatsApp(chats, { send = true } = {}) {
     const ctx = vm.createContext({ ...window, window, document, Promise, Date, Math, String, Number, Array, Object, JSON, setTimeout, URL, Blob: class {}, fetch: async () => ({ ok: false }) })
     const run = async (code) => { const v = await vm.runInContext(code, ctx); return v === undefined ? v : JSON.parse(JSON.stringify(v)) }
     const list = () => run(adapterFor('https://web.whatsapp.com/').LIST)
-    return { run, calls, modules, list, document }
+    return { run, calls, modules, list, document, ctx }
 }
 
 function chatOf(id, list, older = [], extra = {}) {
@@ -44,6 +44,22 @@ function chatOf(id, list, older = [], extra = {}) {
     chat.msgs = { msgLoadState: { noEarlierMsgs: !older.length }, getModelsArray: () => chat.list, last: () => chat.list.at(-1), get length() { return chat.list.length } }
     return chat
 }
+
+test('WhatsApp: lost confirmation after handing over media cannot trigger a second upload', async () => {
+    const w = fakeWhatsApp({ [CHAT]: chatOf(CHAT, []) })
+    Object.assign(w.ctx, { File: class {}, atob: () => 'x' })
+    let attempts = 0
+    w.modules.WAWebMediaOpaqueData = { createFromData: () => ({}) }
+    w.modules.WAWebPrepRawMedia = { prepRawMedia: () => ({
+        waitForPrep() {}, sendToChat: async () => { attempts++; throw Error('lost acknowledgement') }
+    }) }
+    const code = wa.SEND_FILES(CHAT, [{ name: 'a.png', data: 'eA==', mime: 'image/png' }], 'test', false)
+    assert.equal(await w.run(code), 'unsure')
+    assert.equal(attempts, 1)
+    w.modules.WAWebMediaOpaqueData.createFromData = () => { throw Error('preparation failed') }
+    assert.equal(await w.run(code), 'failed')
+    assert.equal(attempts, 1)
+})
 
 test('WhatsApp: a confirmed read clears the stale row and mentions only until the next message', async () => {
     const chat = chatOf(CHAT, [msg(1)], [], { t: 10, unreadCount: 1, unreadMentionCount: 1 })
@@ -127,7 +143,7 @@ for (const source of ['history', 'page']) {
             [{ body: 'Текст' }, 'Текст'],
             [null, '']
         ]
-        const chat = chatOf(CHAT, cases.map(([quotedMsg], i) => msg(i + 1, { quotedMsg })))
+        const chat = chatOf(CHAT, cases.map(([quotedMsg], i) => msg(i + 1, { quotedMsg, quotedStanzaID: 'quoted' + i })))
         const w = fakeWhatsApp({ [CHAT]: chat })
         if (source === 'page') {
             w.modules.WAWebCollections.Chat.getActive = () => chat
@@ -138,6 +154,7 @@ for (const source of ['history', 'page']) {
         const { messages } = await w.run(source === 'history' ? wa.HISTORY(CHAT) : chatAdapterFor('whatsapp').CHAT)
         assert.deepEqual(messages.map(m => m.reply), cases.map(([, expected]) => expected))
         assert.equal(messages[0].replyTitle, 'Вы')
+        assert.equal(messages[0].replyId, 'quoted0')
         assert.equal(messages[0].text, 'm1')
     })
 }

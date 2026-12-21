@@ -60,7 +60,8 @@ function cleanAlbum(album) {
         // a video among the pictures (3.9.1): its length, and the number of its own message to take it by
         video: !!(a && a.video === true),
         duration: a && a.video === true ? String(a.duration || '').slice(0, 12) : '',
-        mid: a && a.video === true ? String(a.mid || '').replace(/[^0-9]/g, '').slice(0, 20) : '',
+        mid: a && a.video === true ? String(a.mid || '').replace(/[^0-9]/g, '').slice(0, 20)
+            : a && /^-?[0-9]{1,20}$/.test(String(a.mid)) ? String(a.mid) : '',
         // MAX can place several independent videos under a single message id.
         ...(a && a.video === true && /^-?[0-9]{1,20}$/.test(String(a.videoId)) ? { videoId: String(a.videoId) } : {})
     }))
@@ -145,6 +146,7 @@ function buildTimeline(raw, now) {
             authorBadge: typeof m.authorBadge === 'string' && m.authorBadge.length < 40000 && /^data:image\/(png|jpeg|webp);base64,/.test(m.authorBadge) ? m.authorBadge : '',
             forwarded: String(m.forwarded || ''),
             reply: String(m.reply || ''),
+            replyId: typeof m.replyId === 'string' && /^[a-zA-Z0-9_@.:-]{1,160}$/.test(m.replyId) ? m.replyId : '',
             text,
             marked,
             name: String(m.name || '').slice(0, 120),
@@ -215,7 +217,7 @@ function mergePhotoRuns(rows) {
 // the grid of an album: 2 side by side, 3 as one big and two under it, 4 as a square, more in rows of 2 and 3
 function layoutAlbum(run) {
     const n = run.length
-    const cell = (r, x, y, w, h) => ({ src: r.media, picture: r.picture || '', x, y, w, h, ratio: 1 })
+    const cell = (r, x, y, w, h) => ({ src: r.media, picture: r.picture || '', mid: r.id, x, y, w, h, ratio: 1 })
     let items
     let ratio
     if (n === 2) { items = run.map((r, k) => cell(r, k / 2, 0, 0.5, 1)); ratio = 1.6 }
@@ -269,7 +271,8 @@ function signature(rows) {
         const album = r.album ? r.album.map((a) => [print(a.src), a.mid, a.videoId, a.duration, a.picture].join(':')).join(',') : ''
         const reacts = (r.reactions || []).map((x) => (x.e || (x.img ? 'p' + x.img.length : '')) + x.n + (x.mine ? '*' : '')).join(',')
         return [r.id, r.read ? 1 : 0, r.kind, r.text || '', print(r.media), print(r.avatar), album, reacts, r.pending || '',
-            r.name || '', r.size || '', r.duration || '', r.author || '', print(r.authorBadge), r.reply || '', r.forwarded || '', r.phone || '', r.marked || '',
+            r.out ? 1 : 0, r.groupStart ? 1 : 0, r.groupEnd ? 1 : 0, r.time || '', r.replyColor || '', r.authorColor || '',
+            r.name || '', r.size || '', r.duration || '', r.author || '', print(r.authorBadge), r.reply || '', r.replyId || '', r.replyTitle || '', r.forwarded || '', r.phone || '', r.marked || '',
             r.webpage ? print(r.webpage.image) + (r.webpage.title || '') : '', (r.wave || []).length, r.poll ? JSON.stringify(r.poll) : ''].join('|')
     }).join(';')
 }

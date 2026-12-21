@@ -34,3 +34,10 @@ test('Windows line ends count as one line break', async () => {
     assert.deepEqual(w.log.filter((e) => e[0] === 'text').map((e) => e[1]), ['a', 'b'])
     assert.equal(w.log.filter((e) => e[0] === 'keyDown').length, 1)
 })
+
+test('a switch mid-paste stops before typing the next line', async () => {
+    const words = []
+    let active = true
+    await typeLines({ insertText: value => words.push(value), sendInputEvent() {} }, 'one\ntwo', async () => { active = false }, () => active)
+    assert.deepEqual(words, ['one'])
+})

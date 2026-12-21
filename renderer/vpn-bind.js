@@ -3,6 +3,7 @@ const { bindSignupVpnTrialStatus } = require('./signup-vpn-trial')
 const { bindManagedVpn } = require('./managed-vpn')
 const { splitFlag, flagImgUrl } = require('./vpn-country-flag')
 const { pingQuality } = require('./vpn-latency')
+const { createProxyRefresh } = require('./proxy-refresh')
 // The visible VPN list and the active tunnel are independent. Changing a tab never changes routing.
 
 // ── Понятные сообщения об ошибках (общие для bindVpnUi и bindVpnSettings) ──
@@ -637,48 +638,7 @@ function bindVpnUi ({
   })
   ipcRenderer?.on('vpn-managed-ping-progress', (payload) => managed?.pingProgress(payload))
   ipcRenderer?.on('vpn-managed-stage', (payload) => managed?.stageChanged?.(payload))
-
-  // BUGFIX (2026-09-16, "ВПН сломали... визуально включается но ВА и ТГ
-  // сразу отваливаются, не переподключаются" — live user report, reproduced
-  // by dispatching a trivial local SOCKS5 relay — no real VPN tunnel
-  // involved — at an already-loaded WhatsApp Web session: it immediately
-  // showed its own "В браузере произошла ошибка базы данных. Повторите
-  // привязку устройства" and never recovered on its own). main/ipc/vpn.js
-  // now sends 'vpn-proxy-changed' after every proxy application
-  // (connect/disconnect/unexpected-exit-reset/per-app toggle) — main only
-  // has access to Chromium `session` objects, not to the actual <webview>
-  // DOM elements, so it can't reload them itself; that has to happen here.
-  // A page whose own JS doesn't gracefully survive its network context
-  // changing mid-session (WhatsApp Web's IndexedDB-backed multi-device
-  // session apparently doesn't) needs a clean reload against the new proxy
-  // rather than being left to somehow self-heal in place.
-  //
-  // BUGFIX (2026-09-16, live report right after: "ещё быстрее — никаких
-  // перезагрузок любых вкладок при подключении и отключении ВПН"): reloading
-  // every affected tab immediately (even the already-scoped list from the
-  // previous fix) was still visibly disruptive — every background tab
-  // flashed at once. Only the tab the user is actually LOOKING AT right now
-  // needs an immediate reload (it has to keep working without the user doing
-  // anything); every other affected tab is instead just flagged via
-  // data-pending-proxy-reload and reloads lazily the next time the user
-  // switches to it (see switchTab() in renderer/messengers.js) — by then the
-  // reload is invisible, since the tab wasn't rendered yet anyway.
-  ipcRenderer?.on('vpn-proxy-changed', (payload) => {
-    if (!state || !Array.isArray(state.activeMessengers)) return
-    const ids = payload?.messengerIds
-    const messengers = Array.isArray(ids)
-      ? state.activeMessengers.filter(m => ids.includes(m.id))
-      : state.activeMessengers   // null/undefined — редкий полный сброс (см. main/ipc/vpn.js)
-    messengers.forEach((m) => {
-      const wv = document.getElementById(`webview-${m.id}`)
-      if (!wv || typeof wv.reload !== 'function' || typeof wv.getURL !== 'function' || !wv.getURL()) return
-      if (m.id === state.activeTabId) {
-        try { wv.reload() } catch {}
-      } else {
-        wv.dataset.pendingProxyReload = '1'
-      }
-    })
-  })
+  ipcRenderer?.on('vpn-proxy-changed', createProxyRefresh(state, id => document.getElementById(`webview-${id}`)))
   return (profile) => {
     const managedRefresh = managed?.setProfile(profile)
     trial?.paidChanged()

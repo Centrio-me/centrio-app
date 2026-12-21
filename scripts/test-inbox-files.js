@@ -2,7 +2,30 @@
 // «Все мессенджеры»: only real files of a sane size and number are handed to a messenger tab
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { checkFiles, MAX_FILES, MAX_FILE_BYTES } = require('../main/services/inboxFiles')
+const { checkFiles, readAttachments, MAX_FILES, MAX_FILE_BYTES } = require('../main/services/inboxFiles')
+
+test('attachment reads keep the selection in order and never silently send a subset', async t => {
+    const fs = require('node:fs/promises')
+    const path = require('node:path')
+    const dir = await fs.mkdtemp(path.join(require('node:os').tmpdir(), 'centrio-files-'))
+    const a = path.join(dir, 'a.png'), b = path.join(dir, 'b.txt')
+    t.after(async () => {
+        await fs.rm(a, { force: true })
+        await fs.rm(b, { force: true })
+        await fs.rmdir(dir)
+    })
+    const bytes = Buffer.alloc(512001, 75)
+    await fs.writeFile(a, bytes)
+    await fs.writeFile(b, 'abc')
+    const mime = { png: 'image/png' }
+    const data = await readAttachments([b, a], mime)
+    assert.deepEqual(data.map(x => x.name), ['b.txt', 'a.png'])
+    assert.equal(data[1].mime, 'image/png')
+    assert.equal(data[1].data, bytes.toString('base64'))
+    assert.deepEqual(await readAttachments([b, a], mime, 512003), [])
+    assert.equal(await readAttachments([b, b], mime), null)
+    assert.equal(await readAttachments([b, path.join(dir, 'lost')], mime), null)
+})
 
 const disk = {
     'C:/a.jpg': { isFile: () => true, size: 1000 },

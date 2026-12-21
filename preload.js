@@ -2,6 +2,7 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron')
 
 const validReceiveChannels = new Set([
     'app-hidden',
+    'system-resume',
     // the main window took or lost focus (renderer/window-attention.js): a messenger tab in focus is not «away»
     'window-focus',
     'app-quitting',

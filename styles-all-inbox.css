@@ -15,7 +15,7 @@
     background: var(--bg-secondary);
     box-shadow: 0 0 0 1px var(--border);
     overflow: hidden;
-    animation: ai-in .22s cubic-bezier(.2, .8, .2, 1);
+    animation: ai-in .18s cubic-bezier(.2, .8, .2, 1);
 }
 .all-inbox-panel[hidden] { display: none; }
 @keyframes ai-in { from { opacity: 0; transform: translateX(-10px); } }
@@ -162,7 +162,7 @@ html[data-fx] .all-inbox-panel { --ai-ring: rgba(20, 24, 36, .9); }
     border-radius: 20px; overflow: hidden;
     background: var(--bg-primary);
     box-shadow: 0 0 0 1px var(--border);
-    animation: aic-in .2s ease-out;
+    animation: aic-in .18s ease-out;
 }
 .aic[hidden] { display: none; }
 @keyframes aic-in { from { opacity: 0; } }
@@ -591,6 +591,13 @@ html[data-mode="light"] .aic, html[data-theme="light"] .aic {
     margin: 2px 0 5px; padding: 3px 8px 4px 9px; border-left: 3px solid var(--quote); border-radius: 5px;
     background: color-mix(in srgb, var(--quote) 14%, transparent); cursor: default; min-width: 0;
 }
+button.aic-quote {
+    display: block; width: 100%; font: inherit; color: inherit; text-align: start;
+    cursor: pointer; border-inline-end: 0; border-top: 0; border-bottom: 0;
+}
+.aic-quote > span { display: block; }
+button.aic-quote:hover { background: color-mix(in srgb, var(--quote) 22%, transparent); }
+button.aic-quote:focus-visible { outline: 2px solid var(--quote); outline-offset: 1px; }
 .aic-row.is-out .aic-quote { --quote: #fff; }
 html[data-mode="light"] .aic-row.is-out .aic-quote, html[data-theme="light"] .aic-row.is-out .aic-quote { --quote: #4fae4e; }
 .aic-quote-title { color: var(--quote); font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -899,9 +906,7 @@ html[data-fx] .aic-find { background: rgba(14, 18, 30, .88); -webkit-backdrop-fi
 .aic-skel.is-out { align-self: flex-end; background-color: color-mix(in srgb, var(--out-bg, var(--accent)) 35%, transparent); }
 .aic-skel:nth-child(3n) { height: 56px; }
 html[data-theme="light"] .aic-skel:not(.is-out) { background-color: rgba(0, 0, 0, .06); }
-.aic.is-opening .aic-scroll { animation: aic-open .22s cubic-bezier(.2, .8, .2, 1); }
-@keyframes aic-open { from { opacity: 0; transform: translateY(8px); } }
-@media (prefers-reduced-motion: reduce) { .aic-skel { animation: none; } .aic.is-opening .aic-scroll { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .aic, .aic-skel { animation: none; } }
 
 /* a shared contact (message-view.js contactCard): picture, name, number, two buttons under a thin line */
 .aic-bubble.has-contact { min-width: 240px; }
@@ -1429,6 +1434,49 @@ html[data-theme="light"] #allInboxPanel { border-right: 1px solid rgba(0, 0, 0, 
 .aic-voice-words { flex: 1 0 100%; margin-top: 2px; font-size: 13px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 @keyframes aic-tr-pulse { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .aic-voice-tr.is-busy { animation: none; } }
+
+/* The chat can occupy only a fraction of a wide desktop in a split. */
+.aic { container: inbox-chat / inline-size; }
+.aic-scroll { contain: layout style; }
+.aic-row { contain: layout style; }
+.aic-compose .aie { max-width: calc(100% - 16px); }
+.aic .aic-menu { max-width: calc(100% - 16px); max-height: calc(100% - 16px); overflow: auto; }
+.aic .aic-menu-reacts { flex-wrap: wrap; }
+.aic .aic-voice-wave i { flex: 0 1 3px; }
+.aic .aic-voice { min-width: 0; }
+.aic .aic-bubble.has-voice { width: min(270px, 100%); }
+.aic .aic-bubble:is(.has-voice,.has-poll,.has-contact) { min-width: 0; max-width: min(100%, 420px); }
+.aic .aic-bubble.has-poll { width: min(360px, 100%); }
+.aic .aic-bubble.has-contact { width: min(270px, 100%); }
+.aic .aic-photo.is-round { max-width: 100%; }
+@container inbox-chat (width < 460px) {
+    .aic .aic-head { gap: 5px; }
+    .aic .aic-head .aic-btn.aic-icon { width: 34px; height: 34px; }
+    .aic .aic-scroll { padding-inline: 10px; }
+    .aic .aic-scroll .aic-list { padding-inline: 2px; }
+    .aic .aic-bubble { max-width: 83%; }
+    .aic .aic-compose .aie { right: 8px; max-height: min(360px, 60vh); }
+    .aic .aie-cells { grid-template-columns: repeat(auto-fit, minmax(34px, 1fr)); }
+    .aic .aie-tab { min-width: 0; padding: 0; }
+}
+@container inbox-chat (width < 370px) {
+    .aic .aic-head { gap: 2px; min-height: 52px; }
+    .aic > .aic-head, html[data-studio] .aic > .aic-head { height: 54px; padding: 6px 8px; }
+    .aic .aic-head .aic-btn.aic-icon { width: 30px; height: 32px; }
+    .aic .aic-head .aic-ava { flex-basis: 32px; width: 32px; height: 32px; margin-right: 5px; font-size: 12px; }
+    .aic .aic-head .aic-title { font-size: 14px; }
+    .aic .aic-sub { font-size: 12px; }
+    .aic .aic-compose, html[data-studio] .aic .aic-compose { padding: 6px 9px 10px; }
+    .aic .aic-compose .aic-line { padding: 3px; gap: 3px; }
+    .aic .aic-line .aic-bar { padding: 2px; gap: 2px; }
+    .aic .aic-line .aic-tool { width: 32px; }
+    .aic .aic-line .aic-input { font-size: 14px; padding-inline: 2px; }
+    .aic .aic-line .aic-send { flex-basis: 38px; width: 38px; height: 38px; align-self: center; }
+    .aic .aic-find { margin-inline: 8px; gap: 1px; }
+    .aic .aic-scroll { padding-inline: 8px; }
+    .aic .aic-voice-wave { gap: 1px; }
+    .aic .aic-menu-react { width: 29px; }
+}
 /* the words of a round video message (MAX): the button and the words under the round picture */
 .aic-round-tr { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; max-width: 100%; }
 

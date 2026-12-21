@@ -30,19 +30,18 @@ function backScript(adapter, ref) {
  * @param {{ run: (messengerId: string, code: string) => Promise<any> }} deps
  */
 function createTabHomes({ run }) {
-    // messengerId → Promise<{ adapter, ref } | null>, noted once until it is put back or let go
+    // Keep the original address across selections. A new owner invalidates a pending restore.
     const homes = new Map()
 
     /** Notes the tab's own chat, unless it was noted already (ours opened another one since). */
     function remember(messengerId, adapter) {
         if (!messengerId || !adapter || !CURRENT[adapter.id]) return Promise.resolve()
-        if (!homes.has(messengerId)) {
-            homes.set(messengerId, Promise.resolve(run(messengerId, CURRENT[adapter.id])).then(
-                (ref) => ({ adapter, ref: typeof ref === 'string' ? ref : '' }),
-                () => null,
-            ))
-        }
-        return homes.get(messengerId).then(() => {})
+        const note = homes.get(messengerId)?.note || Promise.resolve(run(messengerId, CURRENT[adapter.id])).then(
+            (ref) => typeof ref === 'string' ? { adapter, ref } : null,
+            () => null,
+        )
+        homes.set(messengerId, { note })
+        return note.then(() => {})
     }
 
     /** The tab keeps the chat ours opened («Открыть в мессенджере»). */
@@ -52,16 +51,21 @@ function createTabHomes({ run }) {
 
     /** @returns {Promise<boolean>} whether the tab was brought back */
     async function restore(messengerId) {
-        const noted = homes.get(messengerId)
-        homes.delete(messengerId)
-        const home = noted ? await noted : null
-        if (!home) return false
-        // already there (the person chose the very chat that was open)
-        const now = await Promise.resolve(run(messengerId, CURRENT[home.adapter.id])).catch(() => null)
-        if (typeof now === 'string' && now === home.ref) return false
-        const code = backScript(home.adapter, home.ref)
-        if (!code) return false
-        return (await Promise.resolve(run(messengerId, code)).catch(() => null)) === true
+        const owner = homes.get(messengerId)
+        if (!owner || owner.restoring) return false
+        owner.restoring = true
+        try {
+            const home = await owner.note
+            if (!home || homes.get(messengerId) !== owner) return false
+            const now = await run(messengerId, CURRENT[home.adapter.id])
+            if (homes.get(messengerId) !== owner || typeof now !== 'string' || now === home.ref) return false
+            const code = backScript(home.adapter, home.ref)
+            return !!code && (await run(messengerId, code)) === true
+        } catch {
+            return false
+        } finally {
+            if (homes.get(messengerId) === owner) homes.delete(messengerId)
+        }
     }
 
     return { remember, letGo, restore, has: (id) => homes.has(id) }

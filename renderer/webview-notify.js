@@ -57,7 +57,11 @@ function createWebviewNotifyApi({
     pushFeedItem
 }) {
     async function sendPushNotificationFromSite(messenger, payload = {}) {
-        if (payload.tag !== 'unread-fallback') state.lastSiteNotifyAt[messenger.id] = Date.now()
+        if (payload.tag !== 'unread-fallback') {
+            state.lastSiteNotifyAt[messenger.id] = Date.now()
+            // Muting banners does not silence inbox updates. Pass only the account id.
+            if (typeof document !== 'undefined') document.dispatchEvent(new CustomEvent('inbox-message', { detail: { messengerId: messenger.id } }))
+        }
         const settings = store.get('settings', {})
         // What happened to every notification, without its content: a note for the log (main/ipc/notifications.js),
         // so a "no notification came" report can be traced to the exact reason.

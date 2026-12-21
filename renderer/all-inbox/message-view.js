@@ -432,11 +432,18 @@ function renderMessage(m, ctx) {
     }
     if (m.forwarded) b.append(el('div', 'aic-fwd', `Переслано от ${m.forwarded}`))
     if (m.reply) {
-        const quote = el('div', 'aic-quote')
+        const linked = !!(m.replyId && ctx.onQuote)
+        const quote = el(linked ? 'button' : 'div', 'aic-quote')
+        if (linked) {
+            quote.type = 'button'
+            quote.title = 'Перейти к сообщению'
+            quote.addEventListener('click', e => { e.stopPropagation(); ctx.onQuote(m) })
+            quote.addEventListener('dblclick', e => e.stopPropagation())
+        }
         // Telegram's own colour of the quote fits its theme; in your own bubbles Centrio's theme decides it
         if (m.replyColor && !m.out) quote.style.setProperty('--quote', m.replyColor)
-        if (m.replyTitle) quote.append(el('div', 'aic-quote-title', m.replyTitle))
-        quote.append(el('div', 'aic-quote-text', m.reply))
+        if (m.replyTitle) quote.append(el('span', 'aic-quote-title', m.replyTitle))
+        quote.append(el('span', 'aic-quote-text', m.reply))
         b.append(quote)
     }
 

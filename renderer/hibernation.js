@@ -14,7 +14,8 @@ function createHibernation({ state, store, sleepTab, isMessengerMuted }) {
     }
 
     const inSplit = (id) => state.splitMode && (state.splitTabId === id || (Array.isArray(state.splitZoneIds) && state.splitZoneIds.includes(id)))
-    const isActive = (id) => state.activeTabId === id
+    const isActive = (id) => state.activeTabId === id ||
+        document.getElementById(`webview-${id}`)?.classList?.contains('inbox-chat-host') === true
 
     function audible(id) {
         try { return !!document.getElementById(`webview-${id}`)?.isCurrentlyAudible?.() } catch { return false }

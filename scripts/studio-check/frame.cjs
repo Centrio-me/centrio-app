@@ -47,7 +47,10 @@ async function hitChecks(app, page) {
 }
 module.exports = async ({ app, page, click, openAppearance, nativeShot, work, dash, chats, wait, ui }) => {
     await hitChecks(app, page)
-    assert.equal(await page.locator('.st-top > button').count(), 2)
+    // The player shortcut stays mounted while idle. Detach lives in the left group.
+    assert.deepEqual(await page.locator('.st-top > button:visible').evaluateAll(nodes => nodes.map(n => n.id)),
+        ['studioSplit', 'studioAlerts'])
+    assert.ok(await page.locator('#studioWindow').isVisible())
     await click('#tqmToggleBtn')
     for (const id of ['tqmBack', 'tqmForward', 'tqmReload', 'tqmMute']) {
         assert.ok(await page.locator('#tqmDropdown #' + id).isVisible(), id + ' is missing')

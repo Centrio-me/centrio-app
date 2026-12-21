@@ -6,6 +6,18 @@ const { createPending, withPending } = require('../../renderer/all-inbox/pending
 const out = (id, text, kind = 'text') => ({ type: 'msg', id, out: true, kind, text })
 const NOW = 1_800_000_000_000
 
+test('one echo cannot confirm two identical sends across consecutive polls', () => {
+    const p = createPending()
+    p.add({ text: 'ок', now: NOW })
+    const second = p.add({ text: 'ок', now: NOW + 100 })
+    const history = [out('a', 'ок')]
+    withPending(history, p, NOW + 200)
+    withPending(history, p, NOW + 300)
+    assert.deepEqual(p.list().map(m => m.id), [second])
+    withPending([...history, out('b', 'ок')], p, NOW + 500)
+    assert.equal(p.size(), 0)
+})
+
 test('a message being sent shows at the end with its clock until the real one comes', () => {
     const p = createPending()
     p.add({ text: 'привет', files: [], knownIds: ['1'], now: NOW })

@@ -64,6 +64,20 @@ test('an unsent text stays with its chat while you look at another one', () => {
     assert.equal(drafts.take('tg::1'), '')
 })
 
+test('sign-out invalidates pending writes and topic drafts for just that account', () => {
+    const drafts = createDrafts()
+    const first = drafts.sessionOf('m::1')
+    const other = drafts.sessionOf('m2::1')
+    assert.equal(drafts.sessionOf('m::2::topic:88'), first)
+    drafts.keep('m::2::topic:88', 'first')
+    drafts.keep('m2::1', 'second')
+    drafts.forgetAccount('m')
+    assert.notEqual(drafts.sessionOf('m::1'), first)
+    assert.equal(drafts.take('m::2::topic:88'), '')
+    assert.equal(drafts.sessionOf('m2::1'), other)
+    assert.equal(drafts.take('m2::1'), 'second')
+})
+
 test('a sent message leaves no draft behind, and there are not too many kept', () => {
     const drafts = createDrafts(3)
     drafts.keep('a', 'x'); drafts.keep('b', 'y'); drafts.keep('c', 'z'); drafts.keep('d', 'w')

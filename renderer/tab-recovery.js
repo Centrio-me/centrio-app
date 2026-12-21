@@ -29,15 +29,65 @@ function recoveryDelay(recent, reason, now) {
  */
 function watchTab(webview, reload, report = () => {}) {
     const recent = []
+    function cancel() {
+        clearTimeout(webview._recoverTimer)
+        webview._recoverTimer = null
+    }
+    // A user reload, new navigation or successful recovery supersedes the
+    // previous crash timer. Never reload an already restored conversation.
+    webview.addEventListener('did-start-loading', cancel)
+    webview.addEventListener('dom-ready', cancel)
     webview.addEventListener('render-process-gone', (e) => {
+        cancel()
         const reason = (e && e.details && e.details.reason) || (e && e.reason) || 'crashed'
         const now = Date.now()
+        while (recent.length && now - recent[0] >= WINDOW_MS) recent.shift()
         const delay = recoveryDelay(recent, reason, now)
         report({ reason, recovering: delay != null })
         if (delay == null) return
         recent.push(now)
-        clearTimeout(webview._recoverTimer)
-        webview._recoverTimer = setTimeout(() => { try { reload() } catch {} }, delay)
+        webview._recoverTimer = setTimeout(() => {
+            webview._recoverTimer = null
+            if (!webview.isConnected) return
+            try { reload() } catch {}
+        }, delay)
+    })
+}
+
+// Keep initial network retries separate from renderer crash recovery.
+function watchInitialLoad(webview, messenger) {
+    let timer = null
+    let attempts = 0
+    function cancel() {
+        clearTimeout(timer)
+        timer = null
+    }
+
+    // Chromium emits dom-ready and did-finish-load even for its own error
+    // page. Only a new main navigation, a commit or a crash replaces the retry.
+    webview.addEventListener('did-start-navigation', e => {
+        if (e.isMainFrame && !e.isInPlace) cancel()
+    })
+    webview.addEventListener('did-navigate', cancel)
+    webview.addEventListener('render-process-gone', cancel)
+    webview.addEventListener('did-fail-load', e => {
+        if (e.errorCode === -3 || e.isMainFrame === false) return
+        if (webview._hasLoadedOnce) {
+            console.warn('[webview] main-frame load failure after initial load, leaving tab intact:', messenger.name, e.errorCode)
+            return
+        }
+        cancel()
+        const delay = Math.min(BASE_DELAY_MS * Math.pow(2, attempts++), 30000)
+        timer = setTimeout(() => {
+            timer = null
+            if (!webview.isConnected) return
+            // A failed navigation reports its own did-fail-load event.
+            try { Promise.resolve(webview.loadURL(messenger.url)).catch(() => {}) } catch {}
+        }, delay)
+    })
+    webview.addEventListener('did-finish-load', () => {
+        attempts = 0
+        webview._hasLoadedOnce = true
     })
 }
 
@@ -46,4 +96,4 @@ function isTabGone(webview) {
     try { return typeof webview.isCrashed === 'function' && webview.isCrashed() } catch { return false }
 }
 
-module.exports = { recoveryDelay, watchTab, isTabGone, MAX_RECOVERIES }
+module.exports = { recoveryDelay, watchTab, watchInitialLoad, isTabGone, MAX_RECOVERIES }

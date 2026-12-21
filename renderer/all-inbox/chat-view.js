@@ -5,11 +5,12 @@ const { TOPIC_ERRORS } = require('./tg-topic-edit')
 // and hands typed text back; the tab behind it does the real work.
 
 const { renderMessage, paintVoice, patchReactions } = require('./message-view')
+const { samePayload, syncMessageNodes, readingMark } = require('./message-list')
 const { createMediaPlayer } = require('./media-player')
 const { createRoundPlayer } = require('./round-player')
 const { sharedDrafts } = require('./drafts')
 const { firstUnreadId } = require('./first-unread')
-const { notifiedRow } = require('./notice')
+const { notifiedRow, quoteRow } = require('./notice')
 const { createComposer } = require('./composer')
 const { contactPhoto } = require('./contact-photo')
 const { readBackground, createBackgroundMenu, CHANGED, BG_KEY } = require('./chat-backgrounds')
@@ -156,10 +157,22 @@ function createChatView({ onReloadTab = null, onNewest = () => {}, onReachEnd = 
     let shownOnce = false // the field has shown for this chat (it takes the cursor then)
     let chatIsSaved = false // «Избранное»: nobody else to delete a message for
     // a failure says what happened and what to do; a red edge for a moment said nothing (3.8.3 check)
-    const said = (p, text) => Promise.resolve(p).then((ok) => { if (ok === false) flash(text); else if (ok === 'files-sent') flash('Файлы отправлены, а текст не ушёл — он остался в поле, нажмите «Отправить» ещё раз'); return ok }, () => { flash(text); return false })
+    async function said(p, text) {
+        const owner = openingFor
+        const ok = await Promise.resolve(p).catch(() => false)
+        if (openingFor === owner && !root.hidden) {
+            if (ok === false) flash(text)
+            else if (ok === 'unsure') flash('Мессенджер не подтвердил отправку. Проверьте чат перед повторной отправкой.')
+            else if (ok === 'files-sent') flash('Файлы отправлены. Проверьте, дошёл ли текст. Копия осталась в поле ввода.')
+        }
+        return ok
+    }
     const sendSaying = (...a) => said(onSend(...a), 'Не отправилось. Текст остался в поле — попробуйте ещё раз или откройте чат в мессенджере')
     const editSaying = onEdit ? (...a) => said(onEdit(...a), 'Не удалось изменить сообщение') : onEdit
-    const composer = createComposer({ root, onSend: sendSaying, onEdit: editSaying, onPickFiles, onDescribeFiles, onPasteImage, onDraft: (text) => drafts.keep(chatId, text), chatKey: () => chatId, onDraftFor: (id, text) => drafts.keep(id, text) })
+    const composer = createComposer({ root, onSend: sendSaying, onEdit: editSaying, onPickFiles, onDescribeFiles, onPasteImage,
+        onDraft: text => drafts.keep(chatId, text), chatKey: () => chatId, draftFor: id => drafts.take(id),
+        sessionOf: drafts.sessionOf,
+        onDraftFor: (id, text) => drafts.keep(id, text) })
     composer.setVisible(false)
     // the «down» button and the toast stand above the field, however tall it grows (styles-all-inbox.css)
     new ResizeObserver(() => root.style.setProperty('--aic-compose-h', `${composer.el.offsetHeight}px`)).observe(composer.el)
@@ -168,11 +181,19 @@ function createChatView({ onReloadTab = null, onNewest = () => {}, onReachEnd = 
         onVideoError: () => flash('Не удалось воспроизвести видео. Попробуйте «Открыть в мессенджере» в меню сообщения.')
     })
     // voice messages play here; every drawn bubble of a message shows the player's state again
+    let playingId = ''
     const player = createMediaPlayer({
         load: onMedia,
         toUrl: dataToBlobUrl,
         revoke: (url) => URL.revokeObjectURL(url),
-        onChange: (state) => { for (const box of list.querySelectorAll('.aic-voice[data-play]')) paintVoice(box, state) }
+        onChange: state => {
+            for (const id of new Set([playingId, state.id])) {
+                if (!id) continue
+                const box = list.querySelector(`.aic-voice[data-play="${CSS.escape(id)}"]`)
+                if (box) paintVoice(box, state)
+            }
+            playingId = state.id
+        }
     })
     // a round video message plays in its circle in the chat; a voice message and it do not sound at once
     // the sharp first frame of a round video once played stands for it from then on (MAX's preview is blurred)
@@ -209,11 +230,11 @@ function createChatView({ onReloadTab = null, onNewest = () => {}, onReachEnd = 
         // a round video played once is played again from what was taken, not asked of the messenger anew
         const got = (inCircle && roundData.get(key)) || await Promise.resolve(onMedia(m.id, m.videoId)).catch(() => null)
         holder.classList.remove('is-loading')
+        if (mine !== videoToken || root.hidden) return
         if (inCircle && got && got.data) { roundData.delete(key); roundData.set(key, got); for (const k of roundData.keys()) { if (roundData.size <= 4) break; roundData.delete(k) } }
         // the chat may have been drawn anew while the video came: the circle of the message now
         const fresh = inCircle ? round.holderIn(list, m.id) : null
         if (fresh) fresh.classList.remove('is-loading')
-        if (mine !== videoToken || root.hidden) return
         if (got && got.gone) { flash(got.gone === 'phone' ? 'WhatsApp просит файл с телефона: откройте WhatsApp на телефоне и нажмите на видео там' : 'WhatsApp уже не хранит это видео, его не открыть и в самом WhatsApp'); return }
         // a round video stays in the chat: the person is not sent to the web page for it (Oleg, 3.15.1)
         if (!got && inCircle) { flash('Видеосообщение не загрузилось, нажмите на него ещё раз'); return }
@@ -231,6 +252,8 @@ function createChatView({ onReloadTab = null, onNewest = () => {}, onReachEnd = 
         if ((e.ctrlKey || e.metaKey) && e.code === 'KeyF') { e.preventDefault(); e.stopPropagation(); search.open() }
     })
     let lastRows = []
+    let bubbles = new Map()
+    let bubbleMode = ''
 
     const bgButton = q('.aic-bg')
     const bgText = key => tGet('v380.allInbox.' + key)
@@ -296,47 +319,88 @@ function createChatView({ onReloadTab = null, onNewest = () => {}, onReachEnd = 
     // only the person's own scrolling unsticks it: pictures growing above move the view too, and must not
     let touchedAt = 0
     let pendingNotice = null
-    const touched = () => { touchedAt = Date.now(); pendingNotice = null }
+    let pendingQuote = null
+    function cancelQuote() {
+        if (pendingQuote) clearTimeout(pendingQuote.timer)
+        pendingQuote = null
+    }
+    let inputTop = null
+    let restoredTop = null
+    let layoutWidth = 0
+    const touched = () => {
+        restoredTop = null
+        touchedAt = Date.now()
+        inputTop = scroll.scrollTop
+        pendingNotice = null
+        cancelQuote()
+    }
     for (const type of ['wheel', 'pointerdown', 'keydown', 'touchstart']) scroll.addEventListener(type, touched, { passive: true })
-    function topMessageMark() {
-        const top = scroll.getBoundingClientRect().top
-        for (const row of list.querySelectorAll('.aic-row[data-id]')) {
-            const box = row.getBoundingClientRect()
-            if (box.bottom > top + 1) return { id: row.dataset.id, offset: box.top - top }
-        }
-        return null
+    const messageRows = list.getElementsByClassName('aic-row')
+    const topMessageMark = () => readingMark(messageRows, scroll.getBoundingClientRect().top)
+    let reading = null
+    const rememberPosition = () => { reading = stick ? null : topMessageMark() }
+    // The browser can apply a wheel/scrollbar movement before delivering its
+    // scroll event. A resize or incoming message in that gap must not undo it.
+    function acceptPendingScroll() {
+        if (inputTop === null || inputTop === scroll.scrollTop || Date.now() - touchedAt >= USER_SCROLL_MS) return false
+        inputTop = null
+        stick = atBottom()
+        rememberPosition()
+        return true
     }
     function restoreMessageMark(mark) {
-        const row = [...list.querySelectorAll('.aic-row[data-id]')].find((r) => r.dataset.id === mark.id)
-        if (!row) return
-        const shift = row.getBoundingClientRect().top - scroll.getBoundingClientRect().top - mark.offset
-        if (Math.abs(shift) >= 1) scroll.scrollTop += shift
+        const row = bubbles.get(mark.id)?.node
+        if (!row) return false
+        const box = row.getBoundingClientRect()
+        const offset = mark.offset + box.height > 1 ? mark.offset : 0
+        const shift = box.top - scroll.getBoundingClientRect().top - offset
+        if (Math.abs(shift) >= 1) {
+            scroll.scrollTop += shift
+            restoredTop = scroll.scrollTop
+        }
+        return true
     }
     // the round «down» button of Telegram: shows while reading above, counts what arrived meanwhile
     const down = q('.aic-down')
     const downN = q('.aic-down-n')
     let unseen = 0
-    function refreshDown() {
-        const away = !stick && !atBottom()
-        down.hidden = !away
+    function refreshDown(bottom = atBottom()) {
+        const away = !stick && !bottom
+        if (down.hidden !== !away) down.hidden = !away
         if (!away) unseen = 0
-        downN.hidden = !unseen
-        downN.textContent = unseen > 99 ? '99+' : String(unseen)
+        if (downN.hidden !== !unseen) downN.hidden = !unseen
+        const label = unseen > 99 ? '99+' : String(unseen)
+        if (downN.textContent !== label) downN.textContent = label
     }
     // A site may post its notification before the message appears in history.
     // Keep the ordinary reading position when there is no unique match.
     function revealNotice(notice) {
-        if (notice) pendingNotice = { notice, until: Date.now() + 5000 }
+        if (notice) { cancelQuote(); pendingNotice = { notice, until: Date.now() + 5000 } }
         if (!pendingNotice || Date.now() > pendingNotice.until) { pendingNotice = null; return false }
-        const row = notifiedRow(lastRows, pendingNotice.notice)
+        return revealRow(notifiedRow(lastRows, pendingNotice.notice))
+    }
+    function onQuote(message) {
+        cancelQuote()
+        pendingNotice = null
+        if (revealRow(quoteRow(lastRows, message))) return
+        // Ask for one earlier page only. A late reply must not take over a different conversation or manual scrolling.
+        pendingQuote = { message, timer: setTimeout(() => {
+            pendingQuote = null
+            flash('Сообщение не найдено в загруженной истории')
+        }, 5000) }
+        onOlder()
+    }
+    function revealRow(row) {
         if (!row) return false
         const node = [...list.querySelectorAll('.aic-row[data-id]')].find(el => el.dataset.id === row.id)
         if (!node) return false
+        cancelQuote()
         pendingNotice = null
         const box = node.getBoundingClientRect()
         stick = false
         scroll.scrollTop += box.top - scroll.getBoundingClientRect().top - Math.max(12, (scroll.clientHeight - box.height) / 2)
         stick = atBottom()
+        rememberPosition()
         refreshDown()
         const bubble = node.querySelector('.aic-bubble') || node
         bubble.animate?.([{ boxShadow: '0 0 0 3px var(--accent, #8276ed)' }, { boxShadow: '0 0 0 3px transparent' }],
@@ -345,13 +409,30 @@ function createChatView({ onReloadTab = null, onNewest = () => {}, onReachEnd = 
     }
     // «down» goes to the newest message: the page behind is told to bring its own newest first (it had dropped them while earlier
     // ones were loaded above, and the conversation stopped at some past day — Oleg, 2026-11-22)
-    down.addEventListener('click', () => { stick = true; unseen = 0; try { onNewest() } catch { /* the page may be gone */ } scroll.scrollTo({ top: scroll.scrollHeight, behavior: 'smooth' }); refreshDown() })
-    scroll.addEventListener('scroll', () => {
-        if (Date.now() - touchedAt < USER_SCROLL_MS) stick = atBottom()
-        else if (stick) scroll.scrollTop = scroll.scrollHeight
-        if (scroll.scrollTop < TOP_LOAD_PX) onOlder()
+    down.addEventListener('click', () => {
+        stick = true
+        reading = null
+        inputTop = null
+        touchedAt = unseen = 0
+        try { onNewest() } catch { /* the page may be gone */ }
+        scroll.scrollTo({ top: scroll.scrollHeight, behavior: 'smooth' })
         refreshDown()
-        if (atBottom()) onReachEnd()
+    })
+    scroll.addEventListener('scroll', () => {
+        if (root.hidden) return
+        // A programmatic correction queues its own scroll event. On a fast
+        // resize, layout may already have wrapped a second time when it runs.
+        // Preserve the original mark until the new size is measured.
+        if (inputTop === null && reading && !search.isOpen() &&
+            (restoredTop === scroll.scrollTop || (layoutWidth && layoutWidth !== scroll.clientWidth))) return
+        restoredTop = null
+        inputTop = null
+        const bottom = atBottom()
+        if (Date.now() - touchedAt < USER_SCROLL_MS || search.isOpen()) stick = bottom
+        rememberPosition()
+        refreshDown(bottom)
+        if (scroll.scrollTop < TOP_LOAD_PX) onOlder()
+        if (bottom) onReachEnd()
     }, { passive: true })
     let seenIds = new Set()
     let byId = new Map()
@@ -722,22 +803,34 @@ function createChatView({ onReloadTab = null, onNewest = () => {}, onReachEnd = 
     document.addEventListener('mousedown', (e) => { if (!menu.hidden && !menu.contains(e.target)) closeMenu() })
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenu() })
     scroll.addEventListener('scroll', closeMenu, { passive: true })
-    const keepBottom = new ResizeObserver(() => { if (stick) scroll.scrollTop = scroll.scrollHeight })
-    keepBottom.observe(list)
-    keepBottom.observe(scroll)
+    // Text wrapping, the composer and late media can all change the layout
+    // without an update from the messenger. Correct the position before paint.
+    const keepPosition = new ResizeObserver(() => {
+        if (root.hidden || !scroll.clientHeight) return
+        layoutWidth = scroll.clientWidth
+        if (acceptPendingScroll()) return
+        if (stick) scroll.scrollTop = scroll.scrollHeight
+        else if (reading) restoreMessageMark(reading)
+    })
+    keepPosition.observe(list)
+    keepPosition.observe(scroll)
 
     // a photo opens on the whole window, with every photo of the chat to go through
     function zoom(m, src, picture = '') { lightbox.open(galleryOf(lastRows), src, q('.aic-title').textContent, picture) }
     function closeZoom() { lightbox.hide() }
+    let openingMotion = null
 
     return {
         revealNotice,
         updatePhoto(chat) {
-            if (!root.hidden && chat.id === chatId && !chat.icon) contactPhoto(q('.aic-ava'), chat.avatar, initials(chat.title))
+            if (!root.hidden && chat.id === openingFor.chat?.id && !chat.icon) contactPhoto(q('.aic-ava'), chat.avatar, initials(chat.title))
         },
-        show(chat, service = '') {
+        show(chat, service = '', thread = 0) {
+            const switching = !root.hidden && openingFor.chat?.id !== chat.id
             root.hidden = false
             openingFor = { chat, service }
+            closeMenu()
+            toast.hidden = true
             toggleBackgrounds(false)
             syncBackground()
             // the split's own layer (zone placeholders, handles) lies over the page above everything; while our
@@ -746,22 +839,31 @@ function createChatView({ onReloadTab = null, onNewest = () => {}, onReachEnd = 
             document.dispatchEvent(new CustomEvent('close-all-popups'))
             lastSig = null
             stick = true
+            reading = null
+            restoredTop = null
+            layoutWidth = 0
+            inputTop = null
+            touchedAt = 0
             player.reset()
             round.stop()
             videoToken++
             floatingDay.reset()
             search.reset()
+            cancelQuote()
             lastRows = []
+            bubbles.clear()
             seenIds = new Set()
             unseen = 0
             unreadAtOpen = Math.max(0, Number(chat.unread) || 0)
             pendingNotice = chat.notice ? { notice: chat.notice, until: Date.now() + 5000 } : null
             startId = ''
             list.replaceChildren(openingMark(chat, service))
-            // the window comes in softly each time a chat is opened
-            root.classList.remove('is-opening')
-            void root.offsetWidth
-            root.classList.add('is-opening')
+            // The first open already fades the whole panel in. For subsequent
+            // switches fade just the content without forcing synchronous layout.
+            openingMotion?.cancel()
+            if (switching && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+                openingMotion = scroll.animate([{ opacity: .65 }, { opacity: 1 }], { duration: 160, easing: 'ease-out' })
+            }
             q('.aic-title').textContent = chat.title
             q('.aic-sub').textContent = chat.messengerName
             const ava = q('.aic-ava')
@@ -770,13 +872,13 @@ function createChatView({ onReloadTab = null, onNewest = () => {}, onReachEnd = 
             if (chat.icon === 'saved') ava.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4.2L5 21V4a1 1 0 0 1 1-1z"/></svg>'
             else contactPhoto(ava, chat.avatar, initials(chat.title))
             if (chat.messengerIcon) { const mark = el('img', 'ai-service'); mark.src = chat.messengerIcon; mark.alt = ''; ava.append(mark) }
-            chatId = chat.id
+            chatId = thread ? chat.id + '::topic:' + thread : chat.id
             chatIsSaved = chat.icon === 'saved'
             // the photos of the previous chat do not stay over this one
             closeZoom()
             // a question about a message of the previous chat must not stay to act on this one
             askBox.hidden = true
-            composer.reset(drafts.take(chat.id))
+            composer.reset(drafts.take(chatId))
             composer.setVisible(false)
             // the card of the previous chat must not stay over this one
             closeInfo()
@@ -791,6 +893,7 @@ function createChatView({ onReloadTab = null, onNewest = () => {}, onReachEnd = 
         setSubtitle(text) {
             if (!text) return
             const sub = q('.aic-sub')
+            if (sub.textContent === text) return
             sub.textContent = text
             sub.classList.toggle('is-typing', /печата|набира|записыва|typing|recording/i.test(text))
             // «в сети» in the accent, like Telegram
@@ -798,23 +901,29 @@ function createChatView({ onReloadTab = null, onNewest = () => {}, onReachEnd = 
         },
         update(rows, sig) {
             if (sig === lastSig) return
+            acceptPendingScroll()
             const nearBottom = stick || atBottom() || !lastSig
             const fromBottom = scroll.scrollHeight - scroll.scrollTop
             // the message at the top of the view and how far under the top edge it stands: the place is kept by this message, not by
             // the distance to the bottom — pictures and previews that settle above change that distance (Oleg, 2026-11-22: jumps)
-            const held = nearBottom ? null : topMessageMark()
+            const held = nearBottom ? null : reading || topMessageMark()
+            const reset = lastSig === null
             lastSig = sig
             lastRows = rows
-            const frag = document.createDocumentFragment()
-            if (!rows.length) frag.append(el('div', 'aic-loading', 'Сообщений пока нет'))
+            const nodes = []
+            if (!rows.length) nodes.push(el('div', 'aic-loading', 'Сообщений пока нет'))
             // a group chat (names of authors) gets avatars next to the groups, like Telegram; private chats do not
             const isGroup = isGroupChat(rows)
             const playable = canPlay()
-            const ctx = { isGroup, onLink, onZoom: zoom, onOpenInTab, onReply: canReply() ? (m) => composer.replyTo(m) : null,
+            const ctx = { isGroup, onLink, onZoom: zoom, onOpenInTab, onQuote, onReply: canReply() ? (m) => composer.replyTo(m) : null,
                 onVoice: playable ? onVoice : null, onSeek: (m, part) => player.seek(m.id, part), onVideo: playable ? onVideo : null, playerState: player.state,
                 onFile: onFile && canFile() ? saveFile : null,
                 onVote: onVote && canVote() ? vote : null, isVoting: (id) => voting.has(id),
                 onTranscribe: onTranscribe && canTranscribe() ? onTranscribe : null, transcripts }
+            const mode = [isGroup, playable, !!ctx.onReply, !!ctx.onFile, !!ctx.onVote, !!ctx.onTranscribe].join('|')
+            const previous = !reset && mode === bubbleMode ? bubbles : null
+            bubbleMode = mode
+            bubbles = new Map()
             byId = new Map()
             dayOf = new Map()
             let dayLabel = ''
@@ -829,41 +938,48 @@ function createChatView({ onReloadTab = null, onNewest = () => {}, onReachEnd = 
             let lastSeenAt = -1
             rows.forEach((r, i) => { if (r.id && seenIds.has(r.id)) lastSeenAt = i })
             rows.forEach((r, i) => {
-                if (r.type === 'day') { dayLabel = r.label; const day = el('div', 'aic-day'); day.append(el('span', '', r.label)); frag.append(day); return }
+                if (r.type === 'day') { dayLabel = r.label; const day = el('div', 'aic-day'); day.append(el('span', '', r.label)); nodes.push(day); return }
                 // an event in the chat: a small note in the middle, like Telegram's service messages
-                if (r.type === 'note') { const note = el('div', r.topic ? 'aic-note is-topic' : 'aic-note'); note.append(el('span', '', r.text)); frag.append(note); return }
-                const node = renderMessage(withFrame(r), ctx)
+                if (r.type === 'note') { const note = el('div', r.topic ? 'aic-note is-topic' : 'aic-note'); note.append(el('span', '', r.text)); nodes.push(note); return }
+                const message = withFrame(r)
+                const prior = r.id && !ids.has(r.id) && previous?.get(r.id)
+                const node = prior && samePayload(prior.message, message) ? prior.node : renderMessage(message, ctx)
+                if (r.id) bubbles.set(r.id, { message, node })
                 if (startId && r.id === startId) {
                     startBar = el('div', 'aic-unread-bar')
                     startBar.append(el('span', '', 'Непрочитанные сообщения'))
-                    frag.append(startBar)
+                    nodes.push(startBar)
                 }
                 ids.add(r.id)
                 byId.set(r.id, r)
                 dayOf.set(r.id, dayLabel)
                 // what came in since the last look slides in softly, like in Telegram
                 if (!firstDraw && !seenIds.has(r.id) && lastSeenAt >= 0 && i > lastSeenAt) { node.classList.add('is-new'); arrived++ }
-                frag.append(node)
+                nodes.push(node)
             })
             seenIds = ids
             list.classList.toggle('is-group', isGroup)
-            list.replaceChildren(frag)
-            // the circle that plays goes on in the new drawing of its message (moved in the same task, it is not paused)
+            if (previous) syncMessageNodes(list, nodes)
+            else list.replaceChildren(...nodes)
+            // Reattach a playing video only if its message changed.
             round.reattach(list)
             search.refresh()
             if (!nearBottom && arrived) unseen += arrived
             if (pendingNotice && revealNotice()) return
+            if (pendingQuote && revealRow(quoteRow(lastRows, pendingQuote.message))) return
             if (openAtUnread && startBar) {
                 // the first unread message near the top of the window; the «down» button counts what is below
                 stick = false
                 unseen = unreadAtOpen
                 scroll.scrollTop = Math.max(0, startBar.getBoundingClientRect().top - scroll.getBoundingClientRect().top + scroll.scrollTop - 12)
+                rememberPosition()
                 refreshDown()
                 return
             }
             // stay at the bottom for new messages; keep the place when earlier ones load above
-            scroll.scrollTop = nearBottom ? scroll.scrollHeight : scroll.scrollHeight - fromBottom
-            if (held) restoreMessageMark(held)
+            if (nearBottom) scroll.scrollTop = scroll.scrollHeight
+            else if (!held || !restoreMessageMark(held)) scroll.scrollTop = scroll.scrollHeight - fromBottom
+            rememberPosition()
             refreshDown()
         },
         // the tab shows another chat: nothing of it is drawn and nothing can be sent until the right one is open
@@ -910,8 +1026,31 @@ function createChatView({ onReloadTab = null, onNewest = () => {}, onReachEnd = 
         // words and pictures put into the message field (a note sent on from the notes window)
         prefill: (p) => composer.prefill(p && p.text, p && p.files),
         // a pressed reaction: only that message's reactions change, at once
-        showReactions(id, items) { return patchReactions(list, id, items) },
-        hide() { player.reset(); round.stop(); videoToken++; closeZoom(); closeMenu(); closeInfo(); askBox.hidden = true; toggleBackgrounds(false); root.hidden = true; document.body.classList.remove('all-inbox-chat-open') },
+        showReactions(id, items) { bubbles.delete(id); return patchReactions(list, id, items) },
+        hide() {
+            cancelQuote()
+            player.reset()
+            round.stop()
+            videoToken++
+            closeZoom()
+            closeMenu()
+            closeInfo()
+            askBox.hidden = true
+            toggleBackgrounds(false)
+            root.hidden = true
+            document.body.classList.remove('all-inbox-chat-open')
+            openingMotion?.cancel()
+            floatingDay.reset()
+            search.reset()
+            lastRows = []
+            byId.clear()
+            dayOf.clear()
+            bubbles.clear()
+            seenIds.clear()
+            roundFrames.clear()
+            reading = pendingNotice = null
+            list.replaceChildren()
+        },
         setTopics,
         isShown: () => !root.hidden,
         // the person really sees the newest messages: our window on screen, Centrio in focus, the conversation at its end

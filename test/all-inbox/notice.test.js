@@ -27,6 +27,20 @@ test('WhatsApp notification metadata is scoped to the site, bounded and forwarde
     assert.equal(whatsappPeer('prefix_123@lid'), '')
 })
 
+test('a muted site wakes the inbox without forwarding notification content or generating a fallback loop', async t => {
+    const { createWebviewNotifyApi } = require('../../renderer/webview-notify')
+    global.document = new EventTarget()
+    t.after(() => { delete global.document })
+    const updates = []
+    global.document.addEventListener('inbox-message', e => updates.push(e.detail))
+    const api = createWebviewNotifyApi({
+        state: { lastSiteNotifyAt: {} }, store: { get: () => ({}) }, isMessengerMuted: () => true
+    })
+    await api.sendPushNotificationFromSite({ id: 'm1' }, { title: 'Test', body: 'Private' })
+    await api.sendPushNotificationFromSite({ id: 'm1' }, { tag: 'unread-fallback' })
+    assert.deepEqual(updates, [{ messengerId: 'm1' }])
+})
+
 test('a WhatsApp tag reaches both the bell and the popup, without being treated as an id on other sites', async t => {
     const { createWebviewNotifyApi } = require('../../renderer/webview-notify')
     const old = global.window
@@ -60,6 +74,40 @@ test('WhatsApp routes the serialized message to the exact chat in this account, 
     assert.equal(pick({ title: 'Анна' }), null)
     assert.equal(pick({ title: '\u2067Команда\u2069' }), team)
     assert.equal(pick({ title: '+1 (001) 001-00-00' }), first)
+})
+
+test('WhatsApp matches a confirmed second identifier without guessing by display name', () => {
+    const me = { ...work, key: '123@lid', aliases: ['99999@c.us'] }
+    const other = { ...work, key: '456@lid' }
+    const pick = (extra, chats = [me, other]) => notifiedChat(chats, 'whatsapp', { ...notice, ...extra })
+    assert.equal(pick({ peer: '99999@s.whatsapp.net' }), me)
+    assert.equal(pick({ peer: me.key, messageId: 'false_99999@c.us_ABC' }), me)
+    assert.equal(pick({ peer: other.key, messageId: 'false_99999@c.us_ABC' }), null)
+    assert.equal(pick({ peer: '99999@c.us' }, [me, { ...other, aliases: me.aliases }]), null)
+    assert.equal(pick({ title: '+99 999' }), me)
+    assert.equal(pick({ peer: '99999@c.us' }, [{ ...me, key: '123@g.us' }]), null)
+})
+
+test('WhatsApp uses only the chat key of structured notices', () => {
+    const data = { key: { remoteJid: { user: '123', server: 'lid' }, _serialized: 'false_123@lid_T' }, private: 'drop' }
+    const result = vm.runInNewContext(waNoticeSource('data'), { self: { location: { hostname: 'web.whatsapp.com' } }, data })
+    assert.deepEqual({ ...result }, { peer: '123@lid', messageId: 'false_123@lid_T' })
+})
+
+test('replies can target my photo, an album member or a WhatsApp stanza, never an ambiguous or later message', () => {
+    const { quoteRow } = require('../../renderer/all-inbox/notice')
+    const photo = { id: '1+2', type: 'msg', out: true, album: [{ mid: '1' }, { mid: '2' }] }
+    const chat = { id: 'false_777@lid_ABC', type: 'msg' }
+    const reply = { id: '3', type: 'msg' }
+    const rows = [photo, chat, reply, { id: '4', type: 'msg' }]
+    const find = replyId => quoteRow(rows, { ...reply, replyId })
+    assert.equal(find('2'), photo)
+    assert.equal(find('ABC'), chat)
+    assert.equal(find('4'), null)
+    assert.equal(find('BC'), null)
+    assert.equal(find(''), null)
+    rows.unshift({ id: 'true_777@lid_ABC', type: 'msg' })
+    assert.equal(find('ABC'), null)
 })
 
 test('notification choice is per account and leaves already detached tabs alone', () => {

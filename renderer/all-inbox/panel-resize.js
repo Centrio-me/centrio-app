@@ -1,4 +1,5 @@
 'use strict'
+const { resizeFrame } = require('../resize-frame')
 
 // Keep the pre-4.0 width for the standalone list. A split has its own preferred
 // width. Temporary constraints from resizing a window never overwrite either.
@@ -63,10 +64,13 @@ function makeEdge(parent, label, name, change, reversed = () => false) {
         document.body.classList.add('ai-resizing')
         edge.classList.add('is-dragging')
         let moved = false
+        const drag = resizeFrame(next => {
+            if (next !== value()) change(next, false)
+        })
         const move = (ev) => {
             if (ev.pointerId !== e.pointerId || (!moved && ev.clientX === e.clientX)) return
             moved = true
-            change(start + (ev.clientX - e.clientX) * direction, false)
+            drag.queue(start + (ev.clientX - e.clientX) * direction)
         }
         const up = (ev) => {
             if (ev.pointerId != null && ev.pointerId !== e.pointerId) return
@@ -75,6 +79,7 @@ function makeEdge(parent, label, name, change, reversed = () => false) {
             edge.removeEventListener('pointercancel', up)
             edge.removeEventListener('lostpointercapture', up)
             window.removeEventListener('blur', up)
+            drag.flush()
             document.body.classList.remove('ai-resizing')
             edge.classList.remove('is-dragging')
             if (moved) change(value(), true)
@@ -96,9 +101,9 @@ function makeEdge(parent, label, name, change, reversed = () => false) {
 }
 
 function describe(edge, value, min, max) {
-    edge.setAttribute('aria-valuenow', String(value))
-    edge.setAttribute('aria-valuemin', String(min))
-    edge.setAttribute('aria-valuemax', String(max))
+    for (const [key, n] of [['aria-valuenow', value], ['aria-valuemin', min], ['aria-valuemax', max]]) {
+        if (edge.getAttribute(key) !== String(n)) edge.setAttribute(key, String(n))
+    }
 }
 
 function attachPanelResize({ panel, contentOf }) {
@@ -141,11 +146,11 @@ function attachPanelResize({ panel, contentOf }) {
         return size
     }
     const sizeObserver = new ResizeObserver(apply)
-    sizeObserver.observe(panel)
+    // The panel is an output of apply(). Only the host constrains its size.
     const modeObserver = new MutationObserver(apply)
     modeObserver.observe(root, { attributes: true, attributeFilter: ['data-studio'] })
     if (rail) modeObserver.observe(rail, { attributes: true, attributeFilter: ['data-position'] })
-    window.addEventListener('resize', apply)
+    window.addEventListener('resize', () => { if (!pane) apply() })
     const chatObserver = new MutationObserver(apply)
     function setSplitHost(host) {
         chatObserver.disconnect()

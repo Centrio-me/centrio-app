@@ -127,10 +127,14 @@ function __mxAsk(opcode, payload, ms) {
     st.seq = st.seq >= 65000 ? 60000 : st.seq + 1;
     var seq = st.seq;
     return new Promise(function (resolve) {
-        var done = false;
-        st.wait[seq] = function (f) { if (done) return; done = true; resolve(f.bad ? null : (f.payload && f.payload.error ? { error: String(f.payload.error) } : f.payload || {})); };
-        setTimeout(function () { if (done) return; done = true; delete st.wait[seq]; resolve(null); }, ms || 8000);
-        try { ws.send(__mxBuild(seq, opcode, payload)); } catch (e) { done = true; delete st.wait[seq]; resolve(null); }
+        function finish(f) {
+            clearTimeout(timer);
+            if (st.wait[seq] === finish) delete st.wait[seq];
+            resolve(!f || f.bad ? null : (f.payload && f.payload.error ? { error: String(f.payload.error) } : f.payload || {}));
+        }
+        st.wait[seq] = finish;
+        var timer = setTimeout(finish, ms || 8000);
+        try { ws.send(__mxBuild(seq, opcode, payload)); } catch (e) { finish(null); }
     });
 }
 `

@@ -1,6 +1,6 @@
 const { isChatWidgetMessenger, getMessengerIcon } = require('./constants')
 const { createPageMenu } = require('./page-menu')
-const { watchTab, isTabGone } = require('./tab-recovery')
+const { watchTab, watchInitialLoad, isTabGone } = require('./tab-recovery')
 const { getFocusedMessengerId } = require('./focused-messenger')
 const { createTelegramVpnHint, readTelegramVpnHint } = require('./telegram-vpn-hint')
 
@@ -1224,7 +1224,9 @@ function createWebviewTabsApi({
 
         webview.addEventListener('dom-ready', () => {
             applyInitialZoom()
-
+            if (webview.isConnected) document.dispatchEvent(new CustomEvent('inbox-guest-ready', {
+                detail: { messengerId: messenger.id }
+            }))
         })
 
         webview.addEventListener('did-finish-load', applyInitialZoom)
@@ -1467,29 +1469,7 @@ function createWebviewTabsApi({
         watchFocusOnce()
         vpnHint.watch(webview, messenger)
 
-        webview.addEventListener('did-fail-load', (e) => {
-            if (e.errorCode === -3) return // ERR_ABORTED — normal cancelled navigation
-            if (e.isMainFrame === false) return // sub-frame/sub-resource failure — not the tab itself
-            if (webview._hasLoadedOnce) {
-                // Tab already loaded successfully at least once — don't
-                // silently blow away whatever the user is doing in it.
-                console.warn(`[webview] main-frame load failure after initial load for "${messenger.name}" (errorCode=${e.errorCode}) — not auto-reloading, use manual reload if the tab is actually stuck`)
-                return
-            }
-
-            const attempts = (webview._reloadAttempts || 0) + 1
-            webview._reloadAttempts = attempts
-            const delay = Math.min(1000 * Math.pow(2, attempts - 1), 30000)
-            clearTimeout(webview._reloadTimer)
-            webview._reloadTimer = setTimeout(() => {
-                try { Promise.resolve(webview.loadURL(messenger.url)).catch(() => {}) /* a failed load shows its own error page; nothing to throw */ } catch {}
-            }, delay)
-        })
-
-        webview.addEventListener('did-finish-load', () => {
-            webview._reloadAttempts = 0
-            webview._hasLoadedOnce = true
-        })
+        watchInitialLoad(webview, messenger)
 
         watchWebview(webview, messenger)
         attachFindListener(webview)

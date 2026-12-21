@@ -10,9 +10,10 @@ const LINE_BREAK_SETTLE_MS = 20
  * @param {string} text
  * @param {(ms: number) => Promise<void>} wait
  */
-async function typeLines(w, text, wait) {
+async function typeLines(w, text, wait, active = () => true) {
     const lines = String(text || '').split(/\r?\n/)
     for (let i = 0; i < lines.length; i += 1) {
+        if (!active()) return
         if (lines[i]) w.insertText(lines[i])
         if (i < lines.length - 1) {
             w.sendInputEvent({ type: 'keyDown', keyCode: 'Return', modifiers: ['shift'] })

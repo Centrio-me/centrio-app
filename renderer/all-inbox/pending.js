@@ -56,6 +56,9 @@ function withPending(rows, pending, now) {
         if (match) { used.add(match.id); settled.add(p.id) }
     }
     pending.settle(settled)
+    // A later poll can contain the very same echo while the next identical
+    // message is still travelling. Each echo can settle only one send.
+    for (const p of pending.list()) for (const id of used) p.known.add(String(id))
     const tail = pending.list().map((p) => ({
         type: 'msg',
         id: p.id,

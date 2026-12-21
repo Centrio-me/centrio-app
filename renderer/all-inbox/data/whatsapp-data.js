@@ -120,6 +120,7 @@ function whatsappData({ IMAGE_HELPER }) {
             duration: kind === 'voice' || kind === 'video' ? dur(m.duration) : '',
             wave: kind === 'voice' ? __waWave(m.waveform) : [],
             reply: __waQuote(quoted),
+            replyId: __waQuoteId(m),
             replyTitle: quoted ? (quoted.id && quoted.id.fromMe ? 'Вы' : __waName(C, quoted.author || quoted.from)) : '',
             forwarded: m.isForwarded ? 'пересланное' : '',
             round: type === 'ptv',
@@ -232,14 +233,15 @@ function whatsappData({ IMAGE_HELPER }) {
         return Promise.resolve(OD.createFromData(file, f.mime)).then(function (opaque) {
             var prep = prepRaw(opaque, media ? {} : { asDocument: true });
             return Promise.resolve(prep.waitForPrep()).then(function () {
+                handedOff = true;
                 return prep.sendToChat({ chat: chat, options: i === 0 && caption ? { caption: caption } : {} });
             });
         });
     }
-    var chain = Promise.resolve(), sent = 0;
-    files.forEach(function (f, i) { chain = chain.then(function () { return one(f, i); }).then(function () { sent++; }); });
-    // nothing went: Centrio may try the tab's way; some went: not sent again (they would come twice)
-    return chain.then(function () { return true; }, function () { return sent ? 'unsure' : 'failed'; });
+    var chain = Promise.resolve(), handedOff = false;
+    files.forEach(function (f, i) { chain = chain.then(function () { return one(f, i); }); });
+    // After handoff even the first rejected promise can mean a lost acknowledgement.
+    return chain.then(function () { return true; }, function () { return handedOff ? 'unsure' : 'failed'; });
 })()`
     }
 

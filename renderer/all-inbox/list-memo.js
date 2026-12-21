@@ -4,22 +4,38 @@
 // session; after that only «@key» comes, and our side fills it from what it already has. A key we do not have (an
 // answer lost on the way) is reported, and the caller starts a new session so everything comes again.
 
-/** wraps a list page script: each data: avatar crosses once per session and per picture */
+// Keep the full current list even on large accounts. A shorter snapshot alone
+// must not evict photos: MAX can briefly return just the visible rows.
+// Also embedded into the page script, so keep this function self-contained.
+function trimAvatars(cache, before, rows) {
+    const limit = Math.max(1024, rows.length)
+    if (cache.size <= limit || cache.size <= before) return
+    const active = new Set(rows.map(row => String(row?.key)))
+    for (const key of cache.keys()) {
+        if (!active.has(key)) cache.delete(key)
+        if (cache.size <= limit) break
+    }
+}
+
+/** wraps a list page script: each data: avatar crosses once while cached */
 function withListMemo(listScript, session) {
     return `(function () {
         var s = ${JSON.stringify(String(session))};
-        var memo = window.__ciListSent && window.__ciListSent.s === s ? window.__ciListSent : (window.__ciListSent = { s: s, k: Object.create(null) });
+        var memo = window.__ciListSent && window.__ciListSent.s === s ? window.__ciListSent : (window.__ciListSent = { s: s, k: new Map() });
         var list = ${listScript};
         function compact(rows) {
             if (!Array.isArray(rows)) return rows;
-            return rows.map(function(c) {
+            var before = memo.k.size;
+            var result = rows.map(function(c) {
                 var v = c && c.avatar;
-                if (typeof v !== 'string' || v.indexOf('data:') !== 0) return c;
+                if (typeof v !== 'string' || !(v.startsWith('data:') || v.startsWith('https:'))) return c;
                 var key = String(c.key);
-                if (memo.k[key] === v) return Object.assign({},c,{avatar:'@'+key});
-                memo.k[key] = v;
+                if (v.startsWith('data:') && memo.k.get(key) === v) return Object.assign({},c,{avatar:'@'+key});
+                memo.k.set(key, v);
                 return c;
             });
+            (${trimAvatars.toString()})(memo.k, before, rows);
+            return result;
         }
         return list && typeof list.then === 'function' ? list.then(compact) : compact(list);
     })()`
@@ -33,6 +49,7 @@ function withListMemo(listScript, session) {
 function resolveListAvatars(chats, cache) {
     if (!Array.isArray(chats)) return { chats, missing: false }
     let missing = false
+    const before = cache.size
     const out = chats.map((c) => {
         const v = c && c.avatar
         // a row read while its picture was still loading (MAX draws its list anew on every scroll, and its pictures come
@@ -50,6 +67,7 @@ function resolveListAvatars(chats, cache) {
         if (v.startsWith('data:') || v.startsWith('https:')) cache.set(String(c.key), v)
         return c
     })
+    trimAvatars(cache, before, chats)
     return { chats: out, missing }
 }
 

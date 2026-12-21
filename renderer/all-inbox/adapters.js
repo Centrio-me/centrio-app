@@ -317,6 +317,8 @@ function __mxUnread(row, text) {
 const max = {
     id: 'max',
     match: (url) => /^https:\/\/web\.max\.ru\//.test(url),
+    STOP_SWEEP: `(function () { if (typeof window.__ciMaxWalking === 'function') window.__ciMaxWalking(); })()`,
+    STOP_LOCATE: `(function () { window.__ciMaxLocate = null; })()`,
     // MAX draws only the chats on screen and keeps no list anywhere else: the rows are remembered as they are seen,
     // and while the tab is not on screen its list is walked through now and then (scrolled down a screen at a time, then
     // back to where it was), so every chat gets on the list. New messages lift a chat to the top, where it is seen at once.
@@ -373,10 +375,19 @@ const max = {
         function listBox() { var cell = document.querySelector('.scrollListContent > div.item button.cell'); return cell && cell.closest('.scrollListScrollable'); }
         function walk() {
             var box = listBox();
-            if (!box) return;
-            window.__ciMaxWalking = true;
+            if (!box || !box.clientHeight) return;
             var start = box.scrollTop, steps = 0, waited = 0, height = box.scrollHeight, began = Date.now(), seenNow = {};
+            var last = start;
+            function stop() {
+                if (window.__ciMaxWalking !== stop) return;
+                window.__ciMaxWalking = false;
+                window.__ciMaxWalkedAt = Date.now();
+                if (box.scrollTop === last) box.scrollTop = start;
+            }
+            window.__ciMaxWalking = stop;
             (function step() {
+                if (window.__ciMaxWalking !== stop) return;
+                if (!box.clientHeight || box.scrollTop !== last || box.isConnected === false) return stop();
                 var rows = readCells();
                 remember(rows);
                 for (var r = 0; r < rows.length; r++) seenNow[rows[r].key] = 1;
@@ -387,14 +398,12 @@ const max = {
                 // the chats met on THIS walk are counted: counted from the whole kept list, a walk stopped at its first
                 // step once 200 chats were kept, and the unread marks below the first screen never changed again (3.8.3)
                 if (end || ++steps > ${MAX_WALK_STEPS} || Object.keys(seenNow).length >= ${MAX_ALL_CHATS}) {
-                    // a walk to the very end saw every chat there is: the ones it did not meet are gone (left, deleted)
-                    if (end) for (var k in cache) if (cache[k].at < began) delete cache[k];
-                    box.scrollTop = start;
-                    window.__ciMaxWalking = false;
-                    window.__ciMaxWalkedAt = Date.now();
-                    return;
+                    // A scan started partway down cannot tell whether chats above it were deleted.
+                    if (end && start === 0) for (var k in cache) if (cache[k].at < began) delete cache[k];
+                    return stop();
                 }
                 box.scrollTop += Math.max(200, box.clientHeight * 0.9);
+                last = box.scrollTop;
                 setTimeout(step, ${MAX_WALK_STEP_MS});
             })();
         }
@@ -402,6 +411,7 @@ const max = {
         // the others fell out of ours (Oleg, 2026-11-18). «Все» is chosen first, and the next read sees every chat — but only
         // while the person is not looking at MAX: a folder they chose themselves is not switched under their eyes (3.15.3)
         var folderAll = document.querySelector('.foldersViewport button.button');
+        if (${sweep ? 0 : 1} && typeof window.__ciMaxWalking === 'function') window.__ciMaxWalking();
         if (${sweep ? 1 : 0} && folderAll && !/button--active/.test(folderAll.className)) {
             folderAll.click();
             return snapshot();
@@ -411,8 +421,11 @@ const max = {
         return snapshot();
     })()`,
     locate: (key) => `(function () {${AVATAR_HELPER}${MAX_TITLE_HELPER}
+        if (typeof window.__ciMaxWalking === 'function') window.__ciMaxWalking();
+        var lookup = window.__ciMaxLocate = {};
         var key = ${JSON.stringify(String(key))};
         function find() {
+            if (window.__ciMaxLocate !== lookup) return null;
             var cells = document.querySelectorAll('.scrollListContent > div.item button.cell');
             for (var i = 0; i < cells.length; i++) { if (__ciMaxTitle(cells[i], __ciText).title === key) return cells[i]; }
             return null;
@@ -425,14 +438,14 @@ const max = {
             var a = document.createElement('a'); a.href = '/'; a.style.display = 'none';
             document.body.appendChild(a); a.click(); a.remove();
             var tries = 0;
-            (function wait() { if (listShown() || ++tries > 20) return then(); setTimeout(wait, 100); })();
+            (function wait() { if (window.__ciMaxLocate !== lookup || listShown() || ++tries > 20) return then(); setTimeout(wait, 100); })();
         }
         // MAX keeps only the visible part of its list on the page: scroll down to the chat when it is further away
         return new Promise(function (resolve) { toList(function () {
             var box = document.querySelector('.scrollListScrollable');
             var steps = 0;
             (function look() {
-                if (!listShown()) return resolve(null);
+                if (window.__ciMaxLocate !== lookup || !listShown()) return resolve(null);
                 if (find() || !box || steps > 40) return resolve(__ciCentre(find));
                 if (steps === 0) box.scrollTop = 0; else box.scrollTop += Math.max(200, box.clientHeight * 0.8);
                 steps++;

@@ -2158,7 +2158,7 @@ function applyTabZoom(level) {
         if (!messenger || state.sleepingTabs.has(id) || state.activeTabId === id) return false
         if (state.splitMode && (state.splitTabId === id || (state.splitZoneIds || []).includes(id))) return false
         const view = document.getElementById(`webview-${id}`)
-        if (!view) return false
+        if (!view || view.classList.contains('inbox-chat-host')) return false
         state.webviewWatchBound.delete(`webview-${id}`)
         view.remove()
         state.sleepingTabs.add(id)
@@ -4258,7 +4258,7 @@ function applyTabZoom(level) {
         window.__centrioAnnouncements.start()
     }
     const allInboxAccess = createAllInboxAccess({ store, tGet, hasEffectivePro, showUpgradeModal })
-    window.__centrioAllInbox = createAllInbox({ state, switchTab, tGet, ipcRenderer,
+    window.__centrioAllInbox = createAllInbox({ state, switchTab, wakeTab, tGet, ipcRenderer,
         canOpen: allInboxAccess.canOpen, openInSplit: splitApi.openInboxPane, store })
     if (window.__centrioAllInbox) allInboxAccess.attach(window.__centrioAllInbox)
     // Work hours (3.7.1): outside them team messengers / the person's work services stay quiet (renderer/webview-notify.js).

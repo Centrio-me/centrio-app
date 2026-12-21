@@ -49,6 +49,10 @@ function initApp({
 
         // ── Start usage tracker ───────────────────────────────────
         tracker.start()
+        require('electron').powerMonitor.on('resume', () => {
+            const current = getMainWindow()
+            if (current && !current.isDestroyed() && !current.webContents.isDestroyed()) current.webContents.send('system-resume')
+        })
         const win = getMainWindow()
         if (win && !win.isDestroyed()) {
             // the page itself cannot tell: with a messenger tab in focus, document.hasFocus() is false (3.8.3)

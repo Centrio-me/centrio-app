@@ -17,10 +17,11 @@ function whatsappPeer(value) {
 // Runs in WhatsApp's page or service worker. Never forward the whole options.data object.
 function whatsappNoticeData(data) {
     if (!data || typeof data !== 'object') return {}
-    const key = data.messageKey || data.messageId
-    const remote = data.chatId || data.remoteJid || key?.remote
-    const id = typeof remote === 'string' ? remote : remote?._serialized
-    const mid = key?._serialized || data.messageId
+    const key = data.messageKey || data.key || data.messageId
+    const remote = data.chatId || data.remoteJid || key?.remote || key?.remoteJid
+    const id = typeof remote === 'string' ? remote : remote?._serialized ||
+        (typeof remote?.user === 'string' && typeof remote.server === 'string' ? remote.user + '@' + remote.server : '')
+    const mid = key?._serialized || data.messageId || (typeof key === 'string' ? key : '')
     return {
         peer: typeof id === 'string' && /^[0-9-]{1,41}@[a-z.]{1,16}$/.test(id) ? id : '',
         messageId: typeof mid === 'string' && /^[a-zA-Z0-9_@.:-]{1,128}$/.test(mid) ? mid : ''

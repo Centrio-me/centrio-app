@@ -38,7 +38,7 @@ function pathsOf(fileList) {
  *   onPickFiles: () => Promise<object[]>, onDescribeFiles: (paths: string[]) => Promise<object[]>,
  *   onPasteImage: () => Promise<object|null> }} deps
  */
-function createComposer({ root, onSend, onEdit = null, onPickFiles, onDescribeFiles, onPasteImage, onDraft = () => {}, chatKey = () => '', onDraftFor = () => {} }) {
+function createComposer({ root, onSend, onEdit = null, onPickFiles, onDescribeFiles, onPasteImage, onDraft = () => {}, chatKey = () => '', draftFor = () => '', onDraftFor = () => {}, sessionOf = () => null }) {
     const form = el('form', 'aic-compose')
     form.autocomplete = 'off'
     form.innerHTML = `
@@ -65,9 +65,16 @@ function createComposer({ root, onSend, onEdit = null, onPickFiles, onDescribeFi
     root.append(drop)
 
     let files = []
-    let sending = false
-    // the chat the running send belongs to: a send still going in one chat does not lock the field of another
-    let sendingFor = null
+    const sending = new Map()
+    const isSending = id => sending.get(id) === sessionOf(id)
+    function finishSend(id, session) {
+        // A failed send from a previous login must neither restore its draft
+        // nor clear a new send that already started in the same chat.
+        if (sending.get(id) !== session) return false
+        sending.delete(id)
+        return sessionOf(id) === session
+    }
+    let generation = 0
     let blocked = false
     // the message being answered: shown above the field, sent as a reply
     let reply = null
@@ -205,44 +212,58 @@ function createComposer({ root, onSend, onEdit = null, onPickFiles, onDescribeFi
         input.focus()
     }
 
+    async function stageForChat(request) {
+        const owner = generation
+        const incoming = await request.catch(() => null)
+        if (owner === generation && !blocked && !root.hidden && incoming) stage(Array.isArray(incoming) ? incoming : [incoming])
+    }
+
     async function saveEdit() {
         const m = editing
         const text = input.value.trim()
         if (!text || text === String(m.marked || m.text || '').trim()) { endEdit(); return }
-        sending = true
+        const owner = chatKey()
+        const started = generation
+        const session = sessionOf(owner)
+        sending.set(owner, session)
         form.classList.add('is-sending')
         const ok = await onEdit(m, text).catch(() => false)
-        sending = false
+        if (!finishSend(owner, session) || chatKey() !== owner) return
         form.classList.remove('is-sending')
+        if (generation !== started || editing !== m) return
         if (ok && editing === m) endEdit()
         else if (!ok) { form.classList.add('is-failed'); setTimeout(() => form.classList.remove('is-failed'), 1600) }
         input.focus()
     }
 
     async function submit() {
-        if (editing && onEdit) { if (!sending) await saveEdit(); return }
+        const owner = chatKey()
+        if (blocked || isSending(owner)) return
+        if (editing && onEdit) { await saveEdit(); return }
         const text = input.value.trim()
-        if ((!text && !files.length) || (sending && sendingFor === chatKey()) || blocked) return
-        sending = true
-        sendingFor = chatKey()
+        if (!text && !files.length) return
+        const session = sessionOf(owner)
+        sending.set(owner, session)
         form.classList.add('is-sending')
         picker.toggle(false)
         // the field empties at once (the message already shows in the conversation with its clock);
         // if the messenger could not take it, everything comes back to the field
         const sent = { text: input.value, files, reply }
         // the send belongs to the chat it started in: the person may open another chat while it runs
-        const owner = chatKey()
         input.value = ''; files = []; renderTray(); autosize(); refreshSend(); showReply(null)
+        // The text typed after this point belongs to a new draft.
+        onDraft('')
         const answer = await onSend(text, sent.files, sent.reply, asFile && sent.files.some(isPicture)).catch(() => false)
         // the files went but the words did not: only the words come back (the files would go twice)
         const ok = answer === true
         const filesGone = answer === 'files-sent'
+        if (!finishSend(owner, session)) return
         const here = chatKey() === owner
-        if (sendingFor === owner) { sending = false; sendingFor = null }
         if (here) form.classList.remove('is-sending')
-        if (ok) onDraftFor(owner, here ? input.value : '')
-        else if (!here) onDraftFor(owner, sent.text)
-        else {
+        if (!ok && !here) {
+            const newer = draftFor(owner)
+            onDraftFor(owner, [sent.text, newer].filter(Boolean).join('\n'))
+        } else if (!ok) {
             // what was typed meanwhile is kept: the text that did not go comes back in front of it
             input.value = input.value.trim() ? `${sent.text}\n${input.value}` : sent.text
             files = [...(filesGone ? [] : sent.files), ...files]
@@ -317,7 +338,7 @@ function createComposer({ root, onSend, onEdit = null, onPickFiles, onDescribeFi
 
     // the text of a message being edited is not a draft of the chat
     input.addEventListener('input', () => { autosize(); refreshSend(); if (!editing) onDraft(input.value) })
-    q('.aic-attach').addEventListener('click', async () => stage(await onPickFiles()))
+    q('.aic-attach').addEventListener('click', () => stageForChat(onPickFiles()))
     emojiBtn.addEventListener('click', () => { emojiBtn.classList.toggle('is-on', picker.toggle()); input.focus() })
     document.addEventListener('mousedown', (e) => {
         if (picker.isOpen() && !picker.el.contains(e.target) && !emojiBtn.contains(e.target)) { picker.toggle(false); emojiBtn.classList.remove('is-on') }
@@ -327,12 +348,11 @@ function createComposer({ root, onSend, onEdit = null, onPickFiles, onDescribeFi
     input.addEventListener('paste', async (e) => {
         const dt = e.clipboardData
         const paths = pathsOf(dt && dt.files)
-        if (paths.length) { e.preventDefault(); stage(await onDescribeFiles(paths)); return }
+        if (paths.length) { e.preventDefault(); await stageForChat(onDescribeFiles(paths)); return }
         const hasImage = dt && [...dt.items].some((it) => it.kind === 'file' && it.type.startsWith('image/'))
         if (hasImage) {
             e.preventDefault()
-            const one = await onPasteImage()
-            if (one) stage([one])
+            await stageForChat(onPasteImage())
         }
     })
 
@@ -348,13 +368,16 @@ function createComposer({ root, onSend, onEdit = null, onPickFiles, onDescribeFi
         depth = 0
         drop.hidden = true
         if (blocked) return
-        stage(await onDescribeFiles(pathsOf(e.dataTransfer.files)))
+        await stageForChat(onDescribeFiles(pathsOf(e.dataTransfer.files)))
     })
 
     return {
         el: form,
         // a chat opened again comes back with what was typed and not sent there
         reset(draft = '') {
+            generation++
+            depth = 0
+            drop.hidden = true
             editing = null
             beforeEdit = ''
             replying.classList.remove('is-edit')
@@ -367,12 +390,13 @@ function createComposer({ root, onSend, onEdit = null, onPickFiles, onDescribeFi
             picker.toggle(false)
             emojiBtn.classList.remove('is-on')
             // another chat: its field is not «sending» because of the previous one
-            form.classList.remove('is-sending')
+            form.classList.toggle('is-sending', isSending(chatKey()))
+            form.classList.remove('is-failed')
         },
         // a note sent on from the notes window: its words and pictures are put in the field, to be looked at and sent (3.8.7)
         prefill(text, incoming) {
             const t = String(text || '').trim()
-            if (t) { input.value = input.value.trim() ? input.value.replace(/\s+$/, '') + '\n' + t : t; autosize() }
+            if (t) { input.value = input.value.trim() ? input.value.replace(/\s+$/, '') + '\n' + t : t; autosize(); onDraft(input.value) }
             if (Array.isArray(incoming) && incoming.length) stage(incoming)
             else { refreshSend(); input.focus() }
         },

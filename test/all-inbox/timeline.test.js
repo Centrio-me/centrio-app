@@ -146,3 +146,12 @@ test('a video inside a Telegram album is marked with its length and the number o
     const [bad] = msgs([{ id: '2', kind: 'photo', album: [{ ...album[0] }, { ...album[1], mid: '12);alert(1)' }], at: NOW }])
     assert.equal(bad.album[1].mid, '121')
 })
+
+test('the timeline keeps quote targets including the second photo of a grouped run', () => {
+    const { quoteRow } = require('../../renderer/all-inbox/notice')
+    const photos = ['1', '2'].map(id => ({ id, kind: 'photo', out: true, media: 'data:image/png;base64,BB', at: NOW }))
+    const rows = msgs([...photos, { id: '3', text: 'hi', reply: 'Фото', replyId: '2', at: NOW + 1000 }])
+    assert.equal(rows.length, 2)
+    assert.equal(rows[1].replyId, '2')
+    assert.equal(quoteRow(rows, rows[1]), rows[0])
+})

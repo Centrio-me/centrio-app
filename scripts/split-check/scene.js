@@ -149,6 +149,7 @@ async function waitFor(selector) {
     }
 }
 window.splitCheck = (async () => {
+    await require('./reading').checkReading(check)
     click('#splitBtn')
     click('[data-layout="2col"]')
     check(state.splitMode, 'split did not start')
@@ -162,7 +163,11 @@ window.splitCheck = (async () => {
 
     const r = byId('contentArea').getBoundingClientRect()
     byId('splitHandle').dispatchEvent(new MouseEvent('mousedown', { bubbles: true, buttons: 1, clientX: r.left + r.width * 0.5 }))
-    document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, buttons: 1, clientX: r.left + r.width * 0.6 }))
+    const startPct = state.splitLeftPct
+    for (let i = 1; i <= 100; i++) {
+        document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, buttons: 1, clientX: r.left + r.width * (0.5 + i / 1000) }))
+    }
+    check(state.splitLeftPct === startPct, 'synchronous layout during a burst of pointer events')
     document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
     check(Math.abs(document.querySelector('.split-tool').getBoundingClientRect().width - r.width * 0.4) < 6, 'drag')
     check(Math.abs(store.get('split.saved').splitLeftPct - 60) < 1, 'persist drag')
@@ -243,6 +248,16 @@ window.splitCheck = (async () => {
     s.switchSplitLayout('2x2')
     s.switchGridZone(3, toolId('passwords'))
     check(!state.splitZoneIds[2], 'empty grid slot')
+    const placeholder = document.querySelector('.split-zone-placeholder')
+    placeholder.focus()
+    const side = byId('splitGridSideHandle')
+    side.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, buttons: 1 }))
+    document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, buttons: 1, clientX: r.left + r.width * .55 }))
+    window.dispatchEvent(new window.Event('blur'))
+    check(Math.abs(state.gridSidePct - 55) < 1, 'last grid position lost on blur')
+    check(placeholder.isConnected && document.activeElement === placeholder, 'grid resize replaced the focused placeholder')
+    check(!side.classList.contains('dragging'), 'grid drag stuck on blur')
+    side.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
     s.saveCurrentAsPreset('Тест')
     const gap = s.getPresets().at(-1)
     s.exitSplitMode()

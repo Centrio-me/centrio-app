@@ -233,7 +233,8 @@ function HISTORY(peerId, threadId = 0) {
     var writeP = Promise.resolve(__M.appMessagesManager.canSendToPeer(peerId)).catch(function () { return true; });
     return Promise.all([peerP, histP, dialogP, writeP]).then(function (got) {
         var peer = got[0] || {}, h = got[1] || {}, dialog = got[2] || {}, canWrite = got[3] !== false;
-        var mids = (h.history || []).slice().sort(function (a, b) { return a - b; });
+        if (!Array.isArray(h.history)) return null;
+        var mids = Array.from(new Set(h.history)).sort(function (a, b) { return a - b; });
         c.done = !!(h.isEnd && (h.isEnd.top || h.isEnd.both)) || mids.length < c.limit && h.count !== undefined && mids.length >= h.count;
         var known = {};
         (h.messages || []).forEach(function (m) { if (m && m.mid) known[m.mid] = m; });
@@ -381,6 +382,7 @@ function HISTORY(peerId, threadId = 0) {
                 group: group ? 'u' + fromId + '_' + groupN : '',
                 forwarded: fwd,
                 reply: replied ? String(replied.line || '').slice(0, 140) : '',
+                replyId: replied && !m.reply_to.reply_to_peer_id ? String(rid) : '',
                 replyTitle: replied ? String(replied.title || '').slice(0, 80) : '',
                 text: text,
                 marked: __marked(text, m.entities),
@@ -397,7 +399,15 @@ function HISTORY(peerId, threadId = 0) {
                 time: __clock(m.date || 0)
             });
         } catch (e) { __st.skipped = (__st.skipped || 0) + 1; } }
+        // The last visible row can represent several messages in an album.
+        // Never use a later dialog snapshot as the upper bound of a receipt.
+        var readTarget = 0;
+        out.forEach(function (item) {
+            readTarget = Math.max(readTarget, Number(item.id.replace(/^s/, '')) || 0);
+            if (item.album) item.album.forEach(function (part) { readTarget = Math.max(readTarget, Number(part.mid) || 0); });
+        });
         return {
+            readTarget: readTarget || null,
             title: peerId === me ? 'Избранное' : (__st.names[peerId] || (isUser ? [peer.first_name, peer.last_name].filter(Boolean).join(' ') : peer.title) || ''),
             subtitle: subtitleOf(peer, broadcast),
             forum: forum,
@@ -515,9 +525,11 @@ function SEND_FILES(peerId, files, caption, asFile, replyTo, threadId = 0) {
             });
         });
     }
-    var chain = Promise.resolve(), sent = 0;
-    files.forEach(function (f, i) { chain = chain.then(function () { return one(f, i, !asDoc).then(function () { sent++; }); }); });
-    return chain.then(function () { stop(); return true; }, function () { stop(); return sent ? 'unsure' : 'failed'; });
+    var chain = Promise.resolve(), sent = 0, unconfirmed = false;
+    files.forEach(function (f, i) { chain = chain.then(function () {
+        return one(f, i, !asDoc).then(function (ok) { if (ok === null) unconfirmed = true; sent++; });
+    }); });
+    return chain.then(function () { stop(); return unconfirmed ? 'unsure' : true; }, function () { stop(); return sent ? 'unsure' : 'failed'; });
 })()`
 }
 
@@ -541,7 +553,7 @@ function TOPICS(peerId) {
 }
 
 /** The chat is read up to its newest message (what the page does when its chat is looked at). */
-function READ(peerId, threadId = 0) {
+function READ(peerId, threadId = 0, target = null) {
     const pid = Number(peerId) || 0
     const tid = Number(threadId) || 0
     return `(function () {
@@ -551,6 +563,8 @@ function READ(peerId, threadId = 0) {
     var dp = ${tid} ? M.dialogsStorage.getForumTopic(${pid}, ${tid}) : M.dialogsStorage.getDialogOnly(${pid});
     return Promise.resolve(dp).then(function (d) {
         if (!d || !(d.unread_count > 0) || !d.top_message) return false;
+        var shown = ${JSON.stringify(target)};
+        if (shown !== null && Number(d.top_message) !== shown) return false;
         var o = { peerId: ${pid}, maxId: d.top_message }; if (${tid}) o.threadId = ${tid};
         return Promise.resolve(M.appMessagesManager.readHistory(o)).then(function () { return true; });
     }).catch(function () { return false; });

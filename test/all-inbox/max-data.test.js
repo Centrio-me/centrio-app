@@ -28,7 +28,7 @@ function fakeMax({ chats, history = [], hidden = [], names = {}, path = '/77', r
                 ], marker: null }),
                 48: (p) => ({ chats: hidden.filter((c) => p.chatIds.includes(c.id)) }),
                 32: (p) => ({ contacts: p.contactIds.map((id) => ({ id, names: names[id] ? [{ name: names[id], type: 'ONEME' }] : id === OLEG ? [{ name: 'Олег Т', type: 'ONEME' }] : [{ firstName: 'Анна', type: 'ONEME' }, { name: 'Аня', type: 'CUSTOM' }] })) }),
-                49: () => ({ messages: history }),
+                49: () => typeof history === 'function' ? history() : { messages: history },
                 83: video,
                 64: () => ({ message: { id: 1 } }),
                 80: () => ({ url: 'https://up.oneme.ru/upload?photoIds=7' }),
@@ -47,7 +47,7 @@ function fakeMax({ chats, history = [], hidden = [], names = {}, path = '/77', r
     const window = { location: { pathname: path } }
     window.window = window
     const ctx = vm.createContext({ ...window, window, WebSocket, Event: class { constructor(t) { this.type = t } }, dispatchEvent: () => true, document: { createElement: () => ({}) },
-        TextEncoder, TextDecoder, BigInt, DataView, Uint8Array, ArrayBuffer, Promise, Date, Math, String, Number, Array, Object, JSON, setTimeout, fetch: async () => ({ ok: false }) })
+        TextEncoder, TextDecoder, BigInt, DataView, Uint8Array, ArrayBuffer, Promise, Date, Math, String, Number, Array, Object, JSON, setTimeout, clearTimeout, fetch: async () => ({ ok: false }) })
     window.dispatchEvent = () => true
     // the helpers in the page, then MAX's own first send on its socket (a ping), which lets our hook find it
     vm.runInContext(`${require('../../renderer/all-inbox/data/max-socket').MAX_SOCKET}; __mxSock(true);`, ctx)
@@ -67,10 +67,19 @@ function fakeMax({ chats, history = [], hidden = [], names = {}, path = '/77', r
 
 const msg = (id, extra = {}) => ({ id, sender: OLEG, time: 1765180800000 + Number(String(id).slice(-3)), text: 'm' + id, type: 'USER', ...extra })
 
+test('MAX releases the timeout after an answer instead of retaining each callback', async () => {
+    const f = fakeMax()
+    const live = new Set()
+    f.ctx.setTimeout = fn => { live.add(fn); return fn }
+    f.ctx.clearTimeout = fn => live.delete(fn)
+    await f.run('__mxAsk(50, {}, 8000)')
+    assert.equal(live.size, 0)
+})
+
 test('max data: a chat named in Centrio\'s list is found by its name and read by MAX\'s id', async () => {
     const f = fakeMax({ history: [
         msg(BIG, { sender: ME, text: 'жирный текст', elements: [{ type: 'STRONG', from: 0, length: 6 }], reactionInfo: { counters: [{ reaction: '👍', count: 2 }], yourReaction: '👍' } }),
-        msg(5, { link: { type: 'REPLY', message: { sender: ME, text: 'вопрос' } } }),
+        msg(5, { link: { type: 'REPLY', messageId: BIG, message: { sender: ME, text: 'вопрос' } } }),
         msg(6, { text: '', link: { type: 'FORWARD', message: { sender: 3003, text: 'переслано' } } }),
         msg(7, { status: 'REMOVED' }),
         msg(8, { text: '', attaches: [{ _type: 'FILE', name: 'a.pdf', size: 2048, fileId: 9 }] })
@@ -87,6 +96,7 @@ test('max data: a chat named in Centrio\'s list is found by its name and read by
     assert.deepEqual(byId[BIG].reactions, [{ e: '👍', n: '2', mine: true }])
     assert.equal(byId['5'].out, false)
     assert.equal(byId['5'].reply, 'вопрос')
+    assert.equal(byId['5'].replyId, BIG)
     assert.equal(byId['6'].text, 'переслано')
     assert.equal(byId['6'].forwarded, 'Аня')
     assert.equal(byId['8'].kind, 'file')
@@ -186,9 +196,20 @@ test('max data: edit, delete and reactions go by MAX\'s message id', async () =>
     assert.equal(await f.run(peer(mx.EDIT('404', 'x', []))), false)
 })
 
+test('MAX retains a good snapshot through malformed and transient empty responses and retries until confirmed', async () => {
+    const responses = [{ messages: [msg(9)] }, {}, { messages: [] }, { messages: [msg(10)] }]
+    const f = fakeMax({ history: () => responses.shift() })
+    const ids = async () => (await f.run(mx.data.HISTORY('Олег Т'))).messages.map(m => m.id)
+    assert.deepEqual(await ids(), ['9'])
+    f.push(128, { chatId: 77, message: msg(10) })
+    assert.deepEqual(await ids(), ['9'])
+    assert.deepEqual(await ids(), ['9'])
+    assert.deepEqual(await ids(), ['10'])
+})
+
 test('MAX forwarded videos keep separate playable attachments under the same message', async () => {
     const { buildTimeline, signature } = require('../../renderer/all-inbox/timeline')
-    const attaches = [31, 32].map(videoId => ({ _type: 'VIDEO', duration: 13, videoId }))
+    const attaches = [31, 32].map(videoId => ({ _type: 'VIDEO', duration: videoId === 31 ? 13000 : 13, videoId }))
     const link = { type: 'FORWARD', chatId: -500, message: { id: 8, attaches } }
     const f = fakeMax({ names: { [OLEG]: 'Тест' }, history: [msg(BIG, { link })],
         video: p => p.chatId === 77 ? { error: 'unavailable' } : { MP4_720: 'https://test.invalid/' + p.videoId } })
@@ -231,6 +252,32 @@ test('MAX skips an oversized stream and retries the same attachment at a smaller
     f.ctx.window.__ciPeerOverride = 'Тест'
     assert.equal((await f.run(mx.MEDIA(BIG))).mime, 'video/mp4')
     assert.deepEqual(urls, ['https://test.invalid/large', 'https://test.invalid/small'])
+})
+
+test('MAX resolves a forwarded video with the source id on the link and a missing thumbnail', async () => {
+    const link = { type: 'FORWARD', chatId: -500, messageId: 88, message: { attaches: [
+        { _type: 'VIDEO', videoId: 31, duration: 12000 }, { _type: 'VIDEO', videoId: 32, duration: 13000 }
+    ] } }
+    const f = fakeMax({ history: [msg(BIG, { link })], video: p => p.chatId === -500 && p.messageId === 88 && p.videoId === 32
+        ? { MP4_360: 'https://test.invalid/b' } : { error: 'unavailable' } })
+    const { messages } = await f.run(mx.data.HISTORY('Олег Т'))
+    f.ctx.window.__ciPeerOverride = 'Олег Т'
+    f.ctx.fetch = async url => ({ ok: url === 'https://test.invalid/b', blob: async () => new Blob(['0000ftypisom'], { type: 'video/mp4' }) })
+    f.ctx.FileReader = class { readAsDataURL(blob) { this.result = 'data:' + blob.type + ';base64,AAAA'; this.onload() } }
+    assert.equal((await f.run(mx.MEDIA(BIG, '32')))?.mime, 'video/mp4')
+    assert.deepEqual(messages[0].album.map(a => a.duration), ['0:12', '0:13'])
+    assert.equal(await f.run(mx.MEDIA(BIG, '31')), null)
+})
+
+test('MAX resolves the original chat on the attached message and passes a playable MIME type to the viewer', async () => {
+    const link = { type: 'FORWARD', message: { id: 501, chatId: -500, attaches: [{ _type: 'VIDEO', videoId: 31 }] } }
+    const f = fakeMax({ history: [msg(BIG, { link })], video: p => p.chatId === -500 && p.messageId === 501
+        ? { MP4_720: 'https://test.invalid/31' } : { error: 'unavailable' } })
+    await f.run(mx.data.HISTORY('Олег Т'))
+    f.ctx.window.__ciPeerOverride = 'Олег Т'
+    f.ctx.fetch = async () => ({ ok: true, blob: async () => new Blob(['0000ftypisom'], { type: 'video/mp4; codecs="avc1.42E01E"' }) })
+    f.ctx.FileReader = class { readAsDataURL(blob) { this.result = 'data:' + blob.type + ';base64,AAAA'; this.onload() } }
+    assert.equal((await f.run(mx.MEDIA(BIG)))?.data, 'data:video/mp4;base64,AAAA')
 })
 
 test('MAX keeps a video between two photos, and a single video stays a video', async () => {

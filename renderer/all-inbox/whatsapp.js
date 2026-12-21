@@ -225,6 +225,12 @@ function __waLine(m) {
     return m.caption || (t === 'interactive' || t === 'notification_template' || t === 'template' ? body.split('\\n')[0] : '');
 }
 // A quoted attachment can have a base64 thumbnail in body, even when its type is missing.
+function __waQuoteId(m) {
+    if (!m || !m.quotedMsg) return '';
+    var id = m.quotedMsg.id;
+    var key = id && (id._serialized || id.id) || m.quotedStanzaID || (typeof id === 'string' ? id : '');
+    return typeof key === 'string' && /^[a-zA-Z0-9_@.:-]{1,160}$/.test(key) ? key : '';
+}
 function __waQuote(m) {
     if (!m) return '';
     var caption = String(m.caption || '');
@@ -284,8 +290,17 @@ function whatsappList({ AVATAR_HELPER }) {
                 var ack = last && last.id && last.id.fromMe ? last.ack : -1;
                 var server = c.id.server || '';
                 var unread = __waUnread(c);
+                // A notification can use the phone number while the chat list uses the private LID (or vice versa).
+                var aliases = [];
+                if (!__waGroup(c) && (server === 'lid' || server === 'c.us')) {
+                    var contact = c.contact || {};
+                    var other = server === 'lid' ? contact.phoneNumber : contact.lid;
+                    var alt = typeof other === 'string' ? other : other && (other._serialized || (other.user + '@' + other.server));
+                    if (typeof alt === 'string' && (server === 'lid' ? /^[0-9]{1,20}@(c[.]us|s[.]whatsapp[.]net)$/ : /^[0-9]{1,20}@lid$/).test(alt)) aliases.push(alt);
+                }
                 out.push({
                     key: c.id._serialized,
+                    aliases: aliases,
                     title: title,
                     preview: line,
                     at: (c.t || 0) * 1000,
@@ -449,6 +464,7 @@ function whatsappChat({ AVATAR_HELPER, IMAGE_HELPER }) {
                     // the voice message's own wave, as WhatsApp keeps it (a level per step): it was a flat line (3.15.1, Oleg)
                     wave: kind === 'voice' && m ? __waWave(m.waveform) : [],
                     reply: __waQuote(quoted),
+                    replyId: __waQuoteId(m),
                     replyTitle: quoted ? (quoted.id && quoted.id.fromMe ? 'Вы' : __waName(C, quoted.author || quoted.from)) : '',
                     forwarded: m && m.isForwarded ? 'пересланное' : '',
                     // a video note (the round one) is drawn round

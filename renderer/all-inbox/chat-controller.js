@@ -80,8 +80,9 @@ const FILE_DATA = /^data:[\w.+/-]+(;[\w=.+-]+)*;base64,/
 
 // what a send answers when the files went but the words after them did not
 const FILES_SENT = 'files-sent'
+const UNSURE = 'unsure'
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
-const withTimeout = (p, ms) => Promise.race([p, wait(ms).then(() => null)])
+const { runInTab } = require('./tab-read')
 
 // «данные вместо экрана» (4.0): a messenger whose chat adapter has `data` is read and written by the chat's id; the tab
 // stays on its own chat. Its per-message scripts (reactions, delete, files…) are run for that chat: the page is told
@@ -124,12 +125,27 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
     let current = null // { chat, adapter }
     let timer = null
     let lastOlder = 0
-    let reading = null // the chat a read is running for: a read of the chat left behind must not hold up the new one
+    let reading = null
+    let openingTimer = null
     // what was just sent shows at once with a clock (pending.js); the rows of the last read are kept to redraw with it
     const pending = createPending()
     let lastRows = []
     // reactions shown the moment they are pressed, until the messenger's data says the same (quick-reactions.js)
     const pressed = new Map()
+    // Double clicks share only the in-flight transfer, never the media bytes
+    // from another chat, topic, login or guest instance.
+    const transfers = new Map()
+    function fetchMedia(w, key, script, timeout) {
+        const cur = current
+        const previous = transfers.get(key)
+        if (previous?.cur === cur && previous.w === w) return previous.promise
+        const job = { cur, w }
+        job.promise = runInTab(w, forPeer(cur, script), timeout)
+            .then(result => owns(w, cur) ? result : null)
+            .finally(() => { if (transfers.get(key) === job) transfers.delete(key) })
+        transfers.set(key, job)
+        return job.promise
+    }
     function redraw() {
         const rows = overlayReactions(withPending(lastRows, pending, Date.now()), pressed)
         view.update(rows, signature(rows))
@@ -148,9 +164,10 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
             if (!w || !cur) return
             try { w.reload() } catch {}
             // the page needs a while to come back: the chat is asked for again only after it, and «не открылся» waits too
-            cur.openedAt = Date.now() + RELOAD_GRACE_MS
-            cur.reopens = 0
-            cur.reopenedAt = cur.openedAt
+            const openedAt = Date.now() + RELOAD_GRACE_MS
+            current = { ...cur, openedAt, reopenedAt: openedAt, reopens: 0, confirmed: false, match: false,
+                readTarget: null, markTarget: null, images: new Map(), topicsAsked: false, hurrying: false }
+            view.setMismatch(true, '')
             view.setOpening()
         },
         onDismissPending: (id) => { pending.drop(id); redraw() },
@@ -191,7 +208,8 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         onMedia: async (id, videoId) => {
             const w = tab()
             if (!w || !current || typeof current.adapter.MEDIA !== 'function') return null
-            const got = await withTimeout(w.executeJavaScript(forPeer(current, current.adapter.MEDIA(String(id).split('+')[0], videoId))).catch(() => null), MEDIA_TIMEOUT_MS)
+            const got = await fetchMedia(w, JSON.stringify(['media', id, videoId]),
+                current.adapter.MEDIA(String(id).split('+')[0], videoId), MEDIA_TIMEOUT_MS)
             // a file the messenger no longer has: told as it is (the window says so), not as a failure to open in the tab
             if (got && got.gone) return { gone: String(got.gone) }
             // only a sound or a video, in the type the data itself declares
@@ -239,7 +257,7 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         onInfo: async () => {
             const w = tab()
             if (!w || !current || typeof current.adapter.INFO !== 'string') return null
-            return withTimeout(w.executeJavaScript(forPeer(current, current.adapter.INFO)).catch(() => null), READ_TIMEOUT_MS * 2)
+            return runInTab(w, forPeer(current, current.adapter.INFO), READ_TIMEOUT_MS * 2)
         },
         // a document of a message, taken from the tab by the messenger's own downloader (Telegram); other messengers
         // have no way yet and the card opens the tab as before
@@ -247,7 +265,7 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         onFile: async (id, m) => {
             const w = tab()
             if (!w || !current || typeof current.adapter.FILE !== 'function') return null
-            const got = await withTimeout(w.executeJavaScript(forPeer(current, current.adapter.FILE(String(id).split('+')[0]))).catch(() => null), MEDIA_TIMEOUT_MS)
+            const got = await runInTab(w, forPeer(current, current.adapter.FILE(String(id).split('+')[0])), MEDIA_TIMEOUT_MS)
             if (got && typeof got.data === 'string' && FILE_DATA.test(got.data)) return { data: got.data, name: String(got.name || '') }
             // one's own file sent from here: MAX gives nothing back for it until its page is loaded again (3.15.1, Oleg:
             // «свой отправленный PDF: "скачиваю" и ничего») — it is opened from this computer, where it was sent from
@@ -264,13 +282,13 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
             const fromStore = typeof current.adapter.FULL_PICTURE === 'function' && String(key).startsWith('wa:')
             const fromData = isData(current) && typeof current.adapter.data.FULL_PICTURE === 'function' && String(key).startsWith('tgd:')
             const code = fromData ? current.adapter.data.FULL_PICTURE(key) : fromStore ? current.adapter.FULL_PICTURE(String(key).slice(3)) : fullPicture(key)
-            const data = await withTimeout(w.executeJavaScript(forPeer(current, code)).catch(() => ''), fromStore ? STORE_PICTURE_TIMEOUT_MS : PICTURE_TIMEOUT_MS)
+            const data = await fetchMedia(w, 'picture:' + key, code, fromStore ? STORE_PICTURE_TIMEOUT_MS : PICTURE_TIMEOUT_MS)
             return typeof data === 'string' && data.startsWith('data:image/') ? data : ''
         }
     })
 
     // back to the window: the chat is read at once
-    onAttentionChange(() => { if (current && !isAway()) poll() })
+    onAttentionChange(() => { if (current && !isAway()) poll(true) })
 
     const newSession = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
 
@@ -281,7 +299,7 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         // The inbox stays mounted across that switch. Its own unmount handles removal.
         if (host.classList?.contains('split-has-inbox')) return
         const id = e && e.detail && e.detail.id
-        if (current && id && id !== current.chat.messengerId) close()
+        if (current && id && (current.independent || id !== current.chat.messengerId)) close()
     })
 
     function tab() {
@@ -289,24 +307,29 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
     }
 
     let lastPollAt = 0
-    // the messenger being typed into: Telegram and MAX take formatting from their own keys
-    let typingFor = ''
+    // Async work belongs to one open conversation, topic and webview instance.
+    const owns = (w, cur) => !!cur && current === cur && !!w && tab() === w
     async function poll(hurry) {
-        if (!current || reading === current) return
-        if (current.confirmed && (isHidden() || (hurry !== true && isAway() && Date.now() - lastPollAt < AWAY_POLL_MS))) return
+        if (!current || isHidden()) return
+        if (current.confirmed && hurry !== true && isAway() && Date.now() - lastPollAt < AWAY_POLL_MS) return
         lastPollAt = Date.now()
         // the person switched to a messenger themselves: our window steps aside. In a split the messenger is kept under
         // our window without being the active tab (all-inbox.js hostTab) — there a click on a messenger says it instead
-        if (!state.splitMode && state.activeTabId !== current.chat.messengerId) { close(); return }
+        if (!current.independent && !state.splitMode && state.activeTabId !== current.chat.messengerId) { close(); return }
         const w = tab()
         if (!w) return
         const cur = current
-        reading = cur
-        if (isData(cur)) { try { await pollData(w, cur) } finally { if (reading === cur) reading = null } return }
+        if (reading?.cur === cur && reading.w === w) {
+            if (hurry === true) reading.again = true
+            return
+        }
+        const job = { cur, w, again: false }
+        reading = job
         try {
-            const data = await withTimeout(w.executeJavaScript(cur.script).catch(() => null), READ_TIMEOUT_MS)
+            if (isData(cur)) { await pollData(w, cur, job); return }
+            const data = await runInTab(w, cur.script, READ_TIMEOUT_MS)
             // the person opened another chat while this was read: its answer belongs to the old one
-            if (current !== cur) return
+            if (reading !== job || !owns(w, cur)) return
             if (!cur.confirmed && Date.now() - cur.openedAt > STUCK_AFTER_MS) view.setStuck()
             if (!data || !Array.isArray(data.messages)) return
             // only the chat the person chose is shown and written to
@@ -322,7 +345,7 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
                     cur.reopens = (cur.reopens || 0) + 1
                     cur.reopenedAt = Date.now()
                     cur.misses = 0
-                    Promise.resolve(onReopen(cur.chat, cur.reopens)).catch(() => {})
+                    await Promise.resolve(onReopen(cur.chat, cur.reopens)).catch(() => {})
                 }
                 // meanwhile the conversation already shown stays (sending is checked against the tab anyway)
                 return
@@ -362,28 +385,42 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
             view.setSubtitle(sub)
             onSubtitle(current.chat, data.subtitle)
         } finally {
-            if (reading === cur) reading = null
+            if (reading === job) {
+                reading = null
+                if (job.again && owns(w, cur)) poll(true)
+            }
         }
     }
 
     // The chat read by its id (4.0): what the messenger's data holds is the whole truth — no title to check, no tab to bring
     // back, no window of the page to remember around
-    async function pollData(w, cur) {
-        const data = await withTimeout(w.executeJavaScript(cur.script).catch(() => null), DATA_READ_TIMEOUT_MS)
-        if (current !== cur) return
+    async function pollData(w, cur, job) {
+        const data = await runInTab(w, cur.script, DATA_READ_TIMEOUT_MS)
+        if (reading !== job || !owns(w, cur)) return
         // a chat the messenger's data does not know (MAX knows its chats by id, Centrio's list by name): read from the tab
         // as before — the tab is brought to it and read there
-        if (data && data.fallback === true && cur.adapter.legacy) {
+        if (data && data.fallback === true && cur.adapter.legacy && !cur.confirmed) {
             cur.adapter = cur.adapter.legacy
             cur.script = withImageMemo(cur.adapter.CHAT, newSession())
             cur.openedAt = Date.now()
-            Promise.resolve(onReopen(cur.chat, 1)).catch(() => {})
+            // Hold the read lock while locating a virtual row. Another search would scroll it away.
+            await Promise.resolve(onReopen(cur.chat, 1)).catch(() => {})
+            cur.reopenedAt = Date.now()
             return
         }
-        if (!data || !Array.isArray(data.messages)) {
+        if (!data || data.none || !Array.isArray(data.messages) || data.messages.some(m => !m || m.id == null || m.id === '')) {
             if (!cur.confirmed && Date.now() - cur.openedAt > DATA_STUCK_AFTER_MS) view.setStuck()
             return
         }
+        // A store being repopulated may briefly say “empty”. Wait for a second
+        // complete snapshot before clearing a conversation that had messages.
+        if (!data.messages.length && cur.history?.length) {
+            cur.readTarget = null
+            if (Date.now() < cur.recoverUntil || data.picturesLoading || data.atEnd === false || data.atStart === false) return
+            if (!cur.emptySeen) { cur.emptySeen = true; return }
+        }
+        cur.emptySeen = false
+        cur.recoverUntil = 0
         if (!cur.confirmed) { cur.confirmed = true; view.setMismatch(false, ''); if (typeof cur.onConfirmed === 'function') cur.onConfirmed() }
         // a picture whose answer was lost: a new session, so the next read brings every picture again
         if (missingImages(data.messages, cur.images)) cur.script = withImageMemo(cur.adapter.data.HISTORY(cur.chat.key, cur.thread), newSession())
@@ -427,7 +464,7 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         if (Date.now() - (cur.topicAt || 0) > TOPICS_EVERY_MS && !cur.topicsAsked) {
             cur.topicsAsked = true
             cur.topicAt = Date.now()
-            withTimeout(w.executeJavaScript(cur.adapter.data.TOPICS(cur.chat.key)).catch(() => null), READ_TIMEOUT_MS * 3).then((list) => {
+            runInTab(w, cur.adapter.data.TOPICS(cur.chat.key), READ_TIMEOUT_MS * 3).then((list) => {
                 cur.topicsAsked = false
                 if (current === cur && Array.isArray(list)) { cur.topics = list; view.setTopics(list, topicTitle(cur)) }
             })
@@ -442,14 +479,20 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
 
     // one topic (or, with no id, the whole group) is shown here, read by its id — the tab stays where it is
     function showThread(cur, id) {
-        cur.thread = Number(id) || 0
-        cur.history = []
-        cur.atStart = false
-        cur.script = withImageMemo(cur.adapter.data.HISTORY(cur.chat.key, cur.thread), newSession())
-        cur.topicAt = 0
+        const thread = Number(id) || 0
+        if (current !== cur || thread === cur.thread) return
+        // A topic has its own read in flight. Its predecessor can finish after the new topic.
+        current = {
+            chat: cur.chat, adapter: cur.adapter, service: cur.service, independent: cur.independent, thread, openedAt: Date.now(),
+            topics: cur.topics, topicRights: cur.topicRights, images: new Map(),
+            script: withImageMemo(cur.adapter.data.HISTORY(cur.chat.key, thread), newSession())
+        }
+        pending.clear()
+        pressed.clear()
         lastRows = []
-        view.setOpening()
-        if (cur.topics) view.setTopics(cur.topics, topicTitle(cur))
+        view.show({ ...cur.chat, notice: null, unread: 0 }, cur.service, thread)
+        view.setMismatch(true, '')
+        if (current.topics) view.setTopics(current.topics, topicTitle(current))
         poll()
     }
 
@@ -462,7 +505,7 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
     // a page that says it has not reached the newest message yet ('more') is sent down again, a few times
     function jumpToNewest(tries = 0) {
         const w = tab()
-        if (!w || !current || typeof current.adapter.BOTTOM !== 'string') return
+        if (!w || !current || isData(current) || typeof current.adapter.BOTTOM !== 'string') return
         const mine = current
         current.wentUp = false
         lastNewest = Date.now()
@@ -488,22 +531,24 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         // Electron can keep keyboard focus in the guest behind the conversation.
         // Native window attention still tells us when Centrio is in front.
         if (!w || !current || isAway() || !view.isReading()) return
-        const tracked = isData(current) && (current.service === 'whatsapp' || current.service === 'max')
+        const tracked = isData(current) && ['whatsapp', 'max', 'telegram'].includes(current.service)
         if (tracked ? !current.readTarget : !document.hasFocus()) return
+        if (current.marking?.view === w && current.marking.target === current.readTarget) return
         if (current.markTarget === current.readTarget && Date.now() - (current.lastMarked || 0) < MARK_READ_EVERY_MS) return
         const code = isData(current) ? current.adapter.data.READ(current.chat.key, current.thread, current.readTarget) : current.adapter.READ
         if (typeof code !== 'string') return
         current.lastMarked = Date.now()
         current.markTarget = current.readTarget
         const cur = current, target = cur.readTarget, id = cur.chat.messengerId
-        w.executeJavaScript(code).then(ok => {
+        const receipt = cur.marking = { view: w, target }
+        runInTab(w, code, DATA_READ_TIMEOUT_MS).then(ok => {
             if (!tracked || ok !== true || webviewOf(id) !== w) return
             if (current === cur && cur.readTarget === target) view.confirmRead()
             onRead(id)
-        }).catch(() => {})
+        }).catch(() => {}).finally(() => { if (cur.marking === receipt) cur.marking = null })
     }
 
-    const run = (w, code, ms = READ_TIMEOUT_MS) => withTimeout(w.executeJavaScript(forPeer(current, code)).catch(() => null), ms)
+    const run = (w, code, ms = READ_TIMEOUT_MS) => runInTab(w, forPeer(current, code), ms)
 
     function pressEnter(w) {
         w.sendInputEvent({ type: 'keyDown', keyCode: 'Return' })
@@ -520,48 +565,60 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
 
     // words into the field: Telegram takes a whole text at once; the others get their lines one by one (typing.js)
     async function typeBlock(w, text) {
-        if (typingFor === 'telegram') w.insertText(text)
-        else await typeLines(w, text, wait)
+        const cur = current
+        if (!owns(w, cur)) return
+        if (cur.service === 'telegram') w.insertText(text)
+        else await typeLines(w, text, wait, () => owns(w, cur))
     }
 
     async function typeAt(w, point, text) {
+        const cur = current
+        if (!owns(w, cur)) return false
         clickAt(w, point)
         await wait(FOCUS_SETTLE_MS)
+        if (!owns(w, cur)) return false
         selectAll(w)
         await wait(TYPE_SETTLE_MS)
-        const runs = KEYED_FORMATTING.has(typingFor) && text ? runsOf(text) : null
+        if (!owns(w, cur)) return false
+        const runs = KEYED_FORMATTING.has(cur.service) && text ? runsOf(text) : null
         if (runs && runs.some((r) => r.marks.length)) return typeRuns(w, runs)
         try {
             if (text) await typeBlock(w, text)
             else { w.sendInputEvent({ type: 'keyDown', keyCode: 'Backspace' }); w.sendInputEvent({ type: 'keyUp', keyCode: 'Backspace' }) }
         } catch { return false }
         await wait(TYPE_SETTLE_MS)
-        return true
+        return owns(w, cur)
     }
 
     // the field's text selected and the words pasted in its place; true when the field took them
     async function pasteAt(w, point, script) {
+        const cur = current
+        if (!owns(w, cur)) return false
         clickAt(w, point)
         await wait(FOCUS_SETTLE_MS)
+        if (!owns(w, cur)) return false
         selectAll(w)
         await wait(TYPE_SETTLE_MS)
+        if (!owns(w, cur)) return false
         const took = (await run(w, script)) === true
         if (took) await wait(TYPE_SETTLE_MS)
-        return took
+        return took && owns(w, cur)
     }
 
     // Telegram and MAX: bold, italic, underline and strikethrough typed with the messenger's own keys, run by run — the
     // mark is turned on before its words and off after them (both fields keep it for what is typed next)
     async function typeRuns(w, runs) {
+        const cur = current
         try {
             w.sendInputEvent({ type: 'keyDown', keyCode: 'Backspace' }); w.sendInputEvent({ type: 'keyUp', keyCode: 'Backspace' })
             await wait(TYPE_SETTLE_MS)
             const on = new Set()
             const press = (name) => { const [code, mods] = FORMAT_KEYS[name]; w.sendInputEvent({ type: 'keyDown', keyCode: code, modifiers: mods }); w.sendInputEvent({ type: 'keyUp', keyCode: code, modifiers: mods }) }
             // Telegram's field has no key for strikethrough: it turns «~~words~~» typed by hand into it (checked live)
-            const strikeByHand = typingFor === 'telegram'
-            const typeChars = async (chars) => { for (const ch of chars) { w.sendInputEvent({ type: 'char', keyCode: ch }); await wait(25) } }
+            const strikeByHand = cur.service === 'telegram'
+            const typeChars = async (chars) => { for (const ch of chars) { if (!owns(w, cur)) return; w.sendInputEvent({ type: 'char', keyCode: ch }); await wait(25) } }
             for (const run of runs) {
+                if (!owns(w, cur)) return false
                 for (const name of Object.keys(FORMAT_KEYS)) {
                     if (strikeByHand && name === 'strike') continue
                     if (on.has(name) !== run.marks.includes(name)) { press(name); if (on.has(name)) on.delete(name); else on.add(name) }
@@ -569,27 +626,30 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
                 await wait(FORMAT_SETTLE_MS)
                 const struck = strikeByHand && run.marks.includes('strike')
                 if (struck) await typeChars('~~')
+                if (!owns(w, cur)) return false
                 await typeBlock(w, run.text)
                 if (struck) await typeChars('~~')
                 await wait(FORMAT_SETTLE_MS)
             }
+            if (!owns(w, cur)) return false
             for (const name of [...on]) press(name)
         } catch { return false }
         await wait(TYPE_SETTLE_MS)
-        return true
+        return owns(w, cur)
     }
 
     async function sendText(w, text, cur = current, reply = null) {
         // checked right before typing: files may have taken seconds, and the person may have opened another chat since
-        if (!(await stillHere(w, cur))) return false
+        if (!(await stillHere(w, cur)) || !owns(w, cur)) return false
         // 4.0: the messenger's own sending, to the chat by its id — nothing is typed into the tab
         if (isData(cur)) {
             // Telegram takes our marks as its entities; WhatsApp's text already carries its own marks (send())
             // VK has no marks: its text goes without them
             const { text: plain, entities } = cur.service === 'telegram' || cur.service === 'max' ? entitiesOf(text) : cur.service === 'vk' ? { text: entitiesOf(text).text, entities: [] } : { text, entities: [] }
             const code = cur.adapter.data.SEND(cur.chat.key, plain, { replyTo: reply ? String(reply.id).split('+')[0] : '', entities, threadId: cur.thread || 0 })
-            const sent = await withTimeout(w.executeJavaScript(code).catch(() => false), DATA_SEND_TIMEOUT_MS)
+            const sent = await runInTab(w, code, DATA_SEND_TIMEOUT_MS)
             if (sent === true) return true
+            if (sent == null || sent === UNSURE) return UNSURE
             // only when the messenger's own sending is not there at all (an update renamed it) is the text typed into the
             // tab's field as before; a send that failed or took too long is not repeated (it may have gone)
             if (sent !== 'missing') return false
@@ -598,22 +658,24 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
             if (current !== cur || typeof cur.adapter.COMPOSER !== 'string' || !(await bringTabTo(w, cur))) return false
             if (reply && typeof cur.adapter.REPLY === 'function') { if (!(await run(w, cur.adapter.REPLY(String(reply.id).split('+')[0])))) return false; await wait(FOCUS_SETTLE_MS) }
         }
+        if (!owns(w, cur)) return false
         const point = await run(w, cur.adapter.COMPOSER)
-        if (!point || typeof point.x !== 'number') return false
+        if (!owns(w, cur) || !point || typeof point.x !== 'number') return false
         // words of several lines go in as one paste where the messenger takes it (MAX): its field sends on a typed line
         // break, so only the first line of a message went and the rest was lost (checked live 2026-12-08, as with edits in 3.15.1)
         const runs = /\n/.test(text) && typeof cur.adapter.PASTE_TEXT === 'function' ? runsOf(text) : null
         const pasted = !!runs && !runs.some((r) => r.marks.length) && await pasteAt(w, point, cur.adapter.PASTE_TEXT(runs.map((r) => r.text).join('')))
-        if (!pasted && !(await typeAt(w, point, text))) return false
+        if (!pasted && (!owns(w, cur) || !(await typeAt(w, point, text)))) return false
+        if (!owns(w, cur)) return false
         pressEnter(w)
         return true
     }
 
     // the window has stopped moving: the same place twice in a row
-    async function waitSettled(w, code, ms) {
+    async function waitSettled(w, code, ms, cur) {
         const until = Date.now() + ms
         let last = ''
-        while (Date.now() < until) {
+        while (owns(w, cur) && Date.now() < until) {
             const found = await run(w, code)
             const here = found ? JSON.stringify(found) : ''
             if (found && here === last) return found
@@ -635,9 +697,11 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         if (!(await ipcRenderer.invoke('all-inbox:drag-start', { guestId, point, paths }).catch(() => false))) return false
         let zone = null
         for (let i = 0; i < ZONE_TRIES && !zone; i++) {
+            if (!owns(w, cur)) return false
             zone = await run(w, cur.adapter.ZONE(asFile))
             if (!zone) await wait(ZONE_POLL_MS)
         }
+        if (!owns(w, cur)) return false
         const at = zone && typeof zone.x === 'number' ? zone : point
         return ipcRenderer.invoke('all-inbox:drag-finish', { guestId, point: at }).catch(() => false)
     }
@@ -645,19 +709,20 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
     // the files have gone already when the words follow: if the words do not go, the answer says so, and only the words come back to the
     // field (all of it coming back sent the files twice, and the person saw the text «vanish», Oleg 2026-11-22)
     async function textAfterFiles(w, text, cur) {
-        return (await sendText(w, text, cur)) ? true : FILES_SENT
+        return (await sendText(w, text, cur)) === true ? true : FILES_SENT
     }
 
     async function sendFiles(w, files, text, asFile = false, cur = current) {
         // WhatsApp «Файл»: sent as documents by WhatsApp itself (it has no drop zone for them); the upload takes a
         // while, and a short wait gave up while WhatsApp went on sending — pressed again, the file went twice
+        if (!owns(w, cur)) return false
         if (asFile && typeof cur.adapter.SEND_DOCUMENTS === 'function') {
             const data = await ipcRenderer.invoke('all-inbox:read-files', files.map((f) => f.path)).catch(() => [])
-            if (!data.length || !(await stillHere(w, cur))) return false
+            if (!data?.length || data.length !== files.length || !(await stillHere(w, cur)) || !owns(w, cur)) return false
             return await run(w, cur.adapter.SEND_DOCUMENTS(data, text), DOCUMENTS_TIMEOUT_MS) === true
         }
         const point = await run(w, cur.adapter.DROP)
-        if (!point || typeof point.x !== 'number') return false
+        if (!owns(w, cur) || !point || typeof point.x !== 'number') return false
         const paths = files.map((f) => f.path)
         const dropped = await dropInto(w, point, paths, asFile, cur)
         if (!dropped) return false
@@ -667,12 +732,13 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
             return text ? textAfterFiles(w, text, cur) : true
         }
         // Telegram: its «send» window, the text as the caption, its own send button; MAX: its message field holding the file
-        const popup = await waitSettled(w, cur.adapter.MEDIA_POPUP, POPUP_WAIT_MS)
+        if (!owns(w, cur)) return false
+        const popup = await waitSettled(w, cur.adapter.MEDIA_POPUP, POPUP_WAIT_MS, cur)
         if (!popup && cur.adapter.dropMaySendAtOnce) return text ? textAfterFiles(w, text, cur) : true
-        if (!popup || !popup.send || current !== cur) return false
+        if (!popup || !popup.send || !owns(w, cur)) return false
         // Enter in the caption sends; a click while the window still slides in would land on its backdrop and close it
         if (popup.caption) {
-            if (!(await typeAt(w, popup.caption, text))) return false
+            if (!(await typeAt(w, popup.caption, text)) || !owns(w, cur)) return false
             pressEnter(w)
         } else {
             clickAt(w, popup.send)
@@ -685,12 +751,15 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
     async function bringTabTo(w, cur) {
         const want = String(cur.chat.key)
         const TAB_PEER = cur.adapter.data.TAB_CHAT
-        if (String(await run(w, TAB_PEER)) === want) return true
+        if (!owns(w, cur) || typeof TAB_PEER !== 'string') return false
+        const active = await run(w, TAB_PEER)
+        if (!owns(w, cur)) return false
+        if (String(active) === want) return true
         await Promise.resolve(onReopen(cur.chat, 1)).catch(() => {})
         for (let i = 0; i < 8; i++) {
             await wait(TAB_BRING_MS / 4)
-            if (current !== cur) return false
-            if (String(await run(w, TAB_PEER)) === want) { await wait(TAB_BRING_MS / 4); return true }
+            if (!owns(w, cur)) return false
+            if (String(await run(w, TAB_PEER)) === want) { await wait(TAB_BRING_MS / 4); return owns(w, cur) }
         }
         return false
     }
@@ -714,21 +783,22 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
     // the chat in the tab is still the one in our window
     async function stillHere(w, cur = current) {
         // another chat opened in our window meanwhile: nothing of the old action may land in it
-        if (!cur || current !== cur) return false
+        if (!owns(w, cur)) return false
         if (isData(cur)) return true
         const data = await run(w, cur.adapter.CHAT)
-        if (current !== cur) return false
+        if (!owns(w, cur)) return false
         if (!data || !sameChat(cur.chat.title, data.title)) { view.setMismatch(true, data && data.title); return false }
         return true
     }
 
     // MAX: the message menu on a right click over the message
-    async function openMessageMenu(w, id) {
-        const point = await run(w, current.adapter.REPLY_POINT(id))
+    async function openMessageMenu(w, id, cur = current) {
+        const point = await run(w, cur.adapter.REPLY_POINT(id))
         if (!point || typeof point.x !== 'number') return false
+        if (!owns(w, cur)) return false
         contextAt(w, point)
         await wait(MENU_SETTLE_MS)
-        return true
+        return owns(w, cur)
     }
     function pressEscape(w) {
         w.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' })
@@ -738,7 +808,7 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
     // a tab left in the messenger's editing (a failed edit, or one begun in the tab itself) would take the next message in
     // place of the old one: the bar is closed first. true when it was open
     async function leaveEditing(w, cur) {
-        if (typeof cur.adapter.CANCEL_EDIT !== 'string') return false
+        if (!owns(w, cur) || typeof cur.adapter.CANCEL_EDIT !== 'string') return false
         return (await run(w, cur.adapter.CANCEL_EDIT)) === true
     }
 
@@ -746,41 +816,46 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         const w = tab()
         const cur = current
         if (!w || !cur || !m || !text) return false
-        typingFor = cur.service
         // Telegram edits through its own call: plain words and their marks as its entities; MAX types them with its keys
         let entities = []
         if (cur.service === 'telegram' || (cur.service === 'max' && isData(cur))) ({ text, entities } = entitiesOf(text))
         else if (!KEYED_FORMATTING.has(cur.service)) text = toMessenger(text, cur.service)
-        if (!(await stillHere(w, cur))) return false
+        if (!(await stillHere(w, cur)) || !owns(w, cur)) return false
         const id = String(m.id).split('+')[0]
         let ok = false
         if (typeof cur.adapter.EDIT === 'function') {
             ok = await run(w, cur.adapter.EDIT(id, text, entities)) === true
         } else if (cur.adapter.contextEdit) {
-            if (await openMessageMenu(w, id) && await run(w, cur.adapter.MENU_ITEM('Редактировать'))) {
+            if (await openMessageMenu(w, id, cur) && owns(w, cur) && await run(w, cur.adapter.MENU_ITEM('Редактировать'))) {
                 await wait(FOCUS_SETTLE_MS * 3)
+                if (!owns(w, cur)) return false
                 const point = await run(w, cur.adapter.COMPOSER)
                 // words of several lines go in as one paste where the messenger takes it: a typed line break saved MAX's
                 // edit after the first paragraph (Oleg, 3.15.1)
+                if (!owns(w, cur)) return false
                 const runs = runsOf(text)
                 const pasted = !!point && typeof point.x === 'number' && /\n/.test(text) && typeof cur.adapter.PASTE_TEXT === 'function'
                     && !runs.some((r) => r.marks.length) && await pasteAt(w, point, cur.adapter.PASTE_TEXT(runs.map((r) => r.text).join('')))
+                if (!owns(w, cur)) return false
                 ok = pasted || (!!point && typeof point.x === 'number' && await typeAt(w, point, text))
-                if (ok) pressEnter(w)
-            } else pressEscape(w)
+                if (ok && owns(w, cur)) pressEnter(w)
+            } else if (owns(w, cur)) pressEscape(w)
             // the field still in editing after a few looks means the messenger did not take the words (too long, an error):
             // the edit is cancelled, and it is said to have failed
             if (ok && typeof cur.adapter.EDITING === 'string') {
                 let still = true
                 for (let look = 0; look < EDIT_LOOKS && still; look += 1) {
                     await wait(EDIT_LOOK_MS)
+                    if (!owns(w, cur)) return false
                     still = (await run(w, cur.adapter.EDITING)) === true
                 }
                 if (still) { await leaveEditing(w, cur); ok = false }
             } else if (!ok) await leaveEditing(w, cur)
         }
-        await wait(AFTER_SEND_MS)
-        poll()
+        if (owns(w, cur)) {
+            await wait(AFTER_SEND_MS)
+            if (owns(w, cur)) poll(true)
+        }
         return ok
     }
 
@@ -788,20 +863,23 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         const w = tab()
         const cur = current
         if (!w || !cur || !m) return false
-        if (!(await stillHere(w, cur))) return false
+        if (!(await stillHere(w, cur)) || !owns(w, cur)) return false
         const id = String(m.id).split('+')[0]
         let ok = false
         if (typeof cur.adapter.DELETE === 'function') {
             ok = await run(w, cur.adapter.DELETE(id, forAll)) === true
         } else if (cur.adapter.DELETE_CONFIRM) {
-            if (await openMessageMenu(w, id) && await run(w, cur.adapter.MENU_ITEM('Удалить'))) {
+            if (await openMessageMenu(w, id, cur) && owns(w, cur) && await run(w, cur.adapter.MENU_ITEM('Удалить'))) {
                 await wait(MENU_SETTLE_MS)
+                if (!owns(w, cur)) return false
                 ok = await run(w, cur.adapter.DELETE_CONFIRM(forAll)) === true
-                if (!ok) pressEscape(w)
-            } else pressEscape(w)
+                if (!ok && owns(w, cur)) pressEscape(w)
+            } else if (owns(w, cur)) pressEscape(w)
         }
-        await wait(AFTER_SEND_MS)
-        poll()
+        if (owns(w, cur)) {
+            await wait(AFTER_SEND_MS)
+            if (owns(w, cur)) poll(true)
+        }
         return ok
     }
 
@@ -815,22 +893,26 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         pressed.set(m.id, { list, mine: (list.find((r) => r.mine) || {}).e || '', at: Date.now() })
         // on screen at once (the whole conversation takes a moment to draw); the full drawing follows without hurry
         if (!view.showReactions(m.id, list)) redraw()
-        else setTimeout(redraw, 0)
-        if (!(await stillHere(w, cur))) { pressed.delete(m.id); redraw(); return false }
+        else setTimeout(() => { if (owns(w, cur)) redraw() }, 0)
+        const ready = await stillHere(w, cur)
+        if (!owns(w, cur)) return false
+        if (!ready) { pressed.delete(m.id); redraw(); return false }
         const id = String(m.id).split('+')[0]
         let ok = false
         if (typeof cur.adapter.REACT === 'function') {
             ok = await run(w, cur.adapter.REACT(id, emoji)) === true
         } else if (cur.adapter.REACT_PICK) {
             const index = reactions.indexOf(emoji)
-            if (index >= 0 && await openMessageMenu(w, id)) {
+            if (index >= 0 && await openMessageMenu(w, id, cur) && owns(w, cur)) {
                 ok = await run(w, cur.adapter.REACT_PICK(index)) === true
-                if (!ok) pressEscape(w)
+                if (!ok && owns(w, cur)) pressEscape(w)
             }
         }
-        if (!ok) { pressed.delete(m.id); redraw() }
-        await wait(AFTER_SEND_MS)
-        poll()
+        if (!ok && owns(w, cur)) { pressed.delete(m.id); redraw() }
+        if (owns(w, cur)) {
+            await wait(AFTER_SEND_MS)
+            if (owns(w, cur)) poll(true)
+        }
         return ok
     }
 
@@ -840,23 +922,28 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         if (!w || !cur) return false
         // check again right before typing: the tab may have moved to another chat since the last read, and our window
         // to another chat while this was checked (the text then went to the new one, 3.8.3 check)
-        if (!(await stillHere(w, cur))) return false
+        if (!(await stillHere(w, cur)) || !owns(w, cur)) return false
         await leaveEditing(w, cur)
+        if (!owns(w, cur)) return false
         // the field's marks become the messenger's own (bold, italic…, text-format.js); the message waiting with its
         // clock shows as the messenger will show it
-        typingFor = cur.service
         const out = KEYED_FORMATTING.has(cur.service) ? text : toMessenger(text, cur.service)
         const knownIds = lastRows.filter((r) => r.type === 'msg' && r.out).map((r) => r.id)
         // matched by its plain words: the conversation shows WhatsApp's marks as formatting too (they doubled — the
         // message waited for a text with asterisks that never came, Oleg 2026-11-13)
         const pid = pending.add({ text: toMessenger(text, ''), files, knownIds })
         redraw()
-        const result = await deliver(w, out, files, reply, asFile, cur)
+        const result = await deliver(w, out, files, reply, asFile, cur).catch(() => UNSURE)
         const ok = result === true
-        if (!ok) pending.drop(pid)
-        await wait(AFTER_SEND_MS)
-        poll()
-        return result === FILES_SENT ? FILES_SENT : ok
+        if (!ok) {
+            pending.drop(pid)
+            if (owns(w, cur)) redraw()
+        }
+        if (owns(w, cur)) {
+            await wait(AFTER_SEND_MS)
+            if (owns(w, cur)) poll(true)
+        }
+        return result === FILES_SENT || result === UNSURE ? result : ok
     }
 
     async function deliver(w, text, files, reply, asFile = false, cur = current) {
@@ -867,12 +954,14 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
             // (and Telegram, MAX and VK by their own uploads): the tab's field is the way only when nothing went. A send whose
             // answer was lost or that went in part is not repeated through the tab — the files would come twice
             if (typeof cur.adapter.data.SEND_FILES === 'function') {
-                const data = await ipcRenderer.invoke('all-inbox:read-files', files.map((f) => f.path)).catch(() => [])
-                if (data.length && current === cur) {
+                const data = await ipcRenderer.invoke('all-inbox:read-files', files.map((f) => f.path)).catch(() => null)
+                if (!owns(w, cur) || !Array.isArray(data)) return false
+                if (data.length) {
+                    if (data.length !== files.length) return false
                     const replyId = reply ? String(reply.id).split('+')[0] : ''
                     const said = await run(w, cur.adapter.data.SEND_FILES(cur.chat.key, data, text, asFile, replyId, cur.thread || 0), DOCUMENTS_TIMEOUT_MS)
                     if (said === true) return true
-                    if (said !== 'failed' && said !== 'missing' && said !== false) return false
+                    if (said !== 'failed' && said !== 'missing' && said !== false) return UNSURE
                 }
             }
             if (reply && typeof cur.adapter.REPLY !== 'function') return false
@@ -880,30 +969,33 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
             return sendFilesThroughTab(w, text, files, reply, asFile, cur)
         }
         // an answer to a message: the messenger itself is told which one, before anything is typed
-        if (reply && typeof current.adapter.REPLY === 'function') {
+        if (!owns(w, cur)) return false
+        if (reply && typeof cur.adapter.REPLY === 'function') {
             const id = String(reply.id).split('+')[0]
             // MAX (3.8.3): «Ответить» from its own menu on a right click — the hover button was missed and the reply did
             // not go (owner, 2026-11-12); the hover button stays as the second try
             let set = false
-            if (current.adapter.contextEdit && typeof current.adapter.MENU_ITEM === 'function') {
-                set = await openMessageMenu(w, id) && await run(w, current.adapter.MENU_ITEM('Ответить')) === true
+            if (cur.adapter.contextEdit && typeof cur.adapter.MENU_ITEM === 'function') {
+                set = await openMessageMenu(w, id, cur) && owns(w, cur) && await run(w, cur.adapter.MENU_ITEM('Ответить')) === true
                 if (set) await wait(FOCUS_SETTLE_MS * 2)
-                else pressEscape(w)
+                else if (owns(w, cur)) pressEscape(w)
             }
+            if (!owns(w, cur)) return false
             if (set) return files.length ? sendFiles(w, files, text, asFile, cur) : sendText(w, text, cur)
             // MAX: its reply button comes only under the mouse — the mouse is moved over the message first
-            if (typeof current.adapter.REPLY_POINT === 'function') {
-                const point = await run(w, current.adapter.REPLY_POINT(id))
+            if (typeof cur.adapter.REPLY_POINT === 'function') {
+                const point = await run(w, cur.adapter.REPLY_POINT(id))
                 if (!point || typeof point.x !== 'number') return false
+                if (!owns(w, cur)) return false
                 let zoom = 1
                 try { zoom = Number(w.getZoomFactor()) || 1 } catch {}
                 w.sendInputEvent({ type: 'mouseMove', x: Math.round(point.x * zoom), y: Math.round(point.y * zoom) })
                 await wait(HOVER_SETTLE_MS)
             }
-            if (!(await run(w, current.adapter.REPLY(id)))) return false
+            if (!owns(w, cur) || !(await run(w, cur.adapter.REPLY(id)))) return false
             await wait(FOCUS_SETTLE_MS)
         }
-        if (current !== cur) return false
+        if (!owns(w, cur)) return false
         return files.length ? sendFiles(w, files, text, asFile, cur) : sendText(w, text, cur)
     }
 
@@ -914,7 +1006,7 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         if (isData(current)) {
             if (current.atStart) return
             const cur = current
-            w.executeJavaScript(cur.adapter.data.OLDER(cur.chat.key, cur.thread)).then((more) => { if (more && current === cur) poll() }).catch(() => {})
+            runInTab(w, cur.adapter.data.OLDER(cur.chat.key, cur.thread), DATA_READ_TIMEOUT_MS).then((more) => { if (more && owns(w, cur)) poll(true) }).catch(() => {})
             return
         }
         // the tab was scrolled up for the person: only then it is brought back to its newest (toNewest)
@@ -928,7 +1020,7 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         if (!adapter) { close(); return false }
         // pictures cross from the tab once per opened chat (chat-adapters.js withImageMemo)
         const session = newSession()
-        current = { chat, adapter, service: adapterId, match: false, onConfirmed, confirmed: false, openedAt: Date.now(), thread: 0, script: withImageMemo(adapter.data ? adapter.data.HISTORY(chat.key, 0) : adapter.CHAT, session), images: new Map() }
+        current = { chat, adapter, service: adapterId, independent: !!adapter.data, match: false, onConfirmed, confirmed: false, openedAt: Date.now(), thread: 0, script: withImageMemo(adapter.data ? adapter.data.HISTORY(chat.key, 0) : adapter.CHAT, session), images: new Map() }
         loadReactions(adapter)
         pending.clear()
         pressed.clear()
@@ -939,9 +1031,11 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         const waiting = window.__centrioPendingNote
         if (waiting) { window.__centrioPendingNote = null; view.prefill({ ...waiting, text: marksForService(waiting.text, adapterId) }); document.dispatchEvent(new CustomEvent('all-inbox-note-delivered')) }
         view.setMismatch(true, '')
+        const opened = current
+        clearTimeout(openingTimer)
         clearInterval(timer)
         timer = setInterval(poll, CHAT_POLL_MS)
-        setTimeout(poll, 300)
+        openingTimer = setTimeout(() => { if (current === opened) poll() }, adapter.data ? 0 : 300)
         return true
     }
 
@@ -949,6 +1043,12 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
     function close(why) {
         const chat = current && current.chat
         current = null
+        transfers.clear()
+        pending.clear()
+        pressed.clear()
+        lastRows = []
+        reading = null
+        clearTimeout(openingTimer)
         clearInterval(timer)
         timer = null
         view.hide()
@@ -956,7 +1056,17 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         onHidden(chat, why === 'tab' ? 'tab' : '')
     }
 
-    return { open, close, isOpen: () => !!current, updatePhoto: chat => view.updatePhoto(chat),
+    function recover(id) {
+        if (!current || (id && current.chat.messengerId !== id)) return
+        reading = null
+        current.readTarget = null
+        current.emptySeen = false
+        current.recoverUntil = Date.now() + RELOAD_GRACE_MS
+        if (!isAway()) return poll(true)
+    }
+
+    return { open, close, recover, isOpen: () => !!current, updatePhoto: chat => view.updatePhoto(chat),
+        refresh: id => { if (current?.chat.messengerId === id && isData(current)) poll(true) },
         revealNotice: notice => view.revealNotice(notice) }
 }
 

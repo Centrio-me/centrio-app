@@ -3,11 +3,51 @@
 // real drag-and-drop (DevTools protocol on the tab), so the messenger uploads and sends them itself — Centrio never
 // uploads anything anywhere.
 const path = require('path')
+const fs = require('node:fs/promises')
 
 const MAX_FILES = 10
 // Telegram's own limit for one file; MAX allows a bit more
 const MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024
 const DRAG_STEP_MS = 120
+
+// null means the selection is no longer valid. Only an intact, oversized batch
+// may use the existing native drop path ([]). Avoid blocking Electron's main
+// thread while reading media, and cap reads if a file grows after selection.
+async function readAttachments(paths, mime, limit = 64 * 1024 * 1024) {
+    if (!Array.isArray(paths) || !paths.length || paths.length > MAX_FILES ||
+        paths.some(p => typeof p !== 'string' || !path.isAbsolute(p))) return null
+    try {
+        const info = new Map(await Promise.all(paths.map(async p => [p, await fs.stat(p)])))
+        const files = checkFiles(paths, p => info.get(p))
+        if (files.length !== paths.length) return null
+        if (files.reduce((n, file) => n + file.size, 0) > limit) return []
+        const result = []
+        const buffer = Buffer.alloc(192 * 1024) // whole base64 groups
+        for (const file of files) {
+            const handle = await fs.open(file.path, 'r')
+            try {
+                const parts = []
+                let offset = 0
+                while (offset < file.size) {
+                    const length = Math.min(file.size - offset, buffer.length)
+                    let filled = 0
+                    while (filled < length) {
+                        const { bytesRead } = await handle.read(buffer, filled, length - filled, offset + filled)
+                        if (!bytesRead) return null
+                        filled += bytesRead
+                    }
+                    parts.push(buffer.toString('base64', 0, length))
+                    offset += length
+                }
+                const after = await handle.stat()
+                if (after.size !== file.size || after.mtimeMs !== info.get(file.path).mtimeMs) return null
+                const ext = path.extname(file.name).slice(1).toLowerCase()
+                result.push({ name: file.name, mime: Object.hasOwn(mime, ext) ? mime[ext] : 'application/octet-stream', data: parts.join('') })
+            } finally { await handle.close() }
+        }
+        return result
+    } catch { return null }
+}
 
 /**
  * Real files only: absolute paths, no folders, no duplicates, within the size and count limits.
@@ -100,4 +140,4 @@ async function finishDrag(contents, point) {
     }
 }
 
-module.exports = { checkFiles, dropFiles, startDrag, finishDrag, MAX_FILES, MAX_FILE_BYTES }
+module.exports = { checkFiles, readAttachments, dropFiles, startDrag, finishDrag, MAX_FILES, MAX_FILE_BYTES }

@@ -48,12 +48,23 @@ test('a video WhatsApp wants from the phone answers "gone: phone" when the wait 
 const { adapterFor } = require('../../renderer/all-inbox/adapters')
 const waList = adapterFor('https://web.whatsapp.com/')
 
-function listTitles(chats) {
+function listTitles(chats, raw = false) {
     const C = { Chat: { getModelsArray: () => chats }, Contact: { get: () => null } }
     const sandbox = { window: { require: () => C }, document: { querySelectorAll: () => [], querySelector: (s) => (s === '#pane-side, #main' ? {} : null) }, Date, Promise, Object, setTimeout }
     sandbox.window.window = sandbox.window
-    return [...vm.runInNewContext(waList.LIST, sandbox)].map((c) => c.title)
+    const list = [...vm.runInNewContext(waList.LIST, sandbox)]
+    return raw ? list : list.map(c => c.title)
 }
+
+test('only private WhatsApp rows carry verified alternate contact identifiers into the merged list', () => {
+    const { mergeInbox } = require('../../renderer/all-inbox/merge')
+    const { notifiedChat } = require('../../renderer/all-inbox/notice')
+    const contact = { name: 'Test', phoneNumber: { _serialized: '77777@c.us' } }
+    const chats = listTitles(['lid', 'g.us'].map(server => ({ id: { _serialized: '123@' + server, server }, contact, t: 10 })), true)
+    const result = mergeInbox([{ messenger: { id: 'm', service: 'whatsapp' }, chats }], Date.now())
+    assert.equal(notifiedChat(result, 'whatsapp', { messengerId: 'm', peer: '77777@c.us' })?.key, '123@lid')
+    assert.equal(chats[1].aliases?.length || 0, 0)
+})
 
 test('a chat with someone not in the contacts is listed under the name they gave themselves, or the number', () => {
     const chat = (user, server, contact, extra = {}) => ({ id: { _serialized: `${user}@${server}`, user, server }, t: 100, contact, ...extra })

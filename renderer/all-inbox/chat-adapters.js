@@ -1551,23 +1551,32 @@ function chatAdapterFor(adapterId) {
 function withImageMemo(chatScript, session) {
     return `(function () {
         var s = ${JSON.stringify(String(session))};
-        var memo = window.__ciSentImages && window.__ciSentImages.s === s ? window.__ciSentImages : (window.__ciSentImages = { s: s, k: {} });
+        var memo = window.__ciSentImages && window.__ciSentImages.s === s ? window.__ciSentImages : (window.__ciSentImages = { s: s, k: Object.create(null) });
+        var seen = Object.create(null);
         function once(value, key) {
             if (!value || !key || value.indexOf('data:') !== 0) return value;
-            if (memo.k[key] === value.length) return '@' + key;
-            memo.k[key] = value.length;
+            if (seen[key] === value) return '@' + key;
+            seen[key] = value;
+            if (memo.k[key] === value) return '@' + key;
             return value;
         }
         function fix(r) {
-            if (!r || !r.messages) return r;
+            if (!r || !Array.isArray(r.messages)) return r;
+            // Some readers return their cached object. A transfer marker must never
+            // overwrite its source, or a later session cannot recover that image.
+            var rows = [];
             for (var i = 0; i < r.messages.length; i++) {
-                var m = r.messages[i];
+                var m = Object.assign({}, r.messages[i]);
                 m.media = once(m.media, 'm' + m.id);
                 m.avatar = once(m.avatar, m.avatarKey);
-                if (m.album) for (var j = 0; j < m.album.length; j++) m.album[j].src = once(m.album[j].src, m.album[j].key);
-                if (m.webpage) m.webpage.image = once(m.webpage.image, 'w' + m.id);
+                if (Array.isArray(m.album)) m.album = m.album.map(function (item) {
+                    return item && Object.assign({}, item, { src: once(item.src, item.key) });
+                });
+                if (m.webpage) m.webpage = Object.assign({}, m.webpage, { image: once(m.webpage.image, 'w' + m.id) });
+                rows.push(m);
             }
-            return r;
+            memo.k = seen;
+            return Object.assign({}, r, { messages: rows });
         }
         // a reader of the messenger's data (4.0) answers later: its answer is memoised the same way
         var r0 = ${chatScript};
@@ -1576,24 +1585,34 @@ function withImageMemo(chatScript, session) {
 }
 
 /** A picture value: «@key» becomes what we already have, a new data URL is kept under its key. */
-function resolveOne(value, key, cache) {
+function resolveOne(value, key, cache, live) {
     if (typeof value !== 'string' || !value) return value
-    if (value.startsWith('@')) return cache.get(value.slice(1)) || ''
-    if (value.startsWith('data:') && key) cache.set(key, value)
+    if (value.startsWith('@')) {
+        const ref = value.slice(1)
+        live.add(ref)
+        return cache.get(ref) || ''
+    }
+    if (value.startsWith('data:') && key) {
+        live.add(key)
+        cache.set(key, value)
+    }
     return value
 }
 
 /** Messages with their «@key» pictures (photo, group avatar, album photos) filled in from the cache — new copies. */
 function resolveImages(messages, cache) {
-    return (messages || []).map((m) => {
+    const live = new Set()
+    const resolved = (messages || []).map((m) => {
         if (!m) return m
         const out = { ...m }
-        if (m.media) out.media = resolveOne(m.media, 'm' + m.id, cache)
-        if (m.avatar) out.avatar = resolveOne(m.avatar, m.avatarKey, cache)
-        if (Array.isArray(m.album)) out.album = m.album.map((a) => ({ ...a, src: resolveOne(a && a.src, a && a.key, cache) }))
-        if (m.webpage && m.webpage.image) out.webpage = { ...m.webpage, image: resolveOne(m.webpage.image, 'w' + m.id, cache) }
+        if (m.media) out.media = resolveOne(m.media, 'm' + m.id, cache, live)
+        if (m.avatar) out.avatar = resolveOne(m.avatar, m.avatarKey, cache, live)
+        if (Array.isArray(m.album)) out.album = m.album.map((a) => ({ ...a, src: resolveOne(a && a.src, a && a.key, cache, live) }))
+        if (m.webpage && m.webpage.image) out.webpage = { ...m.webpage, image: resolveOne(m.webpage.image, 'w' + m.id, cache, live) }
         return out
     })
+    for (const key of cache.keys()) if (!live.has(key)) cache.delete(key)
+    return resolved
 }
 
 /**

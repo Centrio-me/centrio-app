@@ -864,29 +864,23 @@ function isYandexMessengerUrl(urlStr) {
     }
 }
 
+const { watchGuestPoll } = require('../services/guest-poll')
+
 function startUnreadPolling(contents, getMainWindow) {
     const messengerId = findMessengerIdForSession(contents.session)
     if (!messengerId) return
 
     let lastSent = -1
-    let inFlight = false
     const sendIfChanged = (count) => {
-        const n = Number.isFinite(count) && count >= 0 ? count : 0
+        if (!Number.isFinite(count) || count < 0) return
+        const n = count
         if (n === lastSent) return
         lastSent = n
         const win = getMainWindow()
         if (win && !win.isDestroyed()) win.webContents.send('messenger-unread-count', messengerId, n)
         require('../services/detachedWindows').onUnread(messengerId, n)
     }
-    const poll = () => {
-        if (contents.isDestroyed() || inFlight) return
-        inFlight = true
-        contents.executeJavaScript(UNREAD_DETECT_SCRIPT).then(sendIfChanged).catch(() => {}).finally(() => { inFlight = false })
-    }
-
-    poll()
-    const timer = setInterval(poll, UNREAD_POLL_MS)
-    contents.once('destroyed', () => clearInterval(timer))
+    watchGuestPoll(contents, { script: UNREAD_DETECT_SCRIPT, interval: UNREAD_POLL_MS, onTitle: true, accept: sendIfChanged })
 }
 
 // Состояние входа: два одинаковых замера подряд (страницы входа и загрузки мигают), 'unknown' не отправляем.
@@ -898,7 +892,6 @@ function startLoginStatePolling(contents, getMainWindow, onReading = () => {}) {
     let candidate = null
     let candidateCount = 0
     let lastSent = null
-    let inFlight = false
 
     const handle = (value) => {
         if (value !== 'in' && value !== 'out' && value !== 'unknown') return
@@ -910,14 +903,10 @@ function startLoginStatePolling(contents, getMainWindow, onReading = () => {}) {
         const win = getMainWindow()
         if (win && !win.isDestroyed()) win.webContents.send('messenger-login-state', messengerId, value)
     }
-    const poll = () => {
-        if (contents.isDestroyed() || inFlight) return
-        inFlight = true
-        contents.executeJavaScript(LOGIN_STATE_DETECT_SCRIPT).then(handle).catch(() => {}).finally(() => { inFlight = false })
-    }
-
-    const timer = setInterval(poll, LOGIN_POLL_MS)
-    contents.once('destroyed', () => clearInterval(timer))
+    watchGuestPoll(contents, {
+        script: LOGIN_STATE_DETECT_SCRIPT, interval: LOGIN_POLL_MS, immediate: false, accept: handle,
+        onDocument: () => { candidate = null; candidateCount = 0 }
+    })
 }
 
 // ── Детект "играет ли сейчас медиа" (мини-плеер в правом сайдбаре) ─────────

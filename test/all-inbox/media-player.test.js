@@ -45,6 +45,52 @@ function setup(loadResult = { data: 'data:audio/ogg;base64,AA==', mime: 'audio/o
     return { audio, loads, states, player }
 }
 
+test('a late audio playback error belongs to the old message', async () => {
+    const { audio, player } = setup()
+    let reject
+    const play = audio.play
+    audio.play = () => new Promise((_, no) => { reject = no })
+    const first = player.toggle('1')
+    await new Promise(resolve => setImmediate(resolve))
+    audio.play = play
+    await player.toggle('2')
+    reject(new Error('old decoder'))
+    await first
+    assert.equal(player.state().id, '2')
+    assert.equal(player.state().playing, true)
+    assert.equal(player.state().failed, false)
+})
+
+test('seeking a loading voice cannot restart the preceding audio', async () => {
+    let release
+    const { audio, player } = setup(id => id === '2' ? new Promise(r => { release = r }) : { data: 'ok' })
+    await player.toggle('1')
+    const next = player.toggle('2')
+    player.seek('2', .5)
+    assert.equal(audio.paused, true)
+    release(null)
+    await next
+    assert.equal(player.state().failed, true)
+    assert.equal(audio.src, '')
+})
+
+test('a long chat holds a bounded voice cache, keeps the recently replayed clip and revokes each URL once', async () => {
+    const audio = fakeAudio(), revoked = []
+    let requests = 0
+    const player = createMediaPlayer({
+        load: id => { requests++; return { data: id } }, makeAudio: () => audio,
+        toUrl: data => 'blob:' + data, revoke: url => revoked.push(url)
+    })
+    for (let i = 1; i <= 12; i++) await player.toggle(i)
+    await player.toggle(1)
+    await player.toggle(13)
+    assert.equal(requests, 13)
+    assert.deepEqual(revoked, ['blob:2'])
+    player.reset()
+    assert.equal(revoked.length, 13)
+    assert.equal(new Set(revoked).size, 13)
+})
+
 test('the first press loads the voice message from the messenger and plays it', async () => {
     const { audio, loads, player } = setup()
     await player.toggle('162327')

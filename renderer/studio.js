@@ -871,7 +871,21 @@ function bindStudio({
         syncZoom()
     }
     let pending = false
-    s.watchLayout(() => {
+    s.watchLayout((resizing) => {
+        // The panes are already mounted. Keep their headers in step without
+        // rebuilding controls, querying guest navigation or changing focus.
+        if (resizing && !pending && enabled()) {
+            const boxes = rects()
+            const slots = current()
+            for (const bar of contentArea.querySelectorAll('.st-webbar')) {
+                const id = bar.dataset.stMember
+                const r = boxes[slots.indexOf(id)]
+                if (!r) continue
+                position(bar, r)
+                viewFor(id)?.style.setProperty('--st-height', r.height + '%')
+            }
+            return
+        }
         if (!pending)
             queueMicrotask(() => {
                 pending = false

@@ -199,7 +199,13 @@ function __mxdData(blob, name, cap) {
 // the conversation as Centrio draws it, from MAX's messages
 const BUILD = `
 function __mxdClock(ms) { var d = new Date(ms); return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); }
-function __mxdDur(v) { v = Number(v) || 0; if (v > 3600 * 6) v = v / 1000; v = Math.round(v); return v ? Math.floor(v / 60) + ':' + ('0' + (v % 60)).slice(-2) : ''; }
+function __mxdDur(v) {
+    // MAX reports milliseconds even for short clips. Older rows may already contain seconds.
+    v = Number(v) || 0;
+    if (v >= 1000) v /= 1000;
+    v = Math.round(v);
+    return v > 0 ? Math.floor(v / 60) + ':' + ('0' + (v % 60)).slice(-2) : '';
+}
 function __mxdSize(n) { if (!(n > 0)) return ''; if (n < 1024) return n + ' Б'; if (n < 1048576) return Math.round(n / 1024) + ' КБ'; return (n / 1048576).toFixed(1).replace('.', ',') + ' МБ'; }
 function __mxdMarked(text, els) {
     var MARK = { STRONG: '**', EMPHASIZED: '__', UNDERLINE: '++', STRIKETHROUGH: '~~' };
@@ -331,6 +337,7 @@ function __mxdBuild(chatId, h) {
             group: group ? 'u' + m.sender + '_' + groupN : '',
             forwarded: fwd ? (nameOf(fwd.message.sender) || fwd.chatName || 'пересланное') : '',
             reply: reply ? __mxdLine(reply).slice(0, 140) : '',
+            replyId: reply ? String(m.link.messageId || reply.id || '') : '',
             replyTitle: reply ? nameOf(reply.sender).slice(0, 80) : '',
             text: text,
             marked: __mxdMarked(text, src.elements),
@@ -399,8 +406,15 @@ function maxData({ IMAGE_HELPER }) {
             h.busy = true; h.busyAt = Date.now(); h.stale = false;
             return __mxAsk(49, { chatId: __mxdI64(chatId), from: Date.now() + 60000, forward: 0, backward: h.limit, getMessages: true }, 10000).then(function (r) {
                 h.busy = false;
-                if (!r || r.error) { h.stale = true; return h.msgs ? __mxdBuild(chatId, h) : null; }
-                h.msgs = r.messages || [];
+                if (!r || r.error || !Array.isArray(r.messages)) { h.stale = true; return h.msgs ? __mxdBuild(chatId, h) : null; }
+                // A cached empty result cannot serve as its own confirmation.
+                // Ask MAX again before dropping the last nonempty history.
+                if (!r.messages.length && h.msgs && h.msgs.length && !h.emptySeen) {
+                    h.emptySeen = true; h.stale = true;
+                    return __mxdBuild(chatId, h);
+                }
+                h.emptySeen = false;
+                h.msgs = r.messages;
                 h.at = Date.now();
                 h.atStart = h.msgs.length < h.limit;
                 return __mxdBuild(chatId, h);
@@ -446,7 +460,7 @@ function maxData({ IMAGE_HELPER }) {
             if (!window.__ciMx || !window.__ciMx.ws) { __mxSock(); return 'missing'; }
             return __mxAsk(64, { chatId: __mxdI64(chatId), message: message, notify: true }, 12000).then(function (r) {
                 var h = __mxd.hist[chatId]; if (h) h.stale = true;
-                return !!(r && !r.error);
+                return r == null ? 'unsure' : !r.error;
             });`),
         // photos and files sent by MAX's own uploads (80 photo, 87 file, as its clients do): nothing is typed or dropped into
         // the tab. Photos side by side go as one message; a file always goes as a message of its own — MAX refuses a message
@@ -606,9 +620,14 @@ function maxData({ IMAGE_HELPER }) {
                     var res = await fetch(url, { credentials: 'omit' });
                     if (!res.ok || (res.headers && Number(res.headers.get('content-length')) > ${MEDIA_MAX_BYTES})) return null;
                     var blob = await res.blob();
-                    if (a._type === 'VIDEO' && !/^video[/]/i.test(blob.type)) {
-                        if (await blob.slice(4, 8).text() !== 'ftyp') return null;
-                        blob = blob.slice(0, blob.size, 'video/mp4');
+                    if (a._type === 'VIDEO') {
+                        // Codecs in the HTTP header are not part of the media type accepted by the player.
+                        var mime = blob.type.split(';')[0].trim();
+                        if (!/^video[/][a-z0-9.+_-]+$/i.test(mime)) {
+                            if (await blob.slice(4, 8).text() !== 'ftyp') return null;
+                            mime = 'video/mp4';
+                        }
+                        if (mime !== blob.type) blob = blob.slice(0, blob.size, mime);
                     }
                     return __mxdData(blob, '', ${MEDIA_MAX_BYTES});
                 }
@@ -627,9 +646,12 @@ function maxData({ IMAGE_HELPER }) {
                     return null;
                 }
                 // MAX needs a matching chat and message. A forward may be available only under its original pair.
-                return video(chatId, m.id).then(function (result) {
-                    if (result || src === m || !m.link.chatId || !src.id) return result;
-                    return video(m.link.chatId, src.id);
+                return video(chatId, m.id).catch(function () { return null; }).then(function (result) {
+                    if (result || src === m) return result;
+                    var originalChat = m.link.chatId || src.chatId;
+                    var originalId = src.id || m.link.messageId;
+                    if (!originalChat || !originalId || (String(chatId) === String(originalChat) && String(m.id) === String(originalId))) return null;
+                    return video(originalChat, originalId);
                 }).catch(function () { return null; });`),
             FILE: (id) => forMessage(`
                 var m = __mxdFind(chatId, ${JSON.stringify(String(id))});

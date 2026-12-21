@@ -55,8 +55,20 @@ function clock(seconds) {
  */
 function createMediaPlayer({ load, makeAudio = () => new Audio(), toUrl, revoke = () => {}, onChange = () => {} }) {
     const audio = makeAudio()
-    // what was taken from the page stays for this chat: pressing again does not ask the messenger again
+    // Keep recent clips for replay, but never pin a whole day's audio in one chat.
     const urls = new Map()
+    let cachedChars = 0
+    const remember = (key, url, length) => {
+        urls.set(key, { url, length })
+        cachedChars += length
+        // 32 MiB of base64 represents about 24 MiB of encoded audio.
+        while (urls.size > 1 && (urls.size > 12 || cachedChars > 32 * 1024 * 1024)) {
+            const [old, clip] = urls.entries().next().value
+            urls.delete(old)
+            cachedChars -= clip.length
+            revoke(clip.url)
+        }
+    }
     let id = ''
     let loading = false
     let failed = false
@@ -72,7 +84,13 @@ function createMediaPlayer({ load, makeAudio = () => new Audio(), toUrl, revoke 
     const changed = () => onChange(state())
     for (const type of ['play', 'pause', 'timeupdate', 'loadedmetadata']) audio.addEventListener(type, changed)
     audio.addEventListener('ended', () => { ended = true; changed() })
-    audio.addEventListener('error', () => { if (id) { failed = true; changed() } })
+    audio.addEventListener('error', () => { if (id && !loading && audio.error) { failed = true; changed() } })
+
+    async function play(mine) {
+        try { await audio.play() }
+        catch (e) { if (mine === token && e?.name !== 'AbortError') failed = true }
+        if (mine === token) changed()
+    }
 
     async function start(nextId) {
         const mine = ++token
@@ -82,24 +100,30 @@ function createMediaPlayer({ load, makeAudio = () => new Audio(), toUrl, revoke 
         ended = false
         // a message still loading for an earlier press does not keep this one «loading»
         loading = false
-        let url = urls.get(nextId)
-        if (!url) {
+        const cached = urls.get(nextId)
+        let url = cached?.url
+        if (cached) {
+            urls.delete(nextId)
+            urls.set(nextId, cached)
+        } else {
             loading = true
+            audio.removeAttribute('src')
+            audio.load?.()
             changed()
-            const got = await Promise.resolve(load(nextId)).catch(() => null)
+            let got
+            try { got = await load(nextId) } catch { got = null }
             if (mine !== token) return
             loading = false
             if (!got || typeof got.data !== 'string' || !got.data) { failed = true; changed(); return }
             try { url = toUrl(got.data, got.mime) } catch { url = '' }
             // what the window cannot read: failed, and the sound of the previous message is not left to play under this one
             if (!url) { audio.removeAttribute('src'); failed = true; changed(); return }
-            urls.set(nextId, url)
+            remember(nextId, url, got.data.length)
         }
         audio.src = url
         audio.currentTime = 0
         // a start cut short by a pause is not a failure; a sound the window cannot play is
-        await Promise.resolve(audio.play()).catch((e) => { if (!e || e.name !== 'AbortError') failed = true })
-        changed()
+        await play(mine)
     }
 
     /** Play, pause or go on with a message. */
@@ -109,16 +133,15 @@ function createMediaPlayer({ load, makeAudio = () => new Audio(), toUrl, revoke 
         if (loading) return
         if (!audio.paused) { audio.pause(); return }
         if (ended) { audio.currentTime = 0; ended = false }
-        await Promise.resolve(audio.play()).catch(() => {})
-        changed()
+        await play(token)
     }
 
     /** Jump to a part (0..1) of the message that is playing or paused. */
     function seek(key, part) {
-        if (String(key) !== id || !Number.isFinite(audio.duration)) return
+        if (String(key) !== id || loading || failed || !Number.isFinite(part) || !Number.isFinite(audio.duration)) return
         audio.currentTime = Math.max(0, Math.min(1, part)) * audio.duration
         ended = false
-        if (audio.paused) Promise.resolve(audio.play()).catch(() => {})
+        if (audio.paused) void play(token)
         changed()
     }
 
@@ -127,8 +150,10 @@ function createMediaPlayer({ load, makeAudio = () => new Audio(), toUrl, revoke 
         token++
         audio.pause()
         audio.removeAttribute('src')
-        for (const url of urls.values()) revoke(url)
+        audio.load?.()
+        for (const clip of urls.values()) revoke(clip.url)
         urls.clear()
+        cachedChars = 0
         id = ''
         loading = false
         failed = false

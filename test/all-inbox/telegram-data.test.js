@@ -48,6 +48,37 @@ function fakeTelegram({ peers, history, dialog = {}, canSend = true, topics = []
 
 const msg = (mid, extra = {}) => ({ _: 'message', mid, date: 1765180800 + mid, message: '', pFlags: {}, ...extra })
 
+test('Telegram never acknowledges a newer message that arrived after the visible snapshot', async () => {
+    const dialog = { unread_count: 1, top_message: 48 }
+    const tg = fakeTelegram({ peers: {}, history: { [USER]: [msg(48, { message: 'visible' })] }, dialog })
+    const first = await tg.run(HISTORY(USER))
+    assert.equal(first.readTarget, 48)
+    dialog.top_message = 49
+    assert.equal(await tg.run(READ(USER, 0, first.readTarget)), false)
+    assert.equal(tg.calls.readHistory.length, 0)
+    assert.equal(await tg.run(READ(USER, 0, 49)), true)
+    assert.deepEqual({ ...tg.calls.readHistory[0] }, { peerId: USER, maxId: 49 })
+})
+
+test('Telegram tracks the end of each topic separately and ignores overlapping history ids', async () => {
+    const tg = fakeTelegram({ peers: {}, history: {}, topics: [{ id: 5, unread_count: 2, top_message: 81 }],
+        threads: { 5: [msg(80, { message: 'same' }), msg(80, { message: 'same' })] } })
+    const page = await tg.run(HISTORY(GROUP, 5))
+    assert.equal(page.messages.length, 1)
+    assert.equal(page.readTarget, 80)
+    assert.equal(await tg.run(READ(GROUP, 5, page.readTarget)), false)
+    assert.equal(tg.calls.readHistory.length, 0)
+})
+
+test('Telegram does not report a file as delivered when the upload result never arrived', async () => {
+    const tg = fakeTelegram({ peers: {}, history: {} })
+    let ms = 10000
+    Object.assign(tg.ctx, { File: class {}, atob: () => 'x', Date: { now() { ms += 200000; return ms } } })
+    const result = await tg.run(SEND_FILES(USER, [{ name: 'slow.txt', data: 'eA==', mime: 'text/plain' }], '', true, ''))
+    assert.equal(result, 'unsure')
+    assert.equal(tg.calls.sendFile.length, 1)
+})
+
 test('a chat is read by its id: text, side, read ticks, formatting and the person', async () => {
     const tg = fakeTelegram({
         peers: { [USER]: { first_name: 'Аня', last_name: 'К', status: { _: 'userStatusOnline' } } },
@@ -98,6 +129,7 @@ test('in a group the author is named, service messages are events, an album is o
     assert.equal(album.author, 'Олег')
     assert.equal(r.messages[2].reply, 'фото с выезда')
     assert.equal(r.messages[2].replyTitle, 'Олег')
+    assert.equal(r.messages[2].replyId, '3')
     assert.equal(r.messages.length, 3)
 })
 

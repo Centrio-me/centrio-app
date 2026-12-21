@@ -22,6 +22,7 @@ const { getVisibleMessengerIds } = require('./focused-messenger')
 const { paintTitlebar } = require('./titlebar-tabs')
 const Tree = require('./split-tree')
 const { createSplitTools } = require('./split-tools')
+const { resizeFrame } = require('./resize-frame')
 const Studio = require('./studio-layout')
 const { allowedMembers, placeTools, toolKey, keys: splitToolKeys } = require('./split-members')
 const { tGet } = require('./i18n')
@@ -170,6 +171,11 @@ function createSplitApi ({
         tools.sync(rectangles())
         paintTitlebar(state)
         onLayout?.()
+    }
+
+    function _resizeTools (zones) {
+        tools.resize(zones)
+        onLayout?.(true)
     }
 
     function removeTool (key) {
@@ -456,9 +462,9 @@ function createSplitApi ({
 
     // ── Position helpers (recalculate from contentArea live rect) ─────────────
 
-    function _positionHandle () {
+    function _positionHandle (box) {
         if (!splitHandle || !contentArea) return
-        const rect  = contentArea.getBoundingClientRect()
+        const rect  = box || contentArea.getBoundingClientRect()
         const pct   = (state.splitLeftPct || 50) / 100
         const centerX = rect.left + rect.width * pct
         splitHandle.style.left   = (centerX - 3) + 'px'
@@ -469,9 +475,9 @@ function createSplitApi ({
         splitHandle.style.bottom = 'auto'
     }
 
-    function _positionPicker () {
+    function _positionPicker (box) {
         if (!splitPicker || !contentArea) return
-        const rect  = contentArea.getBoundingClientRect()
+        const rect  = box || contentArea.getBoundingClientRect()
         const pct   = (state.splitLeftPct || 50) / 100
         const leftX = rect.left + rect.width * pct
         splitPicker.style.left   = leftX + 'px'
@@ -585,14 +591,14 @@ function createSplitApi ({
         el.style.bottom  = 'auto'
     }
 
-    function _positionGridHandles () {
+    function _positionGridHandles (box) {
         if (!gridRowHandle && !gridSideHandle) return
         if (!state.splitMode || !_isGridLayout(state.splitLayout)) {
             _hideGridHandles()
             return
         }
 
-        const rect = contentArea.getBoundingClientRect()
+        const rect = box || contentArea.getBoundingClientRect()
         if (state.splitLayout === 'custom') {
             ;[gridRowHandle, gridSideHandle, gridSide2Handle].forEach(el => { if (el) el.style.display = 'none' })
             if (state.splitTree) _placeCustomHandles(rect)
@@ -649,20 +655,25 @@ function createSplitApi ({
         }
     }
 
-    function _reapplyGridLayout () {
-        state.splitZoneIds.forEach((id, i) => { if (id) _applyGridZoneWebview(i, id) })
-        renderGridZones()
-        _positionGridHandles()
+    function _reapplyGridLayout (box) {
+        const zones = box && getGridLayout(state.splitLayout)
+        state.splitZoneIds.forEach((id, i) => { if (id) _applyGridZoneWebview(i, id, zones) })
+        if (zones) {
+            _resizeTools(zones)
+            _resizeGridZones(box, zones)
+        } else renderGridZones()
+        _positionGridHandles(box)
     }
 
     function _repositionOverlays () {
         if (!state.splitMode) return
+        const box = contentArea.getBoundingClientRect()
         if (state.splitLayout === '2col') {
-            _positionHandle()
-            if (splitPicker?.style.display !== 'none') _positionPicker()
+            _positionHandle(box)
+            if (splitPicker?.style.display !== 'none') _positionPicker(box)
         } else {
-            renderGridZones()
-            _positionGridHandles()
+            _resizeGridZones(box, getGridLayout(state.splitLayout))
+            _positionGridHandles(box)
         }
     }
 
@@ -685,8 +696,7 @@ function createSplitApi ({
 
     // ── Сетка-раскладки: helpers ────────────────────────────────────────────────
 
-    function _zoneRectToPx (rect) {
-        const car = contentArea.getBoundingClientRect()
+    function _zoneRectToPx (rect, car = contentArea.getBoundingClientRect()) {
         return {
             left:   car.left + car.width  * (rect.left   / 100),
             top:    car.top  + car.height * (rect.top    / 100),
@@ -703,10 +713,10 @@ function createSplitApi ({
         })
     }
 
-    function _applyGridZoneWebview (zoneIndex, messengerId) {
+    function _applyGridZoneWebview (zoneIndex, messengerId, liveZones) {
         if (toolKey(messengerId)) return
-        awake(messengerId)
-        const zones = getGridLayout(state.splitLayout)
+        if (!liveZones) awake(messengerId)
+        const zones = liveZones || getGridLayout(state.splitLayout)
         const rect  = zones && zones[zoneIndex]
         const wv    = messengerId ? document.getElementById(`webview-${messengerId}`) : null
         if (!rect || !wv) return
@@ -728,6 +738,21 @@ function createSplitApi ({
         wv.style.width = wv.style.height = ''
     }
 
+    // Resizing does not change the zone membership. Keep the actual buttons
+    // mounted so keyboard focus survives a drag or a window resize.
+    function _resizeGridZones (box, zones) {
+        if (!splitZones || !zones?.length) return
+        if (splitZones.children.length !== zones.length - 1) return renderGridZones()
+        for (let i = 1; i < zones.length; i++) {
+            const px = _zoneRectToPx(zones[i], box)
+            const style = splitZones.children[i - 1].style
+            style.left = px.left + 'px'
+            style.top = px.top + 'px'
+            style.width = px.width + 'px'
+            style.height = px.height + 'px'
+        }
+    }
+
     function renderGridZones () {
         _syncTools()
         if (!splitZones) return
@@ -740,7 +765,6 @@ function createSplitApi ({
             // отдельного плейсхолдера/рамки не получает.
             if (i === 0) return
 
-            const px = _zoneRectToPx(rect)
             const messengerId = state.splitZoneIds[i]
             const messenger = messengerId ? state.activeMessengers.find(m => m.id === messengerId) : null
 
@@ -748,20 +772,12 @@ function createSplitApi ({
                 const frame = document.createElement('div')
                 frame.className = 'split-zone-tile' + (state.splitZoneFocus === i ? ' focused' : '')
                 if (toolKey(messengerId)) frame.classList.add('split-tool-frame')
-                frame.style.left   = `${px.left}px`
-                frame.style.top    = `${px.top}px`
-                frame.style.width  = `${px.width}px`
-                frame.style.height = `${px.height}px`
                 frame.style.pointerEvents = 'none'
                 splitZones.appendChild(frame)
             } else {
                 const placeholder = document.createElement('button')
                 placeholder.type = 'button'
                 placeholder.className = 'split-zone-placeholder'
-                placeholder.style.left   = `${px.left}px`
-                placeholder.style.top    = `${px.top}px`
-                placeholder.style.width  = `${px.width}px`
-                placeholder.style.height = `${px.height}px`
                 placeholder.innerHTML = `
                     <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
                         <path d="M12 5v14M5 12h14"/>
@@ -772,6 +788,7 @@ function createSplitApi ({
                 splitZones.appendChild(placeholder)
             }
         })
+        _resizeGridZones(contentArea.getBoundingClientRect(), zones)
     }
 
     function setGridZoneFocus (zoneIndex) {
@@ -1045,13 +1062,14 @@ function createSplitApi ({
 
     // ── Core helpers ──────────────────────────────────────────────────────────
 
-    function applyLeft (pct) {
+    function applyLeft (pct, box) {
         state.splitLeftPct = pct
         contentArea.style.setProperty('--split-left', pct + '%')
         _applyWebviewInlineStyles(pct)
-        _syncTools()
-        _positionHandle()
-        if (splitPicker?.style.display !== 'none') _positionPicker()
+        if (box) _resizeTools(rectangles())
+        else _syncTools()
+        _positionHandle(box)
+        if (splitPicker?.style.display !== 'none') _positionPicker(box)
     }
 
     function _applyWebviewInlineStyles (pct) {
@@ -1288,6 +1306,10 @@ function createSplitApi ({
     // switchSplitLayout (переключение на другую раскладку без полного
     // сброса, см. ниже) — та же очистка нужна в обоих случаях.
     function _cleanupCurrentLayoutDom () {
+        if (draggingDivider()) {
+            dividerMoves.cancel()
+            finishDividerDrag()
+        }
         if (state.splitLayout === '2col') {
             if (state.splitTabId) {
                 const wv = document.getElementById(`webview-${state.splitTabId}`)
@@ -1905,14 +1927,6 @@ function createSplitApi ({
         e.stopPropagation()
     })
 
-    document.addEventListener('mousemove', e => {
-        if (!_dragging) return
-        const rect = contentArea.getBoundingClientRect()
-        let pct = ((e.clientX - rect.left) / rect.width) * 100
-        pct = Math.max(15, Math.min(85, pct))
-        applyLeft(pct)
-    })
-
     function finishColumnDrag () {
         if (!_dragging) return
         _dragging = false
@@ -1987,29 +2001,22 @@ function createSplitApi ({
         store?.set?.('gridColBPref',    state.gridColB    || DEFAULT_COL_B)
     }
 
-    document.addEventListener('mousemove', e => {
+    function moveGridDivider (e, rect) {
         if (_gridRowDragging) {
-            const rect = contentArea.getBoundingClientRect()
             const dividerPct = _clampPct(((e.clientY - rect.top) / rect.height) * 100, 15, 85)
             // См. _positionGridHandles(): для '1top2bottom' rowPct хранит высоту НИЖНЕГО ряда, поэтому
             // позицию границы конвертируем обратно в rowPct обратной формулой; у '2top1bottom' и '2x2' это высота верхнего.
             state.gridRowPct = state.splitLayout === '1top2bottom' ? (100 - dividerPct) : dividerPct
-            _reapplyGridLayout()
-        }
-        if (_gridSideDragging) {
-            const rect = contentArea.getBoundingClientRect()
+        } else if (_gridSideDragging) {
             const pct = ((e.clientX - rect.left) / rect.width) * 100
             if (hasColumnDividers(state.splitLayout)) state.gridColA = _clampPct(pct, 15, (state.gridColB || DEFAULT_COL_B) - MIN_COL_GAP)
             else state.gridSidePct = _clampPct(pct, 15, 85)
-            _reapplyGridLayout()
-        }
-        if (_gridSide2Dragging) {
-            const rect = contentArea.getBoundingClientRect()
+        } else if (_gridSide2Dragging) {
             const pct = ((e.clientX - rect.left) / rect.width) * 100
             state.gridColB = _clampPct(pct, (state.gridColA || DEFAULT_COL_A) + MIN_COL_GAP, 85)
-            _reapplyGridLayout()
         }
-    })
+        _reapplyGridLayout(rect)
+    }
 
     function finishGridDrag () {
         const wasRow = _gridRowDragging, wasSide = _gridSideDragging, wasSide2 = _gridSide2Dragging
@@ -2022,16 +2029,15 @@ function createSplitApi ({
         _persistGridDividers()
     }
 
-    document.addEventListener('mousemove', e => {
-        if (!_customDrag || !state.splitTree) return
-        const box = contentArea.getBoundingClientRect()
+    function moveCustomDivider (e, box) {
+        if (!state.splitTree) return
         const { dir, region, path } = _customDrag
         const pos = dir === 'v'
             ? ((e.clientX - box.left) / box.width * 100 - region.left) / region.width * 100
             : ((e.clientY - box.top) / box.height * 100 - region.top) / region.height * 100
         state.splitTree = Tree.setRatio(state.splitTree, path, pos)
-        _reapplyGridLayout()
-    })
+        _reapplyGridLayout(box)
+    }
     function finishCustomDrag () {
         if (!_customDrag) return
         _customDrag = null
@@ -2041,17 +2047,35 @@ function createSplitApi ({
         _restoreWebviewPointerEvents()
         _persistCustomTree()
     }
+    function draggingDivider () {
+        return _dragging || _gridRowDragging || _gridSideDragging || _gridSide2Dragging || !!_customDrag
+    }
+    // Measure the content box once before any writes. Webviews, tools and
+    // their fixed overlays all use the same coordinates for this frame.
+    const dividerMoves = resizeFrame(e => {
+        if (!state.splitMode || !draggingDivider()) return
+        const box = contentArea.getBoundingClientRect()
+        if (!box.width || !box.height) return
+        if (_dragging) applyLeft(_clampPct((e.clientX - box.left) / box.width * 100, 15, 85), box)
+        else if (_customDrag) moveCustomDivider(e, box)
+        else moveGridDivider(e, box)
+    })
     // Losing the release outside the window must not leave the guests non-interactive.
     function finishDividerDrag () {
+        if (!draggingDivider()) return
+        dividerMoves.flush()
         finishColumnDrag()
         finishGridDrag()
         finishCustomDrag()
+        onLayout?.()
     }
     document.addEventListener('mouseup', finishDividerDrag)
     window.addEventListener('blur', finishDividerDrag)
     document.addEventListener('pointercancel', finishDividerDrag)
     document.addEventListener('mousemove', e => {
-        if (!e.buttons && (_dragging || _gridRowDragging || _gridSideDragging || _gridSide2Dragging || _customDrag)) finishDividerDrag()
+        if (!draggingDivider()) return
+        if (!e.buttons) finishDividerDrag()
+        else dividerMoves.queue({ clientX: e.clientX, clientY: e.clientY })
     }, true)
 
     // Double click on a divider puts that divider back to its default place.
