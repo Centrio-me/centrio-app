@@ -14,6 +14,7 @@ const { createPending, withPending } = require('./pending')
 const { isAway, isHidden, onAttentionChange } = require('../window-attention')
 const { toMessenger, runsOf, entitiesOf } = require('./text-format')
 const { openLink } = require('./open-link')
+const { parseChannelLink, resolveChannelScript } = require('./telegram-channel')
 const { typeLines } = require('./typing')
 const { marksForService } = require('../notes-format')
 
@@ -121,8 +122,10 @@ function clickAt(view, point) {
  *   ipcRenderer: { send: Function, invoke: Function } }} deps — the IPC shim of renderer.js (the page has no Node)
  */
 function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle = () => {}, onClosed = () => {}, onHidden = () => {},
-    onReopen = () => Promise.resolve(false), onOpenTab = () => {}, onRead = () => {} }) {
+    onReopen = () => Promise.resolve(false), onOpenTab = () => {}, onRead = () => {}, onNavigate = () => {} }) {
     let current = null // { chat, adapter }
+    const trail = []
+    let following = null
     let timer = null
     let lastOlder = 0
     let reading = null
@@ -157,6 +160,7 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         // closed by the person: a chat still on its way to open must not come back (all-inbox.js openChat)
         onOpenInTab: () => { const chat = current && current.chat; close('tab'); onClosed(); if (chat) onOpenTab(chat) },
         onClose: () => { close(); onClosed() },
+        onBack: goBack,
         // «Перезагрузить WhatsApp» on «Чат пока не открылся»: the tab starts again, and the chat is opened in it once it is back
         onReloadTab: () => {
             const w = tab()
@@ -187,9 +191,7 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         // delete an own message (3.8.3); it leaves our window when the messenger has removed it
         onDelete: (m, forAll) => removeMessage(m, forAll),
         canDelete: (m) => !!(m && m.out && current && (typeof current.adapter.DELETE === 'function' || current.adapter.DELETE_CONFIRM)),
-        // a web link opens in a window of Centrio (the messenger's own session); anything else, or a failure, in the browser
-        // through the main process's usual scheme check
-        onLink: (url) => { openLink({ url, messenger: current ? state.activeMessengers.find((m) => m.id === current.chat.messengerId) : null, ipcRenderer }) },
+        onLink: followLink,
         onPickFiles: () => ipcRenderer.invoke('all-inbox:pick-files').catch(() => []),
         onDescribeFiles: (paths) => ipcRenderer.invoke('all-inbox:describe-files', paths).catch(() => []),
         onPasteImage: () => ipcRenderer.invoke('all-inbox:paste-image').catch(() => null),
@@ -307,6 +309,95 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         return current ? webviewOf(current.chat.messengerId) : null
     }
 
+    // Keep the source visible while Telegram resolves the address. A late
+    // response must never replace a newly selected conversation or account.
+    async function followLink(url) {
+        const cur = current
+        if (!cur) return
+        const messenger = state.activeMessengers.find(m => m.id === cur.chat.messengerId)
+        const external = () => openLink({ url, messenger, ipcRenderer })
+        const target = cur.service === 'telegram' && isData(cur) && parseChannelLink(url)
+        const w = tab()
+        following = null
+        view.locating(false)
+        if (!target) return external()
+        if (!w || !messenger) return view.flash('Откройте Telegram и повторите переход')
+        const operation = following = {}
+        const valid = () => following === operation && owns(w, cur) &&
+            state.activeMessengers.some(m => m.id === messenger.id) && state.loginStates?.[messenger.id] !== 'out'
+        view.locating(true)
+        try {
+            const info = await runInTab(w, resolveChannelScript(target), DATA_READ_TIMEOUT_MS)
+            if (!valid()) return
+            if (info === false) return external()
+            if (!Number.isSafeInteger(info?.peer) || info.peer >= 0 || !Number.isSafeInteger(info.mid) || info.mid < 0 ||
+                typeof info.title !== 'string' || (target.post && !info.mid)) return view.flash('Канал недоступен для этого аккаунта')
+            const key = String(info.peer)
+            const chat = { key, id: messenger.id + '::' + key, title: info.title, kind: 'channel',
+                messengerId: messenger.id, messengerName: cur.chat.messengerName, messengerIcon: cur.chat.messengerIcon }
+            const script = withImageMemo(cur.adapter.data.HISTORY(key, 0, info.mid), newSession())
+            const data = await runInTab(w, script, DATA_READ_TIMEOUT_MS)
+            if (!valid()) return
+            if (!Array.isArray(data?.messages) || !data.messages.length ||
+                data.messages.some(m => !m || m.id == null || m.id === '')) return view.flash('Не удалось загрузить канал')
+            if (info.mid && !data.messages.some(m => m.id === String(info.mid) || m.album?.some(item => item.mid === String(info.mid)))) {
+                return view.flash('Публикация удалена или недоступна')
+            }
+            trail.push({ chat: cur.chat, thread: cur.thread, anchor: cur.anchor, position: view.capturePosition(),
+                history: cur.history, canWrite: cur.canWrite, topics: cur.topics, subtitle: cur.subtitle })
+            if (trail.length > 8) trail.shift()
+            switchChannel({ chat, anchor: info.mid, script }, data)
+        } finally {
+            if (following === operation) { following = null; view.locating(false) }
+        }
+    }
+
+    function goBack() {
+        if (following) {
+            following = null
+            view.locating(false)
+            return true
+        }
+        if (!current || !trail.length) return false
+        switchChannel(trail.pop())
+        return true
+    }
+
+    function switchChannel(entry, snapshot) {
+        const { chat, thread = 0, anchor = 0, position } = entry
+        const adapter = current.adapter
+        following = null
+        reading = null
+        clearTimeout(openingTimer)
+        lastOlder = 0
+        pending.clear()
+        pressed.clear()
+        transfers.clear()
+        const cur = current = {
+            chat, thread, anchor, adapter, service: 'telegram', independent: true, confirmed: true, openedAt: Date.now(),
+            returnMid: Number(position?.mark?.id?.replace(/^s/, '')) || 0,
+            images: new Map(), topics: entry.topics, history: entry.history, canWrite: entry.canWrite,
+            script: entry.script || withImageMemo(adapter.data.HISTORY(chat.key, thread, anchor), newSession())
+        }
+        onNavigate(chat)
+        view.show({ ...chat, unread: 0, notice: null }, 'telegram', thread, trail.at(-1)?.chat.title, position)
+        view.setMismatch(false, '')
+        if (snapshot) {
+            presentData(tab(), cur, snapshot)
+            if (anchor) view.revealPost(String(anchor))
+        } else {
+            // Draw the saved rows immediately. The next live read can then
+            // insert new messages without losing the previous visual anchor.
+            if (cur.topics) view.setTopics(cur.topics, topicTitle(cur))
+            view.setCanWrite(!!cur.canWrite)
+            view.setSubtitle(entry.subtitle)
+            lastRows = buildTimeline(cur.history || [], Date.now())
+            redraw()
+            view.restorePosition(position)
+            poll(true)
+        }
+    }
+
     let lastPollAt = 0
     // Async work belongs to one open conversation, topic and webview instance.
     const owns = (w, cur) => !!cur && current === cur && !!w && tab() === w
@@ -420,11 +511,28 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
             if (Date.now() < cur.recoverUntil || data.picturesLoading || data.atEnd === false || data.atStart === false) return
             if (!cur.emptySeen) { cur.emptySeen = true; return }
         }
+        // A busy source may have moved past an entire page while a post was
+        // open. Ask once for the saved range before replacing the cached rows.
+        if (cur.returnMid) {
+            const mid = cur.returnMid
+            cur.returnMid = 0
+            if (!cur.anchor && !data.atStart && data.messages.length &&
+                data.messages.every(m => Number(String(m.id).replace(/^s/, '')) > mid)) {
+                cur.anchor = mid
+                cur.script = withImageMemo(cur.adapter.data.HISTORY(cur.chat.key, cur.thread, mid), newSession())
+                job.again = true
+                return
+            }
+        }
         cur.emptySeen = false
         cur.recoverUntil = 0
         if (!cur.confirmed) { cur.confirmed = true; view.setMismatch(false, ''); if (typeof cur.onConfirmed === 'function') cur.onConfirmed() }
+        presentData(w, cur, data)
+    }
+
+    function presentData(w, cur, data) {
         // a picture whose answer was lost: a new session, so the next read brings every picture again
-        if (missingImages(data.messages, cur.images)) cur.script = withImageMemo(cur.adapter.data.HISTORY(cur.chat.key, cur.thread), newSession())
+        if (missingImages(data.messages, cur.images)) cur.script = withImageMemo(cur.adapter.data.HISTORY(cur.chat.key, cur.thread, cur.anchor), newSession())
         cur.history = keepMediaSizes(cur.history || [], resolveImages(data.messages, cur.images))
         cur.atStart = data.atStart === true
         cur.canWrite = data.canWrite !== false
@@ -451,6 +559,7 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         if (data.forum && typeof cur.adapter.data.TOPICS === 'function') dataTopics(w, cur)
         const topic = data.forum ? topicTitle(cur) : ''
         const sub = [topic ? `Тема: ${topic}` : data.subtitle, cur.chat.messengerName].filter(Boolean).join(' · ')
+        cur.subtitle = sub
         view.setSubtitle(sub)
         onSubtitle(cur.chat, data.subtitle)
     }
@@ -507,6 +616,12 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
     // a page that says it has not reached the newest message yet ('more') is sent down again, a few times
     function jumpToNewest(tries = 0) {
         const w = tab()
+        if (w && current?.anchor) {
+            const cur = current
+            current = { ...cur, anchor: 0, returnMid: 0, readTarget: null, script: withImageMemo(cur.adapter.data.HISTORY(cur.chat.key, cur.thread), newSession()) }
+            poll(true)
+            return
+        }
         if (!w || !current || isData(current) || typeof current.adapter.BOTTOM !== 'string') return
         const mine = current
         current.wentUp = false
@@ -1018,6 +1133,8 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
 
     /** @returns {boolean} whether our window took over (the messenger has a chat adapter) */
     function open(chat, adapterId, onConfirmed) {
+        trail.length = 0
+        following = null
         const adapter = chatAdapterFor(adapterId)
         if (!adapter) { close(); return false }
         // pictures cross from the tab once per opened chat (chat-adapters.js withImageMemo)
@@ -1043,6 +1160,8 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
 
     /** @param {'tab'} [why] 'tab': the person goes on in the messenger's own tab, which keeps the chat (tab-home.js) */
     function close(why) {
+        trail.length = 0
+        following = null
         const chat = current && current.chat
         current = null
         transfers.clear()

@@ -319,6 +319,39 @@ test('MAX resolves the original chat on the attached message and passes a playab
     assert.equal((await f.run(mx.MEDIA(BIG)))?.data, 'data:video/mp4;base64,AAAA')
 })
 
+test('MAX skips an expired video link serving an error page with an MP4 content type', async () => {
+    const link = { type: 'FORWARD', chatId: -500, messageId: 88, message: { attaches: [{ _type: 'VIDEO', videoId: 31 }] } }
+    const f = fakeMax({ history: [msg(BIG, { link })], video: p => p.chatId === 77
+        ? { MP4_720: 'https://test.invalid/expired' } : { url: 'https://test.invalid/clip' } })
+    await f.run(mx.data.HISTORY('Олег Т'))
+    f.ctx.window.__ciPeerOverride = 'Олег Т'
+    const tried = []
+    f.ctx.fetch = async url => {
+        tried.push(url)
+        const body = url.endsWith('/expired') ? '<html>Link expired</html>' : '0000ftypisom'
+        return { ok: true, blob: async () => new Blob([body], { type: 'video/mp4' }) }
+    }
+    f.ctx.FileReader = class { readAsDataURL(blob) { this.result = 'data:' + blob.type + ';base64,AAAA'; this.onload() } }
+    assert.equal((await f.run(mx.MEDIA(BIG)))?.mime, 'video/mp4')
+    assert.deepEqual(tried, ['https://test.invalid/expired', 'https://test.invalid/clip'])
+})
+
+test('MAX preserves the exact single video in a forwarded message with an audio attachment', async () => {
+    const { buildTimeline } = require('../../renderer/all-inbox/timeline')
+    const link = { type: 'FORWARD', chatId: -500, messageId: 88, message: { attaches: [
+        { _type: 'VIDEO', videoId: 31 }, { _type: 'AUDIO' }
+    ] } }
+    const f = fakeMax({ history: [msg(BIG, { link })], video: () => ({ url: 'https://test.invalid/clip' }) })
+    const history = await f.run(mx.data.HISTORY('Олег Т'))
+    const row = buildTimeline(history.messages, Date.now()).find(r => r.id === BIG)
+    assert.equal(row.kind, 'video')
+    assert.equal(row.videoId, '31')
+    f.ctx.window.__ciPeerOverride = 'Олег Т'
+    f.ctx.fetch = async () => ({ ok: true, blob: async () => new Blob(['0000ftypisom'], { type: 'video/mp4' }) })
+    f.ctx.FileReader = class { readAsDataURL(blob) { this.result = 'data:' + blob.type + ';base64,AAAA'; this.onload() } }
+    assert.equal((await f.run(mx.MEDIA(row.id, row.videoId)))?.mime, 'video/mp4')
+})
+
 test('MAX keeps a video between two photos, and a single video stays a video', async () => {
     const v = { _type: 'VIDEO', videoId: 42, duration: 13 }
     const photo = id => ({ _type: 'PHOTO', photoId: id, baseUrl: 'https://test.invalid/' + id })

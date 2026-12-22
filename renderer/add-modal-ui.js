@@ -85,6 +85,7 @@ function createAddModalUiApi({
         try { parsed = new URL(withScheme) } catch { return null }
         if (!/^https?:$/.test(parsed.protocol) || !parsed.hostname.includes('.')) return null
         const host = parsed.hostname.replace(/^www\./, '')
+        if (isOkHome(text)) return null
         const base = host.split('.').slice(0, -1).join('.') || host
         return {
             custom: true,
@@ -217,12 +218,18 @@ function createAddModalUiApi({
         return wrap
     }
 
+    function isOkHome(query) {
+        return /^(?:https?:\/\/)?(?:www\.)?ok\.ru\/?$/i.test(query.trim())
+    }
+
     function filteredCatalog() {
         const q = ui.query.trim().toLowerCase()
         let list = catalog()
+        if (isOkHome(q)) return list.filter(m => m.url === 'https://ok.ru/')
         if (ui.category === 'top') list = list.filter((m) => m.popular)
         else if (ui.category !== 'all' && ui.category !== 'custom') list = list.filter((m) => (m.category || 'messengers') === ui.category)
-        if (q) list = list.filter((m) => m.name.toLowerCase().includes(q) || getCaption(m.name, language()).toLowerCase().includes(q))
+        if (q) list = list.filter((m) => m.aliases?.some(alias => alias.startsWith(q)) ||
+            m.name.toLowerCase().includes(q) || getCaption(m.name, language()).toLowerCase().includes(q))
         return list
     }
 
@@ -399,6 +406,7 @@ function createAddModalUiApi({
         delete payload.popular
         delete payload.hidden
         delete payload.category
+        delete payload.aliases
         await addMessenger({ ...payload, name: options.name }, { folderId: options.folderId || null, vpn: options.vpn })
         if (!messenger.custom) rememberRecent(messenger.name)
         if (keepOpen) {
@@ -437,7 +445,7 @@ function createAddModalUiApi({
     // The search field: typing filters, Enter picks the only match / pasted link.
     function onSearchInput(value) {
         ui.query = value
-        if (parseCustomSite(value) && ui.category !== 'custom') ui.category = 'all'
+        if (isOkHome(value) || (parseCustomSite(value) && ui.category !== 'custom')) ui.category = 'all'
         renderRail()
         fillMessengerGrid()
     }

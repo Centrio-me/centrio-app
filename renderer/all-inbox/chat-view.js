@@ -106,12 +106,15 @@ function stuckCard(chat, service, { onReload, onOpenInTab }) {
     return box
 }
 
-function createChatView({ onReloadTab = null, onNewest = () => {}, onReachEnd = () => {}, onDismissPending = () => {}, host, onSend, onOpenInTab, onClose, onOlder, onLink, onPicture, onPickFiles, onDescribeFiles, onPasteImage, canReply = () => false, onEdit = null, canEdit = () => false, onReact = null, reactionsFor = () => [], onDelete = null, canDelete = () => false, onMedia = () => Promise.resolve(null), canPlay = () => false, onFile = null, canFile = () => false, onInfo = null, canInfo = () => false, onVote = null, canVote = () => false, onTopic = null, onTopicEdit = null, canTopicEdit = () => false, onTranscribe = null, canTranscribe = () => false }) {
+function createChatView({ onBack = () => false, onReloadTab = null, onNewest = () => {}, onReachEnd = () => {}, onDismissPending = () => {}, host, onSend, onOpenInTab, onClose, onOlder, onLink, onPicture, onPickFiles, onDescribeFiles, onPasteImage, canReply = () => false, onEdit = null, canEdit = () => false, onReact = null, reactionsFor = () => [], onDelete = null, canDelete = () => false, onMedia = () => Promise.resolve(null), canPlay = () => false, onFile = null, canFile = () => false, onInfo = null, canInfo = () => false, onVote = null, canVote = () => false, onTopic = null, onTopicEdit = null, canTopicEdit = () => false, onTranscribe = null, canTranscribe = () => false }) {
     const root = el('section', 'aic')
     root.hidden = true
     root.dataset.bg = readBackground()
     root.innerHTML = `
         <header class="aic-head">
+            <button type="button" class="aic-btn aic-icon aic-back" hidden aria-label="Назад" title="Назад (Esc)">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12H4m7-7-7 7 7 7"/></svg>
+            </button>
             <div class="aic-ava"></div>
             <div class="aic-who"><div class="aic-title"></div><div class="aic-sub"></div></div>
             <button type="button" class="aic-btn aic-icon aic-search-btn" title="Поиск в переписке (Ctrl+F)" aria-label="Поиск в переписке">
@@ -291,6 +294,7 @@ function createChatView({ onReloadTab = null, onNewest = () => {}, onReachEnd = 
     })
 
     q('.aic-open').addEventListener('click', onOpenInTab)
+    q('.aic-back').addEventListener('click', onBack)
     q('.aic-x').addEventListener('click', onClose)
     // Esc closes the conversation, as in Telegram — after the emoji panel, the answer strip, the menu and the photo
     root.addEventListener('keydown', (e) => {
@@ -298,7 +302,7 @@ function createChatView({ onReloadTab = null, onNewest = () => {}, onReachEnd = 
         e.preventDefault()
         // the field's menu or the emoji panel goes first
         if (composer.hasPopup()) { composer.closePopups(); return }
-        onClose()
+        if (!onBack()) onClose()
     })
     // a click on the history (or a photo or the search just closed) leaves the focus on the page, outside the window:
     // Esc and Ctrl+F still belong to the open conversation, unless the person is typing somewhere else
@@ -311,7 +315,7 @@ function createChatView({ onReloadTab = null, onNewest = () => {}, onReachEnd = 
         // a window of Centrio over everything (settings, a modal) keeps its own keys
         if (document.querySelector('.modal.active, .modal-overlay.active') || [...document.querySelectorAll('[role="dialog"]')].some((d) => !root.contains(d) && d.offsetParent)) return
         if ((e.ctrlKey || e.metaKey) && e.code === 'KeyF') { e.preventDefault(); search.open(); return }
-        if (e.key === 'Escape' && !lightbox.isOpen() && menu.hidden && !bgMenu.isOpen() && askBox.hidden) { e.preventDefault(); onClose() }
+        if (e.key === 'Escape' && !lightbox.isOpen() && menu.hidden && !bgMenu.isOpen() && askBox.hidden) { e.preventDefault(); if (!onBack()) onClose() }
     })
     // the conversation sticks to its newest message until the person scrolls up; pictures that load late keep it there
     let stick = true
@@ -326,8 +330,10 @@ function createChatView({ onReloadTab = null, onNewest = () => {}, onReachEnd = 
     }
     let inputTop = null
     let restoredTop = null
+    let returning = false
     let layoutWidth = 0
     const touched = () => {
+        returning = false
         restoredTop = null
         touchedAt = Date.now()
         inputTop = scroll.scrollTop
@@ -410,6 +416,7 @@ function createChatView({ onReloadTab = null, onNewest = () => {}, onReachEnd = 
     // «down» goes to the newest message: the page behind is told to bring its own newest first (it had dropped them while earlier
     // ones were loaded above, and the conversation stopped at some past day — Oleg, 2026-11-22)
     down.addEventListener('click', () => {
+        returning = false
         stick = true
         reading = null
         inputTop = null
@@ -823,13 +830,38 @@ function createChatView({ onReloadTab = null, onNewest = () => {}, onReachEnd = 
 
     return {
         revealNotice,
+        flash,
+        locating(on) {
+            q('.aic-head').classList.toggle('is-locating', on)
+            root.setAttribute('aria-busy', String(on))
+        },
+        capturePosition() {
+            return { mark: topMessageMark(), top: scroll.scrollTop, unseen, startId, composer: composer.navigationState() }
+        },
+        restorePosition(saved) {
+            composer.restoreNavigation(saved.composer)
+            unseen = saved.unseen
+            if (!saved.mark || !restoreMessageMark(saved.mark)) scroll.scrollTop = saved.top
+            stick = false
+            returning = !!saved.mark
+            restoredTop = scroll.scrollTop
+            rememberPosition()
+            refreshDown()
+        },
+        revealPost(id) {
+            return revealRow(lastRows.find(row => row.id === id || row.album?.some(item => item.mid === id)))
+        },
         updatePhoto(chat) {
             if (!root.hidden && chat.id === openingFor.chat?.id && !chat.icon) contactPhoto(q('.aic-ava'), chat.avatar, initials(chat.title))
         },
-        show(chat, service = '', thread = 0) {
+        show(chat, service = '', thread = 0, backTitle = '', saved = null) {
             const switching = !root.hidden && openingFor.chat?.id !== chat.id
             root.hidden = false
             openingFor = { chat, service }
+            q('.aic-back').hidden = !backTitle
+            q('.aic-back').title = backTitle ? 'Назад к «' + backTitle + '» (Esc)' : 'Назад (Esc)'
+            q('.aic-head').classList.remove('is-locating')
+            root.removeAttribute('aria-busy')
             closeMenu()
             toast.hidden = true
             toggleBackgrounds(false)
@@ -840,6 +872,7 @@ function createChatView({ onReloadTab = null, onNewest = () => {}, onReachEnd = 
             document.dispatchEvent(new CustomEvent('close-all-popups'))
             lastSig = null
             stick = true
+            returning = false
             reading = null
             restoredTop = null
             layoutWidth = 0
@@ -857,7 +890,7 @@ function createChatView({ onReloadTab = null, onNewest = () => {}, onReachEnd = 
             unseen = 0
             unreadAtOpen = Math.max(0, Number(chat.unread) || 0)
             pendingNotice = chat.notice ? { notice: chat.notice, until: Date.now() + 5000 } : null
-            startId = ''
+            startId = saved?.startId || ''
             list.replaceChildren(openingMark(chat, service))
             // The first open already fades the whole panel in. For subsequent
             // switches fade just the content without forcing synchronous layout.
@@ -901,9 +934,13 @@ function createChatView({ onReloadTab = null, onNewest = () => {}, onReachEnd = 
             sub.classList.toggle('is-online', /^(в сети|online)(?:$|[\s,·])/i.test(text))
         },
         update(rows, sig, currentUnread) {
+            // The cached list may end exactly at the saved message. Catch up
+            // with posts that arrived while away before resuming auto-scroll.
+            const preserveReturn = returning
+            returning = false
             if (sig === lastSig) return
             acceptPendingScroll()
-            const nearBottom = stick || atBottom() || !lastSig
+            const nearBottom = stick || (!preserveReturn && atBottom()) || !lastSig
             const fromBottom = scroll.scrollHeight - scroll.scrollTop
             // the message at the top of the view and how far under the top edge it stands: the place is kept by this message, not by
             // the distance to the bottom — pictures and previews that settle above change that distance (Oleg, 2026-11-22: jumps)

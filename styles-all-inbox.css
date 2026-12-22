@@ -580,6 +580,12 @@ html[data-mode="light"] .aic, html[data-theme="light"] .aic {
 
 .aic-author { margin-bottom: 1px; color: var(--name, #6ab2f2); font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .aic-fwd { margin-bottom: 2px; color: var(--name, #6ab2f2); font-size: 13px; }
+button.aic-fwd { display: block; border: 0; background: none; padding: 0; text-align: left; font-family: inherit; cursor: pointer; overflow-wrap: anywhere; }
+button.aic-fwd:hover { text-decoration: underline; text-underline-offset: 3px; }
+button.aic-fwd:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.aic-head .aic-btn.aic-back[hidden] { display: none; }
+.aic-head .aic-back { flex-shrink: 0; }
+.aic-head.is-locating .aic-ava { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* blue on an own (accent) bubble could not be read */
 .aic-row.is-out .aic-fwd { color: var(--out-fg); opacity: .8; }
 /* forwarded with no words: the time does not lie on the line */

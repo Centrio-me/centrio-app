@@ -6,8 +6,12 @@ const OFFLINE_AFTER_SEC = 90
 const AWAY_AFTER_IDLE_SEC = 300
 const BEAT_MINUTES = 0.5
 
+function isLive(beat, now) {
+    return Boolean(beat?.open && now - new Date(beat.at) <= OFFLINE_AFTER_SEC * 1000)
+}
+
 function statusFor(beat, now, inHours) {
-    const fresh = beat && beat.open && (now - new Date(beat.at)) / 1000 <= OFFLINE_AFTER_SEC
+    const fresh = isLive(beat, now)
     const working = fresh && beat.idleSec < AWAY_AFTER_IDLE_SEC
     if (working) return 'working'
     if (!inHours) return 'off_hours'
@@ -15,14 +19,17 @@ function statusFor(beat, now, inHours) {
     return 'away'
 }
 
-// The device the person is actually at: open, least idle, newest.
-function pickPersonBeat(beats) {
+// Ignore old devices when comparing idle time. Keep the latest heartbeat
+// for the offline timestamp when no device is live.
+function pickPersonBeat(beats, now = Date.now()) {
     if (!beats || beats.length === 0) return null
-    return [...beats].sort((a, b) =>
-        (Number(b.open) - Number(a.open)) ||
-        (a.idleSec - b.idleSec) ||
-        (new Date(b.at) - new Date(a.at))
-    )[0]
+    return [...beats].sort((a, b) => {
+        const aLive = isLive(a, now)
+        const bLive = isLive(b, now)
+        if (aLive !== bLive) return aLive ? -1 : 1
+        if (aLive && a.idleSec !== b.idleSec) return a.idleSec - b.idleSec
+        return new Date(b.at) - new Date(a.at)
+    })[0]
 }
 
 function activeMinutesOf(beat) {
@@ -57,7 +64,7 @@ function sinceFor(status, beat, daily, now) {
 function buildLivePerson({ member, beats, stats, assignments, daily, now, inHours }) {
     const active = new Map(assignments.filter((a) => !a.paused).map((a) => [a.id, a]))
     const liveStats = stats.filter((s) => active.has(s.messengerKey))
-    const beat = pickPersonBeat(beats)
+    const beat = pickPersonBeat(beats, now)
     const status = statusFor(beat, now, inHours)
 
     let longestWait = null
@@ -83,7 +90,7 @@ function buildLivePerson({ member, beats, stats, assignments, daily, now, inHour
         waitingCount,
         longestWait,
         signInProblems: liveStats.filter((s) => s.loginState === 'out').length,
-        devices: new Set(beats.filter((b) => b.open).map((b) => b.deviceKeyId || 'unknown')).size,
+        devices: new Set(beats.filter((b) => isLive(b, now)).map((b) => b.deviceKeyId || 'unknown')).size,
         activeMinToday: daily ? Math.round(daily.activeMin) : 0,
         messengers: assignments.map((a) => {
             const s = a.paused ? null : liveStats.find((x) => x.messengerKey === a.id)

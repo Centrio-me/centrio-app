@@ -9,6 +9,35 @@ const ME = 100
 const USER = 200
 const GROUP = -300
 
+test('Telegram forwarded channel headers, cross-channel quotes and linked text keep their distinct destinations', async () => {
+    const { buildTimeline } = require('../../renderer/all-inbox/timeline')
+    const source = { _: 'peerChannel', channel_id: 555 }
+    const t = fakeTelegram({ peers: { [-555]: { title: 'Канал' } }, history: { [GROUP]: [
+        msg(1, { message: 'Важное', fwd_from: { from_id: source, channel_post: 73 } }),
+        msg(2, { message: 'Ответ', reply_to: { reply_to_peer_id: source, reply_to_msg_id: 78, quote_text: 'Цитата' } }),
+        msg(3, { message: 'Читайте здесь', entities: [{ _: 'messageEntityTextUrl', offset: 8, length: 5, url: 'https://t.me/newsroom/15' }] }),
+        msg(4, { message: 'Обычная пересылка', fwd_from: { from_name: 'Пользователь' } })
+    ] } })
+    const data = await t.run(HISTORY(GROUP))
+    const rows = buildTimeline(data.messages, Date.now()).filter(m => m.type === 'msg')
+    assert.equal(rows[0].forwardUrl, 'https://t.me/c/555/73')
+    assert.equal(rows[1].reply, 'Цитата')
+    assert.equal(rows[1].replyUrl, 'https://t.me/c/555/78')
+    assert.deepEqual(rows[2].channelLinks, [{ offset: 8, length: 5, url: 'https://t.me/newsroom/15' }])
+    assert.ok(!rows[3].forwardUrl)
+})
+
+test('anchored Telegram history requests the post itself and does not mark the latest messages read', async () => {
+    const t = fakeTelegram({ peers: {}, history: { [GROUP]: [msg(51, { message: 'Текст' })] } })
+    const page = await t.run(HISTORY(GROUP, 0, 51))
+    assert.equal(t.calls.getHistory[0].offsetId, 51)
+    assert.ok(t.calls.getHistory[0].backLimit > 0)
+    assert.equal(page.atEnd, false)
+    assert.equal(page.readTarget, null)
+    await t.run(HISTORY(GROUP))
+    assert.equal(t.calls.getHistory[1].offsetId, undefined)
+})
+
 function fakeTelegram({ peers, history, dialog = {}, canSend = true, topics = [], threads = {} }) {
     const calls = { sendText: [], readHistory: [], getHistory: [], sendFile: [] }
     const managers = {

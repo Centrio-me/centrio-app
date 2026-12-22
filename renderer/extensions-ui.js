@@ -5,6 +5,7 @@ function createExtensionsUiApi({
     tGet,
     requirePro,
     onExtensionToggle,
+    takeScreenshot,
     refreshUser,
     extTools
 }) {
@@ -146,6 +147,24 @@ function createExtensionsUiApi({
             </div>`
         const input = card.querySelector('input')
         input.addEventListener('change', () => onChange(input.checked, input))
+        if (def.id === 'screenshot' && !locked && takeScreenshot) {
+            const icon = card.querySelector('.ext-card-icon')
+            const action = document.createElement('button')
+            action.type = 'button'
+            action.className = 'ext-card-icon ext-capture'
+            action.style.cssText = icon.style.cssText
+            action.title = tGet('extensions.screenshot.action')
+            action.setAttribute('aria-label', action.title)
+            action.append(...icon.childNodes)
+            icon.replaceWith(action)
+            const sync = () => { action.disabled = !input.checked }
+            input.addEventListener('change', sync)
+            sync()
+            action.addEventListener('click', () => {
+                document.getElementById('closeSettingsBtn')?.click()
+                takeScreenshot()
+            })
+        }
         item.append(card)
         if (typeof def.renderSettings === 'function') {
             const box = document.createElement('div')

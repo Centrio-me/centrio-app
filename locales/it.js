@@ -148,7 +148,7 @@ module.exports = {
         extDarkModeName:  'Modalità scura forzata',
         extDarkModeDesc:  'Clic destro → attiva tema scuro su qualsiasi servizio',
         extScreenshotName:'Screenshot',
-        extScreenshotDesc:'Clic destro → cattura la pagina corrente',
+        extScreenshotDesc: 'Attiva la funzione e fai clic sulla fotocamera qui o nella barra laterale (… in modalità compatta). Verrà acquisita tutta la finestra di Centrio.',
         extBuiltIn:       'Integrato',
         extEnabled:       'Attivo',
         extDisabled:      'Disattivo',
@@ -919,6 +919,8 @@ module.exports = {
         supportAttachErrType: 'Si possono allegare solo immagini',
 
         supportAttachErrSize: 'L’immagine è troppo grande, massimo 5 MB',
+        supportAttachBatch: 'Le immagini insieme sono troppo grandi. Inviale separatamente.',
+        supportSendFailed: 'Invio non riuscito. Verifica la connessione e riprova.',
 
         supportAttachErrCount: 'Si possono allegare al massimo 4 immagini',
 
@@ -1625,7 +1627,17 @@ module.exports = {
         adblock:    { title: 'AdBlock',              desc: 'Blocca annunci e tracker in tutti i servizi' },
         translate:  { title: 'Traduttore',           desc: 'Seleziona testo e fai clic destro per tradurre' },
         grammarly:  { title: 'Grammarly',            desc: 'Controllo grammatica e stile del testo' },
-        screenshot: { title: 'Screenshot',           desc: 'Clic destro per catturare la pagina' },
+        screenshot: {
+            title: 'Screenshot',
+            action: 'Cattura finestra',
+            desc: 'Attiva la funzione e fai clic sulla fotocamera qui o nella barra laterale (… in modalità compatta). Verrà acquisita tutta la finestra di Centrio.',
+            copied: 'Schermata copiata',
+            saved: 'Schermata salvata e copiata',
+            savedOnly: 'Salvata. Appunti non disponibili.',
+            saveFailed: 'Schermata copiata, ma salvataggio non riuscito.',
+            copyFailed: 'Appunti non disponibili. Prova a salvare il file.',
+            failed: 'Acquisizione non riuscita. Riprova.'
+        },
         darkmode:   { title: 'Modalita scura',       desc: 'Clic destro per attivare il tema scuro' },
         split:      { title: 'Schermo diviso',       desc: 'Apri due servizi affiancati in una finestra' },
         notes:      { title: 'Note',                  desc: 'Note e liste della spesa, sincronizzate tra i dispositivi' },

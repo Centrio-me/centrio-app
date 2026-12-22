@@ -34,8 +34,19 @@ test('pickPersonBeat prefers the open device with less idle time', () => {
         { deviceKeyId: 'b', at: ago(20), open: true, idleSec: 10 },
         { deviceKeyId: 'c', at: ago(1), open: false, idleSec: 0 }
     ]
-    assert.equal(pickPersonBeat(beats).deviceKeyId, 'b')
+    assert.equal(pickPersonBeat(beats, NOW).deviceKeyId, 'b')
     assert.equal(pickPersonBeat([]), null)
+})
+
+test('a stale device cannot mask an open device, including the 90 second boundary', () => {
+    const stale = { open: true, at: ago(130), idleSec: 0 }
+    for (const [age, idleSec, expected] of [[8, 3, 'working'], [90, 305, 'away'], [91, 4, 'offline']]) {
+        const fresh = { open: true, at: ago(age), idleSec }
+        const beats = [stale, fresh, { open: false, at: ago(2), idleSec: 0 }]
+        const row = buildLivePerson({ member: {}, beats, stats: [], assignments: [], now: NOW, inHours: true })
+        assert.equal(row.status, expected)
+        assert.equal(row.devices, age <= 90 ? 1 : 0)
+    }
 })
 
 test('a beat adds half a minute of work only when the person is at the computer', () => {

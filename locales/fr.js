@@ -148,7 +148,7 @@ module.exports = {
         extDarkModeName:  'Mode sombre forcé',
         extDarkModeDesc:  'Clic droit → activer le thème sombre sur n\'importe quel service',
         extScreenshotName:'Capture d\'écran',
-        extScreenshotDesc:'Clic droit → capturer la page actuelle',
+        extScreenshotDesc: 'Activez cette option, puis cliquez sur la caméra ici ou dans la barre latérale (… en mode compact). Toute la fenêtre Centrio sera capturée.',
         extBuiltIn:       'Intégré',
         extEnabled:       'Activé',
         extDisabled:      'Désactivé',
@@ -919,6 +919,8 @@ module.exports = {
         supportAttachErrType: 'Seules les images peuvent être jointes',
 
         supportAttachErrSize: 'L’image est trop grande, 5 Mo maximum',
+        supportAttachBatch: 'Ces images sont trop lourdes ensemble. Envoyez-les séparément.',
+        supportSendFailed: 'Envoi impossible. Vérifiez la connexion et réessayez.',
 
         supportAttachErrCount: 'Vous ne pouvez joindre que 4 images au maximum',
 
@@ -1625,7 +1627,17 @@ module.exports = {
         adblock:    { title: 'AdBlock',             desc: 'Bloquer publicites et traceurs dans tous les services' },
         translate:  { title: 'Traducteur',          desc: 'Selectionnez du texte et faites un clic droit pour traduire' },
         grammarly:  { title: 'Grammarly',           desc: 'Verification de la grammaire et du style' },
-        screenshot: { title: 'Capture ecran',       desc: 'Clic droit pour capturer la page actuelle' },
+        screenshot: {
+            title: 'Capture ecran',
+            action: 'Capturer la fenêtre',
+            desc: 'Activez cette option, puis cliquez sur la caméra ici ou dans la barre latérale (… en mode compact). Toute la fenêtre Centrio sera capturée.',
+            copied: 'Capture copiée',
+            saved: 'Capture enregistrée et copiée',
+            savedOnly: 'Enregistrement réussi. Presse-papiers indisponible.',
+            saveFailed: 'Capture copiée, mais enregistrement impossible.',
+            copyFailed: 'Presse-papiers indisponible. Essayez de sauvegarder le fichier.',
+            failed: 'Échec de la capture. Réessayez.'
+        },
         darkmode:   { title: 'Mode sombre force',   desc: 'Clic droit pour activer le theme sombre' },
         split:      { title: 'Ecran partage',       desc: 'Ouvrez deux services cote a cote dans une fenetre' },
         notes:      { title: 'Notes',                 desc: 'Notes et listes de courses, synchronisees entre appareils' },

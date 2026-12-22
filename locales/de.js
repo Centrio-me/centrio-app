@@ -148,7 +148,7 @@ module.exports = {
         extDarkModeName:  'Dark Mode erzwingen',
         extDarkModeDesc:  'Rechtsklick → Dunkles Theme für jeden Dienst aktivieren',
         extScreenshotName:'Screenshot',
-        extScreenshotDesc:'Rechtsklick → Aktuelle Seite aufnehmen',
+        extScreenshotDesc: 'Nach dem Einschalten hier oder in der Seitenleiste auf die Kamera klicken (im kompakten Modus unter …). Das gesamte Centrio-Fenster wird erfasst.',
         extBuiltIn:       'Integriert',
         extEnabled:       'Aktiv',
         extDisabled:      'Deaktiviert',
@@ -919,6 +919,8 @@ module.exports = {
         supportAttachErrType: 'Es können nur Bilder angehängt werden',
 
         supportAttachErrSize: 'Das Bild ist zu groß, höchstens 5 MB',
+        supportAttachBatch: 'Die Bilder sind zusammen zu groß. Bitte einzeln senden.',
+        supportSendFailed: 'Senden fehlgeschlagen. Verbindung prüfen und erneut versuchen.',
 
         supportAttachErrCount: 'Es können höchstens 4 Bilder angehängt werden',
 
@@ -1625,7 +1627,17 @@ module.exports = {
         adblock:    { title: 'AdBlock',              desc: 'Werbung und Tracker in allen Diensten blockieren' },
         translate:  { title: 'Ubersetzer',           desc: 'Text markieren und Rechtsklick zum Uebersetzen' },
         grammarly:  { title: 'Grammarly',            desc: 'Grammatik- und Stilpruefung fuer Texte' },
-        screenshot: { title: 'Screenshot',           desc: 'Rechtsklick zum Aufnehmen der aktuellen Seite' },
+        screenshot: {
+            title: 'Screenshot',
+            action: 'Fenster aufnehmen',
+            desc: 'Nach dem Einschalten hier oder in der Seitenleiste auf die Kamera klicken (im kompakten Modus unter …). Das gesamte Centrio-Fenster wird erfasst.',
+            copied: 'Screenshot kopiert',
+            saved: 'Screenshot gespeichert und kopiert',
+            savedOnly: 'Gespeichert. Zwischenablage nicht verfügbar.',
+            saveFailed: 'Kopiert. Speichern fehlgeschlagen.',
+            copyFailed: 'Zwischenablage nicht verfügbar. Als Datei speichern.',
+            failed: 'Aufnahme fehlgeschlagen. Bitte erneut versuchen.'
+        },
         darkmode:   { title: 'Dark Mode erzwingen',  desc: 'Rechtsklick zum Aktivieren des dunklen Themes' },
         split:      { title: 'Geteilter Bildschirm', desc: 'Zwei Dienste nebeneinander in einem Fenster' },
         notes:      { title: 'Notizen',               desc: 'Notizen und Einkaufslisten, geraeteuebergreifend synchronisiert' },

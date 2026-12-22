@@ -52,6 +52,40 @@ function telegramVoice() {
     } }
 }
 
+function telegramPosts() {
+    const channel = { _: 'channel', id: 512, title: 'Канал с цитатой', pFlags: { broadcast: true } }
+    const source = { _: 'channel', id: 513, title: 'Источник', pFlags: { broadcast: true } }
+    const m = window.rootScope.managers
+    m.appChatsManager = { getChat: async id => [channel, source].find(c => c.id === id) }
+    m.appUsersManager.resolveUsername = async name => name === 'newsroom' ? channel : null
+    m.appMessagesIdsManager = { generateMessageId: async id => 10000 + id }
+    m.appMessagesManager.canSendToPeer = async id => id === 42
+    window.testNewest = 60
+    m.appMessagesManager.getHistory = async o => {
+        const origin = o.peerId === 42
+        const count = origin ? window.testNewest : 60
+        const messages = Array.from({ length: count }, (_, i) => {
+            const mid = origin ? i + 1 : 10001 + i
+            const entry = { _: 'message', fromId: o.peerId, mid, date: 1765180800 + i, pFlags: {}, message: 'Сообщение ' + mid }
+            if (origin && (mid === 23 || mid === 63)) entry.message = 'https://t.me/newsroom/35'
+            if (origin && mid === 62) entry.message = 'https://t.me/newsroom/999'
+            if (o.peerId === -512 && mid === 10035) {
+                entry.message = 'Цитата из другого канала'
+                entry.fwd_from = { from_id: { _: 'peerChannel', channel_id: 513 }, channel_post: 11 }
+            }
+            return entry
+        })
+        if (origin && count > 100) {
+            const end = o.offsetId ? Math.min(count, o.offsetId + o.backLimit) : count
+            const part = messages.slice(Math.max(0, end - o.limit), end)
+            if (o.offsetId) window.testReturnAnchor = o.offsetId
+            return { history: part.map(x => x.mid), messages: part, count, isEnd: { top: end <= o.limit, bottom: end === count } }
+        }
+        if (!origin && !o.offsetId) return { history: [], count: 0 }
+        return { history: messages.map(x => x.mid), messages, count, isEnd: { top: true, bottom: origin } }
+    }
+}
+
 function max(decode) {
     document.body.innerHTML = '<div class="scrollListContent"><div class="item"><button class="cell">' +
         '<span class="text">Second</span><span class="text">Тест</span><span class="counter">1</span></button></div></div>'
@@ -276,6 +310,59 @@ module.exports = async function check({ app, page, click }) {
     await page.locator('.aic-voice-words').filter({ hasText: 'Текст голосового' }).waitFor({ timeout: 4500 })
     assert.equal(await page.evaluate(() => document.getElementById('webview-test-2').executeJavaScript('window.appImManager.chat.peerId')), 99)
     console.log('PASS Telegram voice transcript comes from the requested chat and the tab stays where it was')
+    await page.evaluate(async code => {
+        await document.getElementById('webview-test-2').executeJavaScript(code)
+        window.__centrioAllInbox.openChatView({ messengerId: 'test-2', key: '42', id: 'test-2::42', title: 'Чат для возврата' }, 'telegram')
+    }, '(' + telegramPosts.toString() + ')()')
+    const sourceLink = page.locator('.aic-row[data-id="23"] .aic-link')
+    await sourceLink.waitFor({ timeout: 5000 })
+    const sourceDraft = page.locator('.aic textarea:visible').first()
+    await sourceDraft.fill('Черновик для возврата')
+    await sourceLink.evaluate(el => el.scrollIntoView({ block: 'center' }))
+    const position = loc => loc.evaluate(el => el.getBoundingClientRect().top - el.closest('.aic-scroll').getBoundingClientRect().top)
+    const originalOffset = await position(sourceLink)
+    const windows = app.windows().length
+    await sourceLink.click({ timeout: 3500 })
+    const forward = page.locator('.aic-row[data-id="10035"] button.aic-fwd')
+    await forward.waitFor({ timeout: 4200 })
+    const forwardOffset = await position(forward)
+    assert.ok(forwardOffset > 0 && forwardOffset < 640)
+    await forward.click({ timeout: 3000 })
+    await page.locator('.aic-title').filter({ hasText: 'Источник' }).waitFor({ timeout: 3500 })
+    assert.ok(await position(page.locator('.aic-row[data-id="10011"]')) > 0)
+    await page.evaluate(() => document.getElementById('webview-test-2').executeJavaScript('window.testNewest += 4'))
+    await page.locator('.aic-back').click({ timeout: 3000 })
+    await forward.waitFor({ timeout: 3500 })
+    assert.ok(Math.abs((await position(forward)) - forwardOffset) < 3)
+    await page.keyboard.press('Escape')
+    await sourceLink.waitFor({ timeout: 3500 })
+    await page.locator('.aic-row[data-id="64"]').waitFor({ timeout: 4500 })
+    assert.ok(Math.abs((await position(sourceLink)) - originalOffset) < 3)
+    assert.equal(await sourceDraft.inputValue(), 'Черновик для возврата')
+    assert.ok(await page.locator('.aic-back').isHidden())
+    const tailLink = page.locator('.aic-row[data-id="63"] .aic-link')
+    await tailLink.evaluate(el => el.closest('.aic-scroll').scrollTop = 100000)
+    const tailOffset = await position(tailLink)
+    await tailLink.click({ timeout: 3500 })
+    await forward.waitFor({ timeout: 3500 })
+    await page.evaluate(() => document.getElementById('webview-test-2').executeJavaScript('window.testNewest += 4'))
+    await page.locator('.aic-back').click({ timeout: 3000 })
+    await page.locator('.aic-row[data-id="68"]').waitFor({ timeout: 4500 })
+    assert.ok(Math.abs((await position(tailLink)) - tailOffset) < 3, 'return to the former bottom must keep its position')
+    await page.locator('.aic-row[data-id="62"] .aic-link').click({ timeout: 3000 })
+    await page.getByText('Публикация удалена или недоступна', { exact: true }).waitFor({ timeout: 3000 })
+    assert.ok(await page.locator('.aic-back').isHidden())
+    assert.equal(await sourceDraft.inputValue(), 'Черновик для возврата')
+    await tailLink.click({ timeout: 3500 })
+    await forward.waitFor({ timeout: 3500 })
+    await page.evaluate(() => document.getElementById('webview-test-2').executeJavaScript('window.testNewest += 120'))
+    await page.locator('.aic-back').click({ timeout: 3000 })
+    await page.locator('.aic-row[data-id="70"]').waitFor({ timeout: 4500 })
+    assert.ok(await page.evaluate(() => document.getElementById('webview-test-2').executeJavaScript('window.testReturnAnchor > 0')))
+    assert.ok(Math.abs((await position(tailLink)) - tailOffset) < 3, 'keep the position even after more than a page of new posts')
+    assert.equal(app.windows().length, windows)
+    assert.equal(await page.evaluate(() => document.getElementById('webview-test-2').executeJavaScript('window.appImManager.chat.peerId')), 99)
+    console.log('PASS Telegram link and forwarded post, nested Back and Escape, same message position and draft after new posts')
     await click('#allInboxBtn')
     const notify = (channel, payload) => app.evaluate(({ BrowserWindow }, [event, data]) => {
         const win = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().endsWith('index.html'))
@@ -435,13 +522,18 @@ module.exports = async function check({ app, page, click }) {
     await page.keyboard.press('Escape')
     const notes = page.locator('.split-tool[data-tool="notes"]')
     await notes.waitFor({ timeout: 3500 })
-    await notify('notification-clicked-id', { messengerId: 'test-2', title: 'Телемост', nid: 'n1' })
+    const chatUrl = await page.evaluate(async () => {
+        const view = document.getElementById('webview-test-2')
+        await view.executeJavaScript('void (window.__centrioOpenNotif = () => false)')
+        return new URL('#chat/12', view.getURL()).href
+    })
+    await notify('notification-clicked-id', { messengerId: 'test-2', title: 'Телемост', nid: 'n1', url: chatUrl })
     await page.waitForFunction(() => document.activeElement?.id === 'webview-test-2', null, { timeout: 3500 })
-    await page.waitForTimeout(450)
+    await page.waitForFunction(url => document.getElementById('webview-test-2').getURL() === url, chatUrl, { timeout: 3500 })
     assert.ok(await original.isVisible())
     assert.ok(await notes.isVisible())
     assert.equal(await input.inputValue(), 'Сохранить после смены сети')
-    console.log('PASS three panes with inbox, notes and meeting, draft retained on popup and delayed guest click')
+    console.log('PASS three panes with inbox, notes and meeting, notification opens the exact chat link and retains draft')
     await click('.split-tool[data-tool="inbox"] .split-tool-change')
     await click('#studioPopup [data-member="test-1"]')
     assert.ok(!await original.isVisible(), 'Replacing the inbox itself should close the conversation')

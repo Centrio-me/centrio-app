@@ -346,6 +346,7 @@ function __mxdBuild(chatId, h) {
             avatarText: '',
             group: group ? 'u' + m.sender + '_' + groupN : '',
             forwarded: fwd ? (nameOf(fwd.message.sender) || fwd.chatName || 'пересланное') : '',
+            videoId: kind === 'video' ? String(first.videoId || first.id || '') : '',
             reply: reply ? __mxdLine(reply).slice(0, 140) : '',
             replyId: reply ? String(m.link.messageId || reply.id || '') : '',
             replyTitle: reply ? nameOf(reply.sender).slice(0, 80) : '',
@@ -633,6 +634,10 @@ function maxData({ IMAGE_HELPER }) {
                     if (a._type === 'VIDEO') {
                         // Codecs in the HTTP header are not part of the media type accepted by the player.
                         var mime = blob.type.split(';')[0].trim();
+                        // Expired links can return a 200 error document labelled video/mp4.
+                        // Keep trying the other encodings or the forwarded post's source.
+                        var prefix = (await blob.slice(0, 96).text()).trimStart();
+                        if (/^(?:<!doctype|<html|<[?]xml|<error|[{}]"|#EXTM3U)/i.test(prefix)) return null;
                         if (!/^video[/][a-z0-9.+_-]+$/i.test(mime)) {
                             if (await blob.slice(4, 8).text() !== 'ftyp') return null;
                             mime = 'video/mp4';

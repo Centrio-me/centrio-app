@@ -7,6 +7,7 @@ const MONTHS_RU = ['января', 'февраля', 'марта', 'апреля
 const KINDS = new Set(['text', 'photo', 'video', 'voice', 'sticker', 'file', 'contact', 'poll', 'service'])
 
 const { decodeWave } = require('./media-player')
+const { channelFields } = require('./telegram-channel')
 const { fromWhatsApp, runsOf, markedFor } = require('./text-format')
 
 const RGB = /^rgb\(\d{1,3}, \d{1,3}, \d{1,3}\)$/
@@ -145,6 +146,8 @@ function buildTimeline(raw, now) {
             // the author's emoji status (Telegram): a small picture, as a data address only
             authorBadge: typeof m.authorBadge === 'string' && m.authorBadge.length < 40000 && /^data:image\/(png|jpeg|webp);base64,/.test(m.authorBadge) ? m.authorBadge : '',
             forwarded: String(m.forwarded || ''),
+            ...channelFields(m, text),
+            ...(kind === 'video' && /^-?[0-9]{1,20}$/.test(String(m.videoId)) ? { videoId: String(m.videoId) } : {}),
             reply: String(m.reply || ''),
             replyId: typeof m.replyId === 'string' && /^[a-zA-Z0-9_@.:-]{1,160}$/.test(m.replyId) ? m.replyId : '',
             text,
@@ -270,7 +273,8 @@ function signature(rows) {
         if (r.type === 'day') return `#${r.label}`
         const album = r.album ? r.album.map((a) => [print(a.src), a.mid, a.videoId, a.duration, a.picture].join(':')).join(',') : ''
         const reacts = (r.reactions || []).map((x) => (x.e || (x.img ? 'p' + x.img.length : '')) + x.n + (x.mine ? '*' : '')).join(',')
-        return [r.id, r.read ? 1 : 0, r.kind, r.text || '', print(r.media), print(r.avatar), album, reacts, r.pending || '',
+        return [r.id, r.read ? 1 : 0, r.kind, r.videoId || '', r.text || '', print(r.media), print(r.avatar), album, reacts, r.pending || '',
+            r.forwardUrl || '', r.replyUrl || '', r.channelLinks ? JSON.stringify(r.channelLinks) : '',
             r.out ? 1 : 0, r.groupStart ? 1 : 0, r.groupEnd ? 1 : 0, r.time || '', r.replyColor || '', r.authorColor || '',
             r.name || '', r.size || '', r.duration || '', r.author || '', print(r.authorBadge), r.reply || '', r.replyId || '', r.replyTitle || '', r.forwarded || '', r.phone || '', r.marked || '',
             r.webpage ? print(r.webpage.image) + (r.webpage.title || '') : '', (r.wave || []).length, r.poll ? JSON.stringify(r.poll) : ''].join('|')

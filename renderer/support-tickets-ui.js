@@ -10,7 +10,7 @@
 'use strict'
 
 const { showCabinetTab } = require('./cloud-tabs')
-const { prepareImage } = require('./ticket-image')
+const { prepareImage, prepareBatch } = require('./ticket-image')
 const { isAway, isHidden } = require('./window-attention')
 const { listDelay, shouldPollThread, createPoller } = require('./ticket-poll')
 
@@ -80,6 +80,7 @@ function bindSupportTicketsUi({
     let newImages = []
     let replyImages = []
     let attachTarget = 'new'
+    let pickerList = null
     const imageCache = new Map()
 
     const escapeText = (value) => String(value == null ? '' : value)
@@ -308,6 +309,7 @@ function bindSupportTicketsUi({
         selectTopic(null)
         newSubject.value = ''
         newBody.value = ''
+        clearImages(newImages, newShotsEl, 'new')
         newImages = []
         renderThumbs(newShotsEl, newImages, 'new')
         newErrorEl.style.display = 'none'
@@ -337,6 +339,7 @@ function bindSupportTicketsUi({
             remove.type = 'button'
             remove.textContent = '×'
             remove.addEventListener('click', () => {
+                if ((target === 'new' ? newSubmitBtn : replySendBtn).disabled) return
                 URL.revokeObjectURL(item.preview)
                 list.splice(index, 1)
                 renderThumbs(container, list, target)
@@ -349,12 +352,26 @@ function bindSupportTicketsUi({
     // A big screenshot (a 4K screen makes 5 to 10 MB) is made smaller by prepareImage instead of being refused.
     async function addFiles(files, target) {
         const list = target === 'new' ? newImages : replyImages
+        const submit = target === 'new' ? newSubmitBtn : replySendBtn
+        if (submit.disabled) return
+        submit.disabled = true
+        try {
+            await addImages(files, target, list)
+        } catch {
+            showError(target, tt('cloud.supportAttachErrType'))
+        } finally {
+            submit.disabled = false
+        }
+    }
+
+    async function addImages(files, target, list) {
         const container = target === 'new' ? newShotsEl : replyShotsEl
         showError(target, '')
         for (const original of Array.from(files || [])) {
             if (list.length >= MAX_IMAGES) { showError(target, tt('cloud.supportAttachErrCount')); break }
             if (!/^image\//.test(original.type)) { showError(target, tt('cloud.supportAttachErrType')); continue }
             const file = await prepareImage(original, MAX_IMAGE_BYTES)
+            if (list !== (target === 'new' ? newImages : replyImages)) return
             if (!file) { showError(target, original.size > MAX_IMAGE_BYTES ? tt('cloud.supportAttachErrSize') : tt('cloud.supportAttachErrType')); continue }
             list.push({ file, preview: URL.createObjectURL(file) })
             renderThumbs(container, list, target)
@@ -363,17 +380,48 @@ function bindSupportTicketsUi({
     }
 
     function pickFiles(target) {
+        if ((target === 'new' ? newSubmitBtn : replySendBtn).disabled) return
         attachTarget = target
+        pickerList = target === 'new' ? newImages : replyImages
         fileInput.value = ''
         fileInput.click()
     }
 
-    async function packImages(list) {
-        return Promise.all(list.map(async ({ file }) => ({
-            name: file.name || 'image',
-            mime: file.type,
-            data: new Uint8Array(await file.arrayBuffer())
-        })))
+    async function sendWithImages(target, channel, ...args) {
+        const isNew = target === 'new'
+        const submit = isNew ? newSubmitBtn : replySendBtn
+        if (submit.disabled) return null
+        const list = isNew ? newImages : replyImages
+        const current = () => isNew ? list === newImages && newView.style.display !== 'none'
+            : list === replyImages && currentTicketId === args[0]
+        const fields = isNew ? [newSubject, newBody] : [replyInput]
+        submit.disabled = true
+        fields.forEach(el => { el.readOnly = true })
+        try {
+            const files = await prepareBatch(list.map(item => item.file))
+            if (!current()) return null
+            if (!files) {
+                showError(target, tt('cloud.supportAttachBatch'))
+                return null
+            }
+            const images = await Promise.all(files.map(async file => ({
+                name: file.name || 'image', mime: file.type,
+                data: new Uint8Array(await file.arrayBuffer())
+            })))
+            if (!current()) return null
+            const result = await authorizedInvoke(channel, ...args, images)
+            if (!current()) return null
+            if (result?.success) return result
+            const message = result?.error || result?.data?.error
+            showError(target, Number(result?.status) === 413 || /\b413\b/.test(message)
+                ? tt('cloud.supportAttachBatch') : message || tt('cloud.supportSendFailed'))
+        } catch {
+            if (current()) showError(target, tt('cloud.supportSendFailed'))
+        } finally {
+            submit.disabled = false
+            fields.forEach(el => { el.readOnly = false })
+        }
+        return null
     }
 
     function clearImages(list, container, target) {
@@ -583,6 +631,7 @@ function bindSupportTicketsUi({
         replyErrorEl.style.display = 'none'
         replyInput.value = ''
         clearImages(replyImages, replyShotsEl, 'reply')
+        replyImages = []
         showTyping(false)
         listEl.querySelectorAll('.sp2-card').forEach((c) => c.classList.toggle('active', c.dataset.id === id))
 
@@ -606,14 +655,8 @@ function bindSupportTicketsUi({
         const body = replyInput.value.trim()
         if ((!body && !replyImages.length) || !currentTicketId) return
         replyErrorEl.style.display = 'none'
-        replySendBtn.disabled = true
-        const images = await packImages(replyImages)
-        const result = await authorizedInvoke('api-tickets-reply', currentTicketId, body, images).catch(() => null)
-        replySendBtn.disabled = false
-        if (!result?.success) {
-            showError('reply', result?.error || result?.data?.error || 'Error')
-            return
-        }
+        const result = await sendWithImages('reply', 'api-tickets-reply', currentTicketId, body)
+        if (!result) return
         replyInput.value = ''
         clearImages(replyImages, replyShotsEl, 'reply')
         knownMessageIds.add(result.data.id)
@@ -632,14 +675,8 @@ function bindSupportTicketsUi({
             showError('new', tt('cloud.supportSubjectPh') + ' / ' + tt('cloud.supportBodyPh'))
             return
         }
-        newSubmitBtn.disabled = true
-        const images = await packImages(newImages)
-        const result = await authorizedInvoke('api-tickets-create', subject, body, selectedTopic, images).catch(() => null)
-        newSubmitBtn.disabled = false
-        if (!result?.success) {
-            showError('new', result?.error || result?.data?.error || 'Error')
-            return
-        }
+        const result = await sendWithImages('new', 'api-tickets-create', subject, body, selectedTopic)
+        if (!result) return
         clearImages(newImages, newShotsEl, 'new')
         newSubject.value = ''
         newBody.value = ''
@@ -675,7 +712,10 @@ function bindSupportTicketsUi({
     })
     newAttachBtn?.addEventListener('click', () => pickFiles('new'))
     replyAttachBtn?.addEventListener('click', () => pickFiles('reply'))
-    fileInput?.addEventListener('change', () => addFiles(fileInput.files, attachTarget))
+    fileInput?.addEventListener('change', () => {
+        if (pickerList && pickerList !== (attachTarget === 'new' ? newImages : replyImages)) return
+        addFiles(fileInput.files, attachTarget)
+    })
     replySendBtn?.addEventListener('click', sendReply)
     replyInput?.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendReply() }

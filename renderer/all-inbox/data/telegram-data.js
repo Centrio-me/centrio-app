@@ -218,7 +218,7 @@ function __poll(md) {
  * The conversation of one chat by its id: page script → { title, subtitle, forum, canWrite, messages, atEnd, atStart }.
  * threadId: one topic of a group with topics (only its messages, as Telegram shows a topic); none: the whole chat.
  */
-function HISTORY(peerId, threadId = 0) {
+function HISTORY(peerId, threadId = 0, anchor = 0) {
     const pid = Number(peerId) || 0
     const tid = Number(threadId) || 0
     return `(function () {${DATA_HELPER}
@@ -228,12 +228,18 @@ function HISTORY(peerId, threadId = 0) {
     var c = __chat(peerId, threadId);
     var isUser = peerId > 0;
     var peerP = isUser ? __M.appUsersManager.getUser(peerId) : __M.appChatsManager.getChat(-peerId);
-    var histP = Promise.resolve(__M.appMessagesManager.getHistory(threadId ? { peerId: peerId, threadId: threadId, limit: c.limit } : { peerId: peerId, limit: c.limit }));
+    var focusMid = ${Number(anchor) || 0};
+    var options = { peerId: peerId, limit: c.limit };
+    if (threadId) options.threadId = threadId;
+    if (focusMid) { options.offsetId = focusMid; options.backLimit = Math.floor(c.limit / 2); }
+    var atEnd = !focusMid;
+    var histP = Promise.resolve(__M.appMessagesManager.getHistory(options));
     var dialogP = Promise.resolve(__M.dialogsStorage.getDialogOnly(peerId)).catch(function () { return null; });
     var writeP = Promise.resolve(__M.appMessagesManager.canSendToPeer(peerId)).catch(function () { return true; });
     return Promise.all([peerP, histP, dialogP, writeP]).then(function (got) {
         var peer = got[0] || {}, h = got[1] || {}, dialog = got[2] || {}, canWrite = got[3] !== false;
         if (!Array.isArray(h.history)) return null;
+        if (focusMid) atEnd = !!(h.isEnd && (h.isEnd.bottom || h.isEnd.both));
         var mids = Array.from(new Set(h.history)).sort(function (a, b) { return a - b; });
         c.done = !!(h.isEnd && (h.isEnd.top || h.isEnd.both)) || mids.length < c.limit && h.count !== undefined && mids.length >= h.count;
         var known = {};
@@ -247,6 +253,7 @@ function HISTORY(peerId, threadId = 0) {
                     var f = m.fromId || __peerOf(m.from_id) || (m.pFlags && m.pFlags.out ? me : peerId);
                     who[f] = 1;
                     if (m.fwd_from && m.fwd_from.from_id) who[__peerOf(m.fwd_from.from_id)] = 1;
+                    if (m.reply_to && m.reply_to.reply_to_peer_id) who[__peerOf(m.reply_to.reply_to_peer_id)] = 1;
                 });
                 // the messages answered: those not loaded are asked once, shown on a later read
                 msgs.forEach(function (m) {
@@ -364,7 +371,9 @@ function HISTORY(peerId, threadId = 0) {
                 kind = 'photo';
             }
             var rid = __answered(m);
-            var replied = rid ? (byMid[rid] ? { title: __st.names[byMid[rid].fromId || __peerOf(byMid[rid].from_id) || peerId] || '', line: __line(byMid[rid]) } : c.replies[rid]) : null;
+            var other = m.reply_to && m.reply_to.reply_to_peer_id;
+            var replied = rid && !other ? (byMid[rid] ? { title: __st.names[byMid[rid].fromId || __peerOf(byMid[rid].from_id) || peerId] || '', line: __line(byMid[rid]) } : c.replies[rid]) : null;
+            if (rid && other && other._ === 'peerChannel') replied = { title: __st.names[__peerOf(other)], line: m.reply_to.quote_text || 'Открыть публикацию' };
             var fwd = m.fwd_from ? (m.fwd_from.from_name || __st.names[__peerOf(m.fwd_from.from_id)] || 'Скрытый пользователь') : '';
             // a group of messages from one person, as Telegram groups them
             var gk = group ? String(fromId) : (isOut ? 'out' : 'in');
@@ -381,6 +390,11 @@ function HISTORY(peerId, threadId = 0) {
                 avatarText: '',
                 group: group ? 'u' + fromId + '_' + groupN : '',
                 forwarded: fwd,
+                forwardUrl: m.fwd_from && m.fwd_from.from_id && m.fwd_from.from_id._ === 'peerChannel' && m.fwd_from.channel_post
+                    ? 'https://t.me/c/' + m.fwd_from.from_id.channel_id + '/' + m.fwd_from.channel_post : '',
+                replyUrl: rid && other && other._ === 'peerChannel' ? 'https://t.me/c/' + other.channel_id + '/' + rid : '',
+                channelLinks: (m.entities || []).filter(function(e) { return e._ === 'messageEntityTextUrl'; })
+                    .map(function(e) { return { offset: e.offset, length: e.length, url: e.url }; }),
                 reply: replied ? String(replied.line || '').slice(0, 140) : '',
                 replyId: replied && !m.reply_to.reply_to_peer_id ? String(rid) : '',
                 replyTitle: replied ? String(replied.title || '').slice(0, 80) : '',
@@ -407,14 +421,13 @@ function HISTORY(peerId, threadId = 0) {
             if (item.album) item.album.forEach(function (part) { readTarget = Math.max(readTarget, Number(part.mid) || 0); });
         });
         return {
-            readTarget: readTarget || null,
+            readTarget: atEnd && readTarget || null,
             title: peerId === me ? 'Избранное' : (__st.names[peerId] || (isUser ? [peer.first_name, peer.last_name].filter(Boolean).join(' ') : peer.title) || ''),
             subtitle: subtitleOf(peer, broadcast),
             forum: forum,
             canWrite: canWrite,
             messages: out,
-            // the newest message is always there: this is the chat's own end, not a window of it
-            atEnd: true,
+            atEnd: atEnd,
             atStart: !!c.done,
             // pictures still coming: Centrio reads again soon instead of at its slower pace while the window is not in front
             picturesLoading: __st.loading > 0

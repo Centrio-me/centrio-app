@@ -60,4 +60,29 @@ async function prepareImage(file, maxBytes) {
     }
 }
 
-module.exports = { fitSize, needsConversion, prepareImage, MAX_SIDE }
+// nginx limits the entire request to 6 MiB. Reserve space for the UTF-8
+// message, subject, filenames and multipart boundaries. Preserve GIF frames.
+const BATCH_BYTES = 6 * 1024 * 1024 - 65536
+
+async function prepareBatch(files, convert = prepareImage) {
+    const result = files.slice()
+    let remaining = BATCH_BYTES
+    const stills = []
+    files.forEach((file, i) => {
+        if (file.type === 'image/gif') remaining -= file.size
+        else stills.push(i)
+    })
+    if (remaining < 0) return null
+    // Keep small images intact. Larger ones share the remaining bytes.
+    stills.sort((i, j) => files[i].size - files[j].size)
+    for (const [pos, index] of stills.entries()) {
+        const limit = Math.floor(remaining / (stills.length - pos))
+        if (limit <= 0) return null
+        if (files[index].size > limit) result[index] = await convert(files[index], limit)
+        if (!result[index] || result[index].size > limit) return null
+        remaining -= result[index].size
+    }
+    return result
+}
+
+module.exports = { fitSize, needsConversion, prepareImage, prepareBatch, BATCH_BYTES, MAX_SIDE }

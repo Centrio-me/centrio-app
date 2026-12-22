@@ -148,7 +148,7 @@ module.exports = {
         extDarkModeName:  'Force Dark Mode',
         extDarkModeDesc:  'Right-click → enable dark theme on any service',
         extScreenshotName:'Screenshot',
-        extScreenshotDesc:'Right-click → capture current page',
+        extScreenshotDesc: 'Enable this tool and click the camera here or on the sidebar (under … in compact mode). The entire Centrio window will be captured.',
         extBuiltIn:       'Built-in',
         extEnabled:       'Enabled',
         extDisabled:      'Disabled',
@@ -908,6 +908,8 @@ module.exports = {
         supportAttachErrType: 'Only images can be attached',
 
         supportAttachErrSize: 'The image is too large, 5 MB at most',
+        supportAttachBatch: 'These images are too large together. Send them separately.',
+        supportSendFailed: 'Could not send. Check your connection and try again.',
 
         supportAttachErrCount: 'No more than 4 images can be attached',
 
@@ -1646,7 +1648,17 @@ module.exports = {
         adblock:    { title: 'AdBlock',          desc: 'Block ads and trackers across all services' },
         translate:  { title: 'Translate',         desc: 'Select text and right-click to translate' },
         grammarly:  { title: 'Grammarly',         desc: 'Grammar and style checking for text' },
-        screenshot: { title: 'Screenshot',        desc: 'Right-click to capture the current page' },
+        screenshot: {
+            title: 'Screenshot',
+            action: 'Capture window',
+            desc: 'Enable this tool and click the camera here or on the sidebar (under … in compact mode). The entire Centrio window will be captured.',
+            copied: 'Screenshot copied',
+            saved: 'Screenshot saved and copied',
+            savedOnly: 'Saved. Clipboard unavailable.',
+            saveFailed: 'Copied, but the file could not be saved.',
+            copyFailed: 'Clipboard unavailable. Try saving to a file.',
+            failed: 'Capture failed. Please try again.'
+        },
         darkmode:   { title: 'Force Dark Mode',   desc: 'Right-click to enable dark theme on any service' },
         split:      { title: 'Split Screen',      desc: 'Open two services side by side in one window' },
         notes:      { title: 'Notes',             desc: 'Notes and shopping lists, synced across devices' },

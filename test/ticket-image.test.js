@@ -1,6 +1,23 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { fitSize, needsConversion } = require('../renderer/ticket-image')
+const { fitSize, needsConversion, prepareBatch, BATCH_BYTES } = require('../renderer/ticket-image')
+
+test('ticket attachments fit one multipart request, keep order and preserve small files and GIFs', async () => {
+    const gif = { type: 'image/gif', size: 2_500_000 }
+    const big = { type: 'image/png', size: 3_300_000 }
+    const small = { type: 'image/png', size: 80_000 }
+    const files = [big, small, gif, big]
+    const packed = await prepareBatch(files, async (file, size) => ({ ...file, size }))
+    assert.equal(packed[1], small)
+    assert.equal(packed[2], gif)
+    assert.equal(packed[0].size, packed[3].size)
+    assert.ok(packed.reduce((total, f) => total + f.size, 0) <= BATCH_BYTES)
+    assert.ok(BATCH_BYTES + 65536 <= 6 * 1024 * 1024)
+    assert.equal(await prepareBatch([gif, gif, gif]), null)
+    assert.deepEqual(await prepareBatch([big, small]), [big, small])
+    assert.equal(await prepareBatch([big, big], async () => null), null)
+})
+
 
 test('a picture smaller than the limit keeps its size', () => {
     assert.deepEqual(fitSize(1920, 1080, 2560), { width: 1920, height: 1080 })

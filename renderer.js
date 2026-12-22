@@ -3288,17 +3288,36 @@ function applyTabZoom(level) {
         tGet,
         requirePro,
         onExtensionToggle,
+        takeScreenshot,
         refreshUser: refreshUserAndReapply,
         extTools
     })
 
     const { openExtensionsSection } = extensionsUiApi
 
-    // Screenshot button action
-    document.getElementById('screenshotBtn')?.addEventListener('click', async () => {
-        const result = await invokeIpc('screenshot:capture', state.activeTabId)
-        console.log('[screenshot] Capture result:', result)
-    })
+    let capturing = false
+    async function takeScreenshot() {
+        if (capturing) return
+        capturing = true
+        let status = 'failed'
+        try {
+            document.body.classList.add('taking-screenshot')
+            document.dispatchEvent(new CustomEvent('close-all-popups'))
+            // capturePage reads the last submitted frame. On Windows the GPU
+            // can still show the old popover after two animation frames.
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 120))))
+            if (document.hidden || document.querySelector('#lockScreen')?.getClientRects().length) return
+            const result = await invokeIpc('screenshot:capture')
+            status = result?.status || 'failed'
+        } catch {
+            status = 'failed'
+        } finally {
+            capturing = false
+            document.body.classList.remove('taking-screenshot')
+            showTeamNotice(tGet('extensions.screenshot.' + status), 'screenshot')
+        }
+    }
+    document.getElementById('screenshotBtn')?.addEventListener('click', takeScreenshot)
 
     // Initial screenshot button state
     const initialExtState = store.get('extensionsState', {})

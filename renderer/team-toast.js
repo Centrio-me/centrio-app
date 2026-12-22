@@ -16,15 +16,20 @@ function teamCornerHost() {
     return host
 }
 
-function showTeamNotice(text) {
+function showTeamNotice(text, group) {
     if (!text) return
     const host = teamCornerHost()
     const item = document.createElement('div')
     item.className = 'team-notice'
+    if (group === 'screenshot') {
+        host.querySelector('.screenshot-notice')?.remove()
+        item.classList.add('screenshot-notice')
+    }
     item.textContent = text
     host.appendChild(item)
-    setTimeout(() => item.classList.add('team-notice--out'), VISIBLE_MS)
-    setTimeout(() => item.remove(), VISIBLE_MS + 300)
+    const duration = group === 'screenshot' ? 3000 : VISIBLE_MS
+    setTimeout(() => item.classList.add('team-notice--out'), duration)
+    setTimeout(() => item.remove(), duration + 300)
 }
 
 module.exports = { showTeamNotice, teamCornerHost }

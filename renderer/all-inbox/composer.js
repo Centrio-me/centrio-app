@@ -374,6 +374,18 @@ function createComposer({ root, onSend, onEdit = null, onPickFiles, onDescribeFi
     return {
         el: form,
         // a chat opened again comes back with what was typed and not sent there
+        navigationState() {
+            return { reply, editing, editedText: editing ? input.value : '', files: files.slice() }
+        },
+        restoreNavigation(saved) {
+            if (!saved) return
+            if (saved.editing) { showEdit(saved.editing); input.value = saved.editedText }
+            else showReply(saved.reply)
+            files = saved.files.slice()
+            renderTray()
+            autosize()
+            refreshSend()
+        },
         reset(draft = '') {
             generation++
             depth = 0

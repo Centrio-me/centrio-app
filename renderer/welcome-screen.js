@@ -2,7 +2,7 @@
 // It lives inside #contentArea (not over the whole window), so the sidebar, the account button and the
 // window controls stay usable. Clicks are delegated from the screen itself, so the tiles work from the very
 // first frame — before the messenger list has loaded.
-const WELCOME_SERVICES = ['Telegram', 'WhatsApp', 'VK', 'MAX', 'Viber', 'Gmail', 'Discord', 'Slack']
+const WELCOME_SERVICES = ['Telegram', 'WhatsApp', 'VK', 'MAX', 'Одноклассники', 'Viber', 'Gmail', 'Discord', 'Slack']
 
 // How long an employee waits for the manager's messengers before the screen says there are none (and offers a refresh).
 const TEAM_WAIT_MS = 12000

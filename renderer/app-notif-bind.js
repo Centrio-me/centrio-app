@@ -1,5 +1,6 @@
 const { reachMilestone } = require('./milestones')
 const { openNotifiedChat } = require('./notif-open-chat')
+const { notificationTarget } = require('../shared/yandex-navigation')
 
 // Привязка уведомлений приложения (от администратора / changelog).
 // Панель встроена в раскладку правого сайдбара (см. #rightPanel в
@@ -180,13 +181,12 @@ function bindAppNotifUi({
             if (!messenger) return
 
             try {
-                const targetHost = new URL(n.actionUrl).hostname
-                const ownHost = new URL(messenger.url).hostname
-                if (targetHost !== ownHost) return
+                const target = notificationTarget(messenger.url, n.actionUrl)
+                if (!target) return
 
                 const webview = document.getElementById(`webview-${n.messengerId}`)
                 if (webview && typeof webview.loadURL === 'function') {
-                    Promise.resolve(webview.loadURL(n.actionUrl)).catch(() => {})
+                    Promise.resolve(webview.loadURL(target)).catch(() => {})
                 }
             } catch {}
         }

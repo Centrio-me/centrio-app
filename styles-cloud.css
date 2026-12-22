@@ -3286,6 +3286,7 @@ body.startup-locked #contentArea {
     padding: 6px 4px;
 }
 /* TEAM control (2026-11-08): what the manager just did, and locked items in strict mode */
+.taking-screenshot .team-notice-host { display: none; }
 .team-notice-host {
     position: fixed;
     right: 16px;

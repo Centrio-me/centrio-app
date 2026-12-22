@@ -148,7 +148,7 @@ module.exports = {
         extDarkModeName:  '强制深色模式',
         extDarkModeDesc:  '右键 → 为任意服务启用深色主题',
         extScreenshotName:'截图',
-        extScreenshotDesc:'右键 → 截取当前页面',
+        extScreenshotDesc: '启用后点按这里或侧边栏的相机图标（紧凑模式下在“…”中），即可截取整个 Centrio 窗口。',
         extBuiltIn:       '内置',
         extEnabled:       '已启用',
         extDisabled:      '已禁用',
@@ -920,6 +920,8 @@ module.exports = {
         supportAttachErrType: '只能附加图片',
 
         supportAttachErrSize: '图片太大，最大 5 MB',
+        supportAttachBatch: '图片总大小超出限制，请分开发送。',
+        supportSendFailed: '发送失败，请检查网络连接并重试。',
 
         supportAttachErrCount: '最多只能附加 4 张图片',
 
@@ -1625,7 +1627,17 @@ module.exports = {
         adblock:    { title: 'AdBlock',    desc: '拦截所有服务中的广告和追踪器' },
         translate:  { title: '翻译',        desc: '选中文字后右键点击翻译' },
         grammarly:  { title: 'Grammarly', desc: '文字语法和风格检查' },
-        screenshot: { title: '截图',        desc: '右键截取当前页面' },
+        screenshot: {
+            title: '截图',
+            action: '截取窗口',
+            desc: '启用后点按这里或侧边栏的相机图标（紧凑模式下在“…”中），即可截取整个 Centrio 窗口。',
+            copied: '截图已复制',
+            saved: '截图已保存并复制',
+            savedOnly: '截图已保存，剪贴板不可用。',
+            saveFailed: '截图已复制，但无法保存文件。',
+            copyFailed: '剪贴板不可用，请尝试保存为文件。',
+            failed: '截图失败，请重试。'
+        },
         darkmode:   { title: '深色模式',    desc: '右键为任意服务启用深色主题' },
         split:      { title: '分屏模式',    desc: '在同一窗口中并排打开两个服务' },
         notes:      { title: '笔记',        desc: '笔记和购物清单，跨设备同步' },

@@ -206,6 +206,11 @@ function createAllInbox({ state, switchTab, wakeTab, tGet, ipcRenderer, canOpen,
     // the chat each messenger's tab had open before ours was opened in it (tab-home.js)
     const tabHomes = createTabHomes({ run: (id, code) => { const v = webviewOf(id); return v ? runInTab(v, code, READ_TIMEOUT_MS) : Promise.resolve(null) } })
     const chats = contentArea ? createChatController({ state, webviewOf: (id) => document.getElementById(`webview-${id}`), host: contentArea, ipcRenderer, onSubtitle, onClosed: () => { openToken++ },
+        onNavigate: chat => {
+            openToken++
+            activeId = chat.id
+            for (const row of listEl.querySelectorAll('.ai-row')) row.classList.toggle('is-active', row.dataset.id === activeId)
+        },
         // Ask just the tab that acknowledged the read. The usual poll covers a read already in flight.
         onRead: (id) => { if (open && loadedOnce) readAll(id) },
         // the right chat not in the tab: it is opened again (chat-controller.js); the second time not by a remembered address

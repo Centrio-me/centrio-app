@@ -92,13 +92,25 @@ function textParts(text, onLink) {
 
 function textBlock(m, onLink, withMeta = true) {
     const node = el('div', 'aic-text')
-    if (m.marked) {
-        for (const run of runsOf(m.marked)) {
-            let into = node
-            for (const mark of run.marks) { const tag = el(MARK_TAGS[mark] || 'span'); into.append(tag); into = tag }
-            into.append(textParts(run.text, onLink))
+    let start = 0
+    for (const run of m.marked ? runsOf(m.marked) : [{ text: m.text, marks: [] }]) {
+        let into = node
+        for (const mark of run.marks) { const tag = el(MARK_TAGS[mark] || 'span'); into.append(tag); into = tag }
+        let offset = 0
+        for (const link of m.channelLinks || []) {
+            const from = Math.max(0, link.offset - start)
+            const to = Math.min(run.text.length, link.offset + link.length - start)
+            if (from >= to) continue
+            if (from > offset) into.append(textParts(run.text.slice(offset, from), onLink))
+            const a = el('a', 'aic-link', run.text.slice(from, to))
+            a.href = a.title = link.url
+            a.addEventListener('click', e => { e.preventDefault(); onLink(link.url) })
+            into.append(a)
+            offset = to
         }
-    } else node.append(textParts(m.text, onLink))
+        into.append(textParts(run.text.slice(offset), onLink))
+        start += run.text.length
+    }
     if (withMeta) node.append(meta(m, false))
     return node
 }
@@ -430,14 +442,23 @@ function renderMessage(m, ctx) {
         if (m.authorBadge) { const st = el('img', 'aic-author-status'); st.src = m.authorBadge; st.alt = ''; name.append(st) }
         b.append(name)
     }
-    if (m.forwarded) b.append(el('div', 'aic-fwd', `Переслано от ${m.forwarded}`))
+    if (m.forwarded) {
+        const from = el(m.forwardUrl ? 'button' : 'div', 'aic-fwd', `Переслано от ${m.forwarded}`)
+        if (m.forwardUrl) {
+            from.type = 'button'
+            from.title = 'Открыть публикацию в канале'
+            from.addEventListener('click', e => { e.stopPropagation(); ctx.onLink(m.forwardUrl) })
+            from.addEventListener('dblclick', e => e.stopPropagation())
+        }
+        b.append(from)
+    }
     if (m.reply) {
-        const linked = !!(m.replyId && ctx.onQuote)
+        const linked = !!(m.replyUrl || (m.replyId && ctx.onQuote))
         const quote = el(linked ? 'button' : 'div', 'aic-quote')
         if (linked) {
             quote.type = 'button'
             quote.title = 'Перейти к сообщению'
-            quote.addEventListener('click', e => { e.stopPropagation(); ctx.onQuote(m) })
+            quote.addEventListener('click', e => { e.stopPropagation(); if (m.replyUrl) ctx.onLink(m.replyUrl); else ctx.onQuote(m) })
             quote.addEventListener('dblclick', e => e.stopPropagation())
         }
         // Telegram's own colour of the quote fits its theme; in your own bubbles Centrio's theme decides it

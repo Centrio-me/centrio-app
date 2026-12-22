@@ -2033,6 +2033,9 @@ body.platform-darwin .titlebar-left  { padding-left: 78px; } /* отступ п�
     flex-shrink: 0;
 }
 .ext-card-icon svg { display: block; }
+.ext-capture { padding: 0; color: inherit; }
+.ext-capture:enabled { cursor: pointer; }
+.ext-capture:enabled:hover, .ext-capture:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 
 .ext-card-info {
     flex: 1;

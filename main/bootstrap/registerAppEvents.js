@@ -321,6 +321,10 @@ const NOTIF_PATCH_SCRIPT = `(function() {
     var __order = []
     var __counter = 0
     var MAX_REFS = 60
+    // Dispatch succeeds even without a listener. Only suppress the chat-link
+    // fallback if the site actually received this particular click.
+    var clicked = new WeakSet()
+    var wrappers = new WeakMap()
     function keep(notification) {
         var id = 'n' + (++__counter)
         __refs[id] = notification
@@ -334,9 +338,8 @@ const NOTIF_PATCH_SCRIPT = `(function() {
         try { window.focus() } catch (e) {}
         try {
             var click = new Event('click')
-            if (typeof notification.onclick === 'function') notification.onclick(click)
             notification.dispatchEvent(click)
-            return true
+            return clicked.has(click)
         } catch (e) { return false }
     }
 
@@ -412,6 +415,30 @@ const NOTIF_PATCH_SCRIPT = `(function() {
         var OriginalNotification = window.Notification
         if (OriginalNotification) {
             var CentrioNotification = class extends EventTarget {
+                get onclick() { return this._click || null }
+                set onclick(fn) {
+                    if (this._click) super.removeEventListener('click', this._onClick)
+                    this._click = typeof fn === 'function' ? fn : null
+                    if (this._click) {
+                        this._onClick = event => { clicked.add(event); this._click(event) }
+                        super.addEventListener('click', this._onClick)
+                    } else this._onClick = null
+                }
+                addEventListener(type, fn, options) {
+                    if (type !== 'click' || !fn || (typeof fn !== 'function' && typeof fn !== 'object')) {
+                        return super.addEventListener(type, fn, options)
+                    }
+                    // Keep the native once, signal, capture and duplicate-listener semantics.
+                    if (!wrappers.has(fn)) wrappers.set(fn, function (event) {
+                        clicked.add(event)
+                        if (typeof fn === 'function') return fn.call(this, event)
+                        return fn.handleEvent(event)
+                    })
+                    return super.addEventListener(type, wrappers.get(fn), options)
+                }
+                removeEventListener(type, fn, options) {
+                    return super.removeEventListener(type, type === 'click' && wrappers.get(fn) || fn, options)
+                }
                 constructor(title, options) {
                     super()
                     options = options || {}

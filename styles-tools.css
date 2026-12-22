@@ -477,7 +477,8 @@
 #welcomeScreen {
     position: absolute;
     inset: 0;
-    z-index: 9995;
+    z-index: 2;
+    border-radius: var(--pane-r, 0px);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -526,7 +527,7 @@
 .wl-wait { display: none; color: var(--text-secondary); font-size: 14px; margin-top: 18px; max-width: 36ch; }
 .wl-retry { display: none; margin-top: 14px; background: var(--text-bright); color: var(--bg-primary); border: 0; border-radius: 11px; padding: 9px 18px; font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer; }
 #welcomeScreen.wl-locked.wl-stale .wl-retry { display: inline-block; }
-.wl-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+.wl-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .wl-tile {
     position: relative; display: flex; flex-direction: column; align-items: center; gap: 10px;
     padding: 22px 6px 18px; font: inherit; color: var(--text-primary); cursor: pointer;
@@ -535,7 +536,7 @@
     transition: transform .2s, border-color .2s, background .2s;
 }
 .wl-tile img { width: 48px; height: 48px; border-radius: 12px; transition: transform .25s; }
-.wl-tile span { font-size: 13px; font-weight: 600; transition: transform .2s; }
+.wl-tile span { font-size: 13px; font-weight: 600; transition: transform .2s; max-width: 100%; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
 .wl-tile em { position: absolute; left: 0; right: 0; bottom: 9px; text-align: center; font-style: normal; font-size: 11px; color: var(--accent); opacity: 0; transition: opacity .2s; }
 .wl-tile:hover, .wl-tile:focus-visible { transform: translateY(-3px); border-color: var(--border-light); background: var(--bg-tertiary); outline: 0; }
 .wl-tile:hover img { transform: scale(1.08); }

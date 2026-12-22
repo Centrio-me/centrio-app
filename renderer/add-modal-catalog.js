@@ -7,6 +7,7 @@ const CAPTIONS = {
     'WhatsApp': ['Вход по QR-коду', 'Sign in with a QR code'],
     'VK': ['Сообщения и сообщества', 'Messages and communities'],
     'MAX': ['Мессенджер от VK', 'Messenger by VK'],
+    'Одноклассники': ['Сообщения, друзья и группы', 'Messages, friends and groups'],
     'Mail.ru': ['Почта и счётчик писем', 'Mail with an unread counter'],
     'Yandex Mail': ['Яндекс Почта', 'Yandex Mail'],
     'Rambler': ['Почта Рамблер', 'Rambler Mail'],

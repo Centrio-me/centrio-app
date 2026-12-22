@@ -630,6 +630,7 @@ const POPULAR_MESSENGERS: { name: string; url: string; icon: string; vpn: boolea
   { name: 'WhatsApp', url: 'https://web.whatsapp.com', icon: '/messengers/whatsapp.png', vpn: true },
   { name: 'VK', url: 'https://vk.com/im', icon: '/messengers/vk.png', vpn: false },
   { name: 'MAX', url: 'https://web.max.ru/', icon: '/messengers/max.png', vpn: false },
+  { name: 'Одноклассники', url: 'https://ok.ru/', icon: '/messengers/ok.svg', vpn: false },
   { name: 'Viber', url: 'https://web.viber.com', icon: '/messengers/viber.png', vpn: true },
   { name: 'Skype', url: 'https://web.skype.com', icon: '/messengers/skype.png', vpn: true },
   { name: 'Slack', url: 'https://app.slack.com', icon: '/messengers/slack.png', vpn: true },

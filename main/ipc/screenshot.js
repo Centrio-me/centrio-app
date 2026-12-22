@@ -1,5 +1,6 @@
-const { ipcMain, dialog, clipboard, nativeImage } = require('electron')
-const fs = require('fs')
+const { ipcMain, dialog, clipboard } = require('electron')
+const { writeFile } = require('node:fs/promises')
+const { captureScreenshot } = require('../services/screenshot-capture')
 
 function registerScreenshotIpc({ getMainWindow }) {
     // The eyedropper (renderer/color-picker.js) samples colours from a picture of the window, so the loupe can be drawn by Centrio itself
@@ -15,34 +16,25 @@ function registerScreenshotIpc({ getMainWindow }) {
         }
     })
 
-    ipcMain.handle('screenshot:capture', async (event, messengerId) => {
+    let busy = false
+    ipcMain.handle('screenshot:capture', async event => {
+        const win = getMainWindow()
+        if (busy || !win || win.isDestroyed() || event.sender !== win.webContents)
+            return { success: false, status: 'failed' }
+        busy = true
         try {
-            const win = getMainWindow()
-            if (!win || win.isDestroyed()) return { success: false, error: 'No main window' }
-
-            // In modern Electron, capturePage is on webContents
-            const image = await win.webContents.capturePage()
-            const png = image.toPNG()
-
-            // Copy to clipboard
-            clipboard.writeImage(image)
-
-            // Suggest saving to file
-            const { filePath } = await dialog.showSaveDialog(win, {
-                title: 'Save Screenshot',
-                defaultPath: `Centrio_Screenshot_${Date.now()}.png`,
-                filters: [{ name: 'Images', extensions: ['png'] }]
+            const result = await captureScreenshot({
+                capture: () => win.webContents.capturePage(),
+                copy: image => clipboard.writeImage(image),
+                choose: () => dialog.showSaveDialog(win, {
+                    defaultPath: `Centrio_Screenshot_${Date.now()}.png`,
+                    filters: [{ name: 'PNG', extensions: ['png'] }]
+                }),
+                write: writeFile
             })
-
-            if (filePath) {
-                fs.writeFileSync(filePath, png)
-                return { success: true, saved: true, path: filePath }
-            }
-
-            return { success: true, saved: false }
-        } catch (error) {
-            console.error('[screenshot] Capture failed:', error)
-            return { success: false, error: error.message }
+            return { ...result, success: result.copied || result.saved }
+        } finally {
+            busy = false
         }
     })
 }

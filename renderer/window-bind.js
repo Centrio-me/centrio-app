@@ -1,6 +1,7 @@
 const { getVisualMessengerOrder } = require('./tab-order')
 const { getFocusedMessengerId } = require('./focused-messenger')
 const { openNotifiedChat } = require('./notif-open-chat')
+const { notificationTarget } = require('../shared/yandex-navigation')
 const { sendReply } = require('./notif-reply')
 const { pickNotificationTarget } = require('./notif-target')
 
@@ -160,9 +161,8 @@ function bindWindowUi({
             const webview = document.getElementById(`webview-${messengerId}`)
             if (!messenger || !webview || typeof webview.loadURL !== 'function') return
             try {
-                // same site only: the link comes from the content of a third-party page
-                if (new URL(url).hostname !== new URL(messenger.url).hostname) return
-                Promise.resolve(webview.loadURL(url)).catch(() => {})
+                const target = notificationTarget(messenger.url, url)
+                if (target) Promise.resolve(webview.loadURL(target)).catch(() => {})
             } catch {}
         }
         if (nid) openNotifiedChat(messengerId, nid, openByLink, current)

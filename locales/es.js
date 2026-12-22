@@ -148,7 +148,7 @@ module.exports = {
         extDarkModeName:  'Modo oscuro forzado',
         extDarkModeDesc:  'Clic derecho → activar tema oscuro en cualquier servicio',
         extScreenshotName:'Captura de pantalla',
-        extScreenshotDesc:'Clic derecho → capturar página actual',
+        extScreenshotDesc: 'Activa la función y pulsa la cámara aquí o en la barra lateral (… en modo compacto). Se captura toda la ventana de Centrio.',
         extBuiltIn:       'Integrado',
         extEnabled:       'Activo',
         extDisabled:      'Desactivado',
@@ -919,6 +919,8 @@ module.exports = {
         supportAttachErrType: 'Solo se pueden adjuntar imágenes',
 
         supportAttachErrSize: 'La imagen es demasiado grande, máximo 5 MB',
+        supportAttachBatch: 'Estas imágenes juntas pesan demasiado. Envíalas por separado.',
+        supportSendFailed: 'No se pudo enviar. Comprueba la conexión e inténtalo de nuevo.',
 
         supportAttachErrCount: 'No se pueden adjuntar más de 4 imágenes',
 
@@ -1625,7 +1627,17 @@ module.exports = {
         adblock:    { title: 'AdBlock',              desc: 'Bloquear anuncios y rastreadores en todos los servicios' },
         translate:  { title: 'Traductor',            desc: 'Selecciona texto y haz clic derecho para traducir' },
         grammarly:  { title: 'Grammarly',            desc: 'Verificacion de gramatica y estilo de texto' },
-        screenshot: { title: 'Captura de pantalla', desc: 'Clic derecho para capturar la pagina actual' },
+        screenshot: {
+            title: 'Captura de pantalla',
+            action: 'Capturar ventana',
+            desc: 'Activa la función y pulsa la cámara aquí o en la barra lateral (… en modo compacto). Se captura toda la ventana de Centrio.',
+            copied: 'Captura copiada',
+            saved: 'Captura guardada y copiada',
+            savedOnly: 'Guardada. Portapapeles no disponible.',
+            saveFailed: 'Captura copiada. No se pudo guardar el archivo.',
+            copyFailed: 'Portapapeles no disponible. Prueba a guardar el archivo.',
+            failed: 'Error de captura. Vuelve a intentarlo.'
+        },
         darkmode:   { title: 'Modo oscuro forzado',  desc: 'Clic derecho para activar el tema oscuro' },
         split:      { title: 'Pantalla dividida',    desc: 'Abre dos servicios juntos en una ventana' },
         notes:      { title: 'Notas',                 desc: 'Notas y listas de compras, sincronizadas entre dispositivos' },
