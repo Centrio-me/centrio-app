@@ -21,6 +21,11 @@ function notifiedChat(chats, service, notice) {
             return opposite && Array.isArray(c.aliases) && c.aliases.some(a => whatsappPeer(a) === id)
         }
         const ids = [peer, fromMessage].filter(Boolean)
+        const stanza = fromMessage ? notice.messageId.split('_')[2] : notice.messageId
+        if (stanza) {
+            const exact = account.filter(c => c.receivedId === stanza)
+            if (exact.length) return one(exact.filter(c => ids.every(id => matches(c, id))))
+        }
         if (ids.length) return one(account.filter(c => ids.every(id => matches(c, id))))
         const name = value => clean(value).replace(/[\u202a-\u202e\u2066-\u2069]/g, '').trim()
         const title = name(notice.title)
@@ -42,10 +47,21 @@ function notifiedChat(chats, service, notice) {
 // message id, only a unique incoming line may be highlighted.
 function notifiedRow(rows, notice) {
     const incoming = rows.filter(r => r.id && !r.out && !r.pending && r.type === 'msg')
-    if (notice.messageId) return one(incoming.filter(r => String(r.id) === String(notice.messageId)))
+    if (notice.messageId) return one(incoming.filter(r => sameMessage(String(r.id), String(notice.messageId))))
     const text = clean(notice.body)
     if (!text) return null
     return one(incoming.filter(r => clean(r.text) === text || (r.author && clean(r.text) && clean(r.author + ': ' + r.text) === text)))
+}
+
+// Within a single chat, WhatsApp may refer to a stanza by LID, phone address or short id.
+function sameMessage(key, id) {
+    if (key === id) return true
+    const a = whatsappPeer(key) && /^(true|false)_/.test(key) ? key.split('_') : null
+    const b = whatsappPeer(id) && /^(true|false)_/.test(id) ? id.split('_') : null
+    if (!a || !b) return a ? a[2] === id : !!b && b[2] === key
+    if (a[0] !== b[0] || a[2] !== b[2] || a[3] !== b[3]) return false
+    const x = whatsappPeer(key), y = whatsappPeer(id)
+    return x === y || (x.endsWith('@lid') && y.endsWith('@c.us')) || (y.endsWith('@lid') && x.endsWith('@c.us'))
 }
 
 // Stay in this conversation. Duplicate captions and labels like «Фото» are never safe navigation keys.
@@ -53,8 +69,7 @@ function quoteRow(rows, reply) {
     const id = reply.replyId
     const end = rows.findIndex(row => row.id === reply.id)
     if (!id || end < 1) return null
-    const isTarget = key => key === id || (typeof key === 'string' && whatsappPeer(key) &&
-        /^(true|false)_/.test(key) && key.split('_')[2] === id)
+    const isTarget = key => sameMessage(key, id)
     return one(rows.slice(0, end).filter(row => row.type === 'msg' && !row.pending &&
         (isTarget(row.id) || row.album?.some(item => isTarget(item.mid)))))
 }

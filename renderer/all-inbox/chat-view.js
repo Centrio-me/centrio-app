@@ -572,16 +572,17 @@ function createChatView({ onReloadTab = null, onNewest = () => {}, onReachEnd = 
         clearTimeout(toastTimer)
         toastTimer = setTimeout(() => { toast.hidden = true }, Math.max(2200, text.length * 55)) // a longer word stays longer
     }
-    // a document: taken by the messenger's own downloader and saved where the person chooses; when that is not possible
-    // the card opens the messenger tab as before
+    // A failed download should never navigate away or interrupt another conversation.
     const downloading = new Set()
     async function saveFile(m) {
-        // a second click on a file that is already on its way changes nothing
-        if (downloading.has(m.id)) return
-        downloading.add(m.id)
+        const owner = openingFor
+        const key = JSON.stringify([chatId, m.id])
+        if (downloading.has(key)) return
+        downloading.add(key)
         flash('Скачиваю…')
-        const got = await Promise.resolve(onFile(m.id, m)).catch(() => null).finally(() => downloading.delete(m.id))
-        if (!got) { flash('Не получилось скачать здесь, открываю в мессенджере'); onOpenInTab(); return }
+        const got = await Promise.resolve(onFile(m.id, m)).catch(() => null).finally(() => downloading.delete(key))
+        if (owner !== openingFor || root.hidden) return
+        if (!got) { flash('Не удалось скачать файл. Повторите попытку или откройте сообщение в мессенджере.'); return }
         const name = got.name || m.name || 'Файл'
         // a picture sent as a file is looked at here, like a photo, and saved from the viewer as the file it is; it opened
         // in the PDF reader as a PDF made from it (3.15.1, Oleg: «свой jpg, отправленный файлом, открывается как PDF»)
@@ -899,7 +900,7 @@ function createChatView({ onReloadTab = null, onNewest = () => {}, onReachEnd = 
             // «в сети» in the accent, like Telegram
             sub.classList.toggle('is-online', /^(в сети|online)(?:$|[\s,·])/i.test(text))
         },
-        update(rows, sig) {
+        update(rows, sig, currentUnread) {
             if (sig === lastSig) return
             acceptPendingScroll()
             const nearBottom = stick || atBottom() || !lastSig
@@ -928,6 +929,9 @@ function createChatView({ onReloadTab = null, onNewest = () => {}, onReachEnd = 
             dayOf = new Map()
             let dayLabel = ''
             const firstDraw = !seenIds.size
+            // A list snapshot can predate the newest WhatsApp history. Align both the
+            // divider and the down button once, without scrolling again on later polls.
+            if (firstDraw && Number.isSafeInteger(currentUnread) && currentUnread >= 0) unreadAtOpen = currentUnread
             const openAtUnread = firstDraw && rows.length > 0 && unreadAtOpen > 0
             if (openAtUnread) startId = firstUnreadId(rows, unreadAtOpen)
             let startBar = null

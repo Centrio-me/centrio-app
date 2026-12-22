@@ -20,8 +20,16 @@ function bindWindowUi({
     // Opens the messenger a notification belongs to, respecting the split on screen and the person's choice.
     let notificationSequence = 0
     function openForNotification(messengerId, notice = {}) {
+        // The bell can retain an entry after its account was removed. Resolve only
+        // this account, even if a different tab now has the same site or title.
+        if (Array.isArray(state.activeMessengers)) {
+            const account = state.activeMessengers.find(m => String(m.id) === String(messengerId))
+            if (!account) return true
+            messengerId = account.id
+        }
         const seq = ++notificationSequence
-        const current = () => seq === notificationSequence
+        const current = () => seq === notificationSequence &&
+            (!Array.isArray(state.activeMessengers) || state.activeMessengers.some(m => m.id === messengerId))
         const choice = (store.get('notifOpenIn', {}) || {})[messengerId]
         const restore = () => {
             if (!current()) return
@@ -43,9 +51,10 @@ function bindWindowUi({
         function focusPane() {
             // Like a sidebar click, reveal the destination before focusing its webview.
             document.dispatchEvent(new CustomEvent('centrio-switch-request', { detail: { id: messengerId } }))
-            splitApi.focusPresetMember(messengerId)
+            if (splitApi?.focusPresetMember) splitApi.focusPresetMember(messengerId)
+            else document.getElementById(`webview-${messengerId}`)?.focus?.()
         }
-        if (target.kind === 'pane' && splitApi?.focusPresetMember) {
+        if (target.kind === 'pane') {
             focusPane()
             return
         }
@@ -130,17 +139,6 @@ function bindWindowUi({
     // messengerId was always undefined and clicking a notification never
     // actually switched to that messenger's tab.
     //
-    // BUGFIX ("уведомление ломает пресет"): switchTab() deliberately
-    // special-cases state.splitMode to route clicks into whichever
-    // pane/zone currently has FOCUS (see switchTab() in renderer.js) —
-    // that's correct for user-driven sidebar/tab clicks, but a notification
-    // click isn't the user picking a pane, it's the user saying "show me
-    // this message". Calling switchTab() as-is silently overwrote whatever
-    // messenger occupied the focused split pane with the notification's
-    // messenger, destroying the user's split arrangement. Exit split mode
-    // first so switchTab() falls through to its normal single-tab path —
-    // the clicked messenger is shown full-size and nothing else in the
-    // (now closed) split/preset gets reassigned or lost.
     // A reply typed into a notification pop-up: put it into the right chat and report whether it went out.
     ipcRenderer.on('notification-reply', async (payload) => {
         if (!payload || !payload.replyId) return

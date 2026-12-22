@@ -18,6 +18,8 @@ test('WhatsApp notification metadata is scoped to the site, bounded and forwarde
     const key = { remote: { _serialized: '444@lid' }, _serialized: 'false_444@lid_X' }
     assert.deepEqual(get({ messageKey: key, other: 'ignored' }), { peer: '444@lid', messageId: key._serialized })
     assert.deepEqual(get({ chatId: '123-45@g.us' }), { peer: '123-45@g.us', messageId: '' })
+    assert.deepEqual(get({ msgId: { remote: '123@lid', id: 'ABC' } }), { peer: '123@lid', messageId: 'ABC' })
+    assert.deepEqual(get({ messageKey: { id: 'X', remote: '123@lid' } }), { peer: '123@lid', messageId: 'X' })
     assert.deepEqual(get({ messageKey: key }, 'notwhatsapp.com'), {})
     assert.deepEqual(get({ chatId: '<a>', messageId: 'x'.repeat(180) }), { peer: '', messageId: '' })
     assert.equal(noticePeer('444@lid'), '444@lid')
@@ -108,6 +110,16 @@ test('replies can target my photo, an album member or a WhatsApp stanza, never a
     assert.equal(find(''), null)
     rows.unshift({ id: 'true_777@lid_ABC', type: 'msg' })
     assert.equal(find('ABC'), null)
+})
+
+test('WhatsApp: a short notification id or alternate key finds the same stanza within this chat only', () => {
+    const { quoteRow } = require('../../renderer/all-inbox/notice')
+    const row = { type: 'msg', id: 'false_777@lid_ABC', text: 'Фото' }
+    const reply = { type: 'msg', id: 'q', replyId: 'false_888@c.us_ABC' }
+    assert.equal(notifiedRow([row], { messageId: 'ABC' }), row)
+    assert.equal(quoteRow([row, reply], reply), row)
+    assert.equal(quoteRow([row, reply], { ...reply, replyId: 'true_888@c.us_ABC' }), null)
+    assert.equal(quoteRow([row, reply], { ...reply, replyId: 'false_123@g.us_ABC' }), null)
 })
 
 test('notification choice is per account and leaves already detached tabs alone', () => {

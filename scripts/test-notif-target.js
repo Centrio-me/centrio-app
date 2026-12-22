@@ -65,6 +65,30 @@ test('the bell and a system notification reveal a split pane before focusing it,
     assert.deepEqual(actions, [['detached:focus', 'wa']])
 })
 
+test('a late or differently serialized notification cannot dismantle a three-pane workspace', t => {
+    const { EventEmitter } = require('node:events')
+    const { bindWindowUi } = require('../renderer/window-bind')
+    const state = {
+        splitMode: true, splitLayout: 'custom', activeTabId: '901',
+        splitZoneIds: ['901', 'centrio:split:inbox', 'centrio:split:notes'], splitZoneFocus: 1,
+        activeMessengers: [{ id: '901', url: 'https://telemost.yandex.ru/' }]
+    }
+    const ipcRenderer = new EventEmitter()
+    const actions = []
+    global.window = {}
+    global.document = Object.assign(new EventTarget(), { getElementById: () => null })
+    t.after(() => { delete global.document; delete global.window })
+    bindWindowUi({
+        state, ipcRenderer, store: { get: () => ({}) },
+        getSplitApi: () => ({ focusPresetMember: id => actions.push(['focus', id]) }),
+        switchTab: id => actions.push(['switch', id]),
+        exitSplitMode: () => actions.push(['exit'])
+    })
+    ipcRenderer.emit('notification-clicked-id', { messengerId: 901 })
+    global.window.__centrioOpenForNotification('removed')
+    assert.deepEqual(actions, [['focus', '901']])
+})
+
 test('"open in preset" opens that preset', () => {
     assert.deepEqual(pickNotificationTarget({ state: base, id: 'wa', choice: 'preset:p2', presets }), { kind: 'preset', presetId: 'p2' })
 })

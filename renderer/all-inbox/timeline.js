@@ -60,8 +60,8 @@ function cleanAlbum(album) {
         // a video among the pictures (3.9.1): its length, and the number of its own message to take it by
         video: !!(a && a.video === true),
         duration: a && a.video === true ? String(a.duration || '').slice(0, 12) : '',
-        mid: a && a.video === true ? String(a.mid || '').replace(/[^0-9]/g, '').slice(0, 20)
-            : a && /^-?[0-9]{1,20}$/.test(String(a.mid)) ? String(a.mid) : '',
+        mid: a && /^-?[0-9]{1,20}$/.test(String(a.mid)) ? String(a.mid)
+            : a && a.video === true && !a.videoId ? String(a.mid || '').replace(/[^0-9]/g, '').slice(0, 20) : '',
         // MAX can place several independent videos under a single message id.
         ...(a && a.video === true && /^-?[0-9]{1,20}$/.test(String(a.videoId)) ? { videoId: String(a.videoId) } : {})
     }))

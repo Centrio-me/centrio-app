@@ -146,9 +146,9 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         transfers.set(key, job)
         return job.promise
     }
-    function redraw() {
+    function redraw(unreadAtOpen) {
         const rows = overlayReactions(withPending(lastRows, pending, Date.now()), pressed)
-        view.update(rows, signature(rows))
+        view.update(rows, signature(rows), unreadAtOpen)
     }
 
     const view = createChatView({
@@ -215,12 +215,13 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
             // only a sound or a video, in the type the data itself declares
             return got && typeof got.data === 'string' && MEDIA_DATA.test(got.data) ? { data: got.data, mime: got.data.slice(5, got.data.indexOf(';')) } : null
         },
-        // the words of a voice message (Telegram): its own button is pressed in the tab, the text it brings is taken
+        // Scope delayed transcripts to the same conversation, topic and login as the audio.
         canTranscribe: () => !!(current && typeof current.adapter.TRANSCRIBE === 'function'),
         onTranscribe: async (id) => {
             const w = tab()
             if (!w || !current || typeof current.adapter.TRANSCRIBE !== 'function') return null
-            const text = await run(w, current.adapter.TRANSCRIBE(String(id).split('+')[0]), 45000)
+            const mid = String(id).split('+')[0]
+            const text = await fetchMedia(w, JSON.stringify(['transcript', mid]), current.adapter.TRANSCRIBE(mid), 45000)
             return typeof text === 'string' && text.trim() ? text.trim() : null
         },
         // a group with topics (Telegram): a topic is opened in the tab by its id, and the chips follow what the tab shows
@@ -432,8 +433,9 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         // history before the first layout so it never scrolls to the old boundary.
         if (data.messages.length && data.atEnd === true &&
             (data.readConfirmed === true || (cur.service === 'whatsapp' && data.readTarget === null))) view.confirmRead()
-        redraw()
+        // Measure the unread position with the composer already taking its space.
         view.setCanWrite(cur.canWrite)
+        redraw(cur.service === 'whatsapp' && data.atEnd === true ? data.unreadCount : undefined)
         // A scroll may reach the end before the next poll. Keep the identity of
         // what was actually rendered, never a placeholder while history loads.
         cur.readTarget = data.messages.length && data.atEnd !== false ? data.readTarget : null

@@ -60,6 +60,8 @@ function mergeInbox(sources, now, filter = {}, times = null) {
                 id,
                 key,
                 messengerId: m.id,
+                ...(m.service === 'whatsapp' && typeof chat.receivedId === 'string' && /^[a-zA-Z0-9.:-]{1,128}$/.test(chat.receivedId)
+                    ? { receivedId: chat.receivedId } : {}),
                 ...(m.service === 'whatsapp' && Array.isArray(chat.aliases) && chat.aliases.length
                     ? { aliases: chat.aliases.slice(0, 2).filter(a => typeof a === 'string' && a.length <= 41) } : {}),
                 messengerName: m.name || '',

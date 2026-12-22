@@ -48,6 +48,42 @@ function fakeTelegram({ peers, history, dialog = {}, canSend = true, topics = []
 
 const msg = (mid, extra = {}) => ({ _: 'message', mid, date: 1765180800 + mid, message: '', pFlags: {}, ...extra })
 
+test('Telegram transcribes the inbox voice in its own peer while the tab shows another chat', async () => {
+    const adapter = require('../../renderer/all-inbox/chat-adapters').chatAdapterFor('telegram')
+    const voice = peerId => msg(81, { id: 9, peerId, media: { document: { attributes: [
+        { _: 'documentAttributeAudio', pFlags: { voice: true } }
+    ] } } })
+    const t = fakeTelegram({ peers: {}, history: { [USER]: [voice(USER)], [GROUP]: [voice(GROUP)] } })
+    t.ctx.window.__ciPeerOverride = GROUP
+    t.ctx.window.appImManager = { chat: { peerId: USER } }
+    t.ctx.document = { querySelector: () => null }
+    const requests = []
+    const manager = t.ctx.rootScope.managers.appMessagesManager
+    manager.transcribeAudio = async (m, wait) => {
+        requests.push([m.peerId, m.id, wait])
+        return { text: 'Текст группы', pFlags: {} }
+    }
+    assert.equal(await t.run(adapter.TRANSCRIBE('81')), 'Текст группы')
+    assert.equal(await t.run(adapter.TRANSCRIBE('82')), null)
+    assert.deepEqual(requests, [[GROUP, 9, true]])
+    assert.equal(t.ctx.window.appImManager.chat.peerId, USER)
+})
+
+test('Telegram never uses the matching bubble of another peer, including after a failed transcription', async () => {
+    const adapter = require('../../renderer/all-inbox/chat-adapters').chatAdapterFor('telegram')
+    const t = fakeTelegram({ peers: {}, history: { [GROUP]: [msg(7, { peerId: GROUP, id: 7 })] } })
+    t.ctx.window.__ciPeerOverride = GROUP
+    t.ctx.window.appImManager = { chat: { peerId: USER } }
+    const bubble = { getAttribute: () => '', innerText: 'Другой чат', querySelector: () => bubble }
+    t.ctx.document = bubble
+    const manager = t.ctx.rootScope.managers.appMessagesManager
+    assert.equal(await t.run(adapter.TRANSCRIBE('7')), null)
+    manager.transcribeAudio = async () => { throw Error('unavailable') }
+    assert.equal(await t.run(adapter.TRANSCRIBE('7')), null)
+    manager.transcribeAudio = async () => ({ text: 'Промежуточный текст', pFlags: { pending: true } })
+    assert.equal(await t.run(adapter.TRANSCRIBE('7')), null)
+})
+
 test('Telegram never acknowledges a newer message that arrived after the visible snapshot', async () => {
     const dialog = { unread_count: 1, top_message: 48 }
     const tg = fakeTelegram({ peers: {}, history: { [USER]: [msg(48, { message: 'visible' })] }, dialog })

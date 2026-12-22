@@ -185,6 +185,16 @@ function __mxdPic(key, url) {
     return now && now.data || '';
 }
 function __mxdI64(id) { return /^-?[0-9]+$/.test(String(id)) ? (String(id).length > 15 ? { i64: String(id) } : Number(id)) : id; }
+// Never mix the local chat with an id from another chat. A forward may
+// be downloadable either in this conversation or at its original source.
+async function __mxdAttachment(chatId, m, src, request) {
+    var got = await request(chatId, m.id).catch(function () { return null; });
+    if (got || src === m) return got;
+    var originalChat = m.link.chatId || src.chatId;
+    var originalId = m.link.messageId || src.id;
+    if (!originalChat || !originalId || (String(chatId) === String(originalChat) && String(m.id) === String(originalId))) return null;
+    return request(originalChat, originalId).catch(function () { return null; });
+}
 function __mxdData(blob, name, cap) {
     if (!blob || !blob.size || blob.size > cap) return Promise.resolve(null);
     return new Promise(function (resolve) {
@@ -637,7 +647,7 @@ function maxData({ IMAGE_HELPER }) {
                     if (!r || r.error) return null;
                     var keys = Object.keys(r).filter(function (k) { return /^MP4_[0-9]+$/.test(k); });
                     keys.sort(function (a, b) { return Number(b.slice(4)) - Number(a.slice(4)); });
-                    var urls = new Set(keys.concat('url').map(function (k) { return r[k]; }));
+                    var urls = new Set(keys.concat('url', 'dynamicUrl').map(function (k) { return r[k]; }));
                     for (var url of urls) {
                         if (typeof url !== 'string') continue;
                         var data = await load(url).catch(function () { return null; });
@@ -645,25 +655,24 @@ function maxData({ IMAGE_HELPER }) {
                     }
                     return null;
                 }
-                // MAX needs a matching chat and message. A forward may be available only under its original pair.
-                return video(chatId, m.id).catch(function () { return null; }).then(function (result) {
-                    if (result || src === m) return result;
-                    var originalChat = m.link.chatId || src.chatId;
-                    var originalId = src.id || m.link.messageId;
-                    if (!originalChat || !originalId || (String(chatId) === String(originalChat) && String(m.id) === String(originalId))) return null;
-                    return video(originalChat, originalId);
-                }).catch(function () { return null; });`),
+                return __mxdAttachment(chatId, m, src, video);`),
             FILE: (id) => forMessage(`
                 var m = __mxdFind(chatId, ${JSON.stringify(String(id))});
                 if (!m) return null;
                 var src = m.link && m.link.type === 'FORWARD' && m.link.message ? m.link.message : m;
                 var a = (src.attaches || []).filter(function (x) { return x._type === 'FILE'; })[0];
-                if (!a) return null;
-                return __mxAsk(88, { chatId: __mxdI64(chatId), messageId: __mxdI64(src.id || m.id), fileId: a.fileId }, 10000).then(function (r) {
+                if (!a || !a.fileId || Number(a.size) > ${FILE_MAX_BYTES}) return null;
+                return __mxdAttachment(chatId, m, src, async function (chat, message) {
+                    var r = await __mxAsk(88, { chatId: __mxdI64(chat), messageId: __mxdI64(message), fileId: __mxdI64(a.fileId) }, 10000);
                     var url = r && typeof r.url === 'string' ? r.url : '';
                     if (!/^https:/i.test(url)) return null;
-                    return fetch(url, { credentials: 'omit' }).then(function (x) { return x.ok ? x.blob() : null; }).then(function (blob) { return __mxdData(blob, a.name || '', ${FILE_MAX_BYTES}); });
-                }).catch(function () { return null; });`)
+                    var res = await fetch(url, { credentials: 'omit' });
+                    if (!res.ok || (res.headers && Number(res.headers.get('content-length')) > ${FILE_MAX_BYTES})) return null;
+                    var blob = await res.blob();
+                    var mime = blob.type.split(';')[0].trim();
+                    if (!mime || mime !== blob.type) blob = blob.slice(0, blob.size, mime || 'application/octet-stream');
+                    return __mxdData(blob, a.name || '', ${FILE_MAX_BYTES});
+                });`)
         }
     }
 }

@@ -665,10 +665,27 @@ const telegram = {
             return Promise.resolve(d.toggleForumTabByPeerId(peerId, false)).catch(function () {}).then(function () { return out; });
         }).catch(function () { return null; });
     })()`,
-    // the words of a voice message, taken from Telegram itself: its own «Расшифровать звук» button is pressed in the tab and
-    // the text it brings is read (3.8.8, owner's idea). null when Telegram does not give one (not for every account).
-    TRANSCRIBE: (id) => `(function () {
+    // The inbox and Telegram's tab can show different peers with the same mid.
+    // Capture the peer synchronously, before forPeer clears its override.
+    TRANSCRIBE: (id) => `(async function () {
         var mid = ${JSON.stringify(String(id || '').replace(/[^0-9]/g, ''))};
+        var active = window.appImManager && window.appImManager.chat;
+        var peer = Number(window.__ciPeerOverride || (active && active.peerId));
+        if (!Number.isSafeInteger(peer) || !peer || !Number.isSafeInteger(Number(mid)) || !Number(mid)) return null;
+        var managers = window.rootScope && window.rootScope.managers;
+        var mm = managers && managers.appMessagesManager;
+        if (mm && typeof mm.getMessageByPeer === 'function' && typeof mm.transcribeAudio === 'function') {
+            try {
+                var message = await mm.getMessageByPeer(peer, Number(mid));
+                if (!message || message._ !== 'message' || Number(message.mid) !== Number(mid) || Number(message.peerId) !== peer) return null;
+                // Ask once and wait for the final words. Never charge a second request on a timeout or quota error.
+                var result = await mm.transcribeAudio(message, true);
+                if (!result || (result.pFlags && result.pFlags.pending) || typeof result.text !== 'string') return null;
+                return result.text.trim().slice(0, 4000) || null;
+            } catch (e) { return null; }
+        }
+        // Older Telegram builds expose only the button. Never move the tab to find it.
+        if (!active || Number(active.peerId) !== peer) return null;
         var chat = document.querySelector('.chats-container > .chat.active, #column-center .chat.active');
         var bubble = chat && mid ? chat.querySelector('.bubble[data-mid="' + mid + '"]') : null;
         var btn = bubble && bubble.querySelector('.audio-to-text-button');
@@ -678,6 +695,7 @@ const telegram = {
         return new Promise(function (resolve) {
             var started = Date.now();
             (function wait() {
+                if (!window.appImManager.chat || Number(window.appImManager.chat.peerId) !== peer || bubble.isConnected === false) return resolve(null);
                 var s = read();
                 if (s && btn.getAttribute('aria-busy') !== 'true') return resolve(s.slice(0, 4000));
                 if (Date.now() - started > 40000) return resolve(null);

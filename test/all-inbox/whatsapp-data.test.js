@@ -74,6 +74,137 @@ test('WhatsApp: a confirmed read clears the stale row and mentions only until th
     assert.equal((await w.list())[0].unread, 1)
 })
 
+test('WhatsApp: only a confirmed, identical unread snapshot survives a new page in this account', async () => {
+    const disk = new Map()
+    function restart(me, n = 1) {
+        const chat = chatOf(CHAT, [msg(n, { body: 'private text' })], [], { t: 10, unreadCount: 1 })
+        const w = fakeWhatsApp({ [CHAT]: chat })
+        w.ctx.window.localStorage = { getItem: k => disk.get(k), setItem: (k, v) => disk.set(k, v) }
+        w.modules.WAWebUserPrefsMeUser = { getMaybeMePnUser: () => wid(me) }
+        return { w, chat }
+    }
+    const me = '11111@c.us'
+    const first = restart(me)
+    assert.equal(await first.w.run(wa.READ(CHAT)), true)
+    const again = restart(me)
+    assert.equal((await again.w.list())[0].unread, 0)
+    assert.equal((await again.w.run(wa.HISTORY(CHAT))).readTarget, null)
+    assert.equal((await restart('22222@c.us').w.list())[0].unread, 1)
+    assert.doesNotMatch(JSON.stringify([...disk]), /private text|79990001122|11111@/)
+    const newer = restart(me, 2)
+    assert.equal((await newer.w.list())[0].unread, 1)
+    newer.w.modules.WAWebUpdateUnreadChatAction.sendSeen = async () => false
+    assert.equal(await newer.w.run(wa.READ(CHAT)), false)
+    assert.equal((await restart(me, 2).w.list())[0].unread, 1)
+})
+
+test('WhatsApp: WhatsApp clearing the badge cancels the receipt even for the same last message', async () => {
+    const disk = new Map()
+    const chat = chatOf(CHAT, [msg(1)], [], { t: 10, unreadCount: 1 })
+    const w = fakeWhatsApp({ [CHAT]: chat })
+    w.ctx.window.localStorage = { getItem: k => disk.get(k), setItem: (k, v) => disk.set(k, v) }
+    w.modules.WAWebUserPrefsMeUser = { getMaybeMePnUser: () => wid('11111@c.us') }
+    await w.run(wa.READ(CHAT))
+    chat.unreadCount = 0
+    await w.list()
+    chat.unreadCount = 1
+    assert.equal((await w.list())[0].unread, 1)
+})
+
+test('WhatsApp: polling does not re-read every unread preview and writes a batch of cleared badges only once', async () => {
+    const chats = {}
+    let lookups = 0, writes = 0
+    for (let i = 1; i <= 20; i++) {
+        const key = (10000 + i) + '@c.us'
+        const chat = chats[key] = chatOf(key, [msg(i)], [], { t: i, unreadCount: 1 })
+        chat.msgs.last = () => { lookups++; return chat.list.at(-1) }
+    }
+    const w = fakeWhatsApp(chats)
+    w.ctx.window.localStorage = { getItem: () => null, setItem: () => { writes++ } }
+    w.modules.WAWebUserPrefsMeUser = { getMaybeMePnUser: () => wid('11111@c.us') }
+    assert.equal((await w.list()).length, 20)
+    assert.equal(lookups, 20)
+    for (const key of Object.keys(chats).slice(0, 3)) {
+        assert.equal(await w.run(wa.READ(key)), true)
+        chats[key].unreadCount = 0
+    }
+    writes = 0
+    await w.list()
+    assert.equal(writes, 1)
+    await w.list()
+    assert.equal(writes, 1)
+})
+
+test('WhatsApp: twelve acknowledged messages plus a new one are one unread in the list and at open', async () => {
+    const disk = new Map()
+    const start = () => {
+        const chat = chatOf(CHAT, Array.from({ length: 12 }, (_, i) => msg(i + 1)), [], { t: 10, unreadCount: 12 })
+        const w = fakeWhatsApp({ [CHAT]: chat })
+        w.ctx.window.localStorage = { getItem: k => disk.get(k), setItem: (k, v) => disk.set(k, v) }
+        w.modules.WAWebUserPrefsMeUser = { getMaybeMePnUser: () => wid('11111@c.us') }
+        return { w, chat }
+    }
+    assert.equal(await start().w.run(wa.READ(CHAT)), true)
+    const { w, chat } = start()
+    chat.list.push(msg(13))
+    chat.unreadCount = 13
+    assert.equal((await w.list())[0].unread, 1)
+    const first = await w.run(wa.HISTORY(CHAT))
+    assert.equal(first.unreadCount, 1)
+    assert.ok(first.readTarget)
+    chat.list.push(msg(14, { id: { _serialized: 'true_' + CHAT + '_own', fromMe: true } }), msg(15))
+    chat.unreadCount = 14
+    assert.equal((await w.list())[0].unread, 2)
+    assert.equal((await w.run(wa.HISTORY(CHAT))).unreadCount, 2)
+    assert.equal(await w.run(wa.READ(CHAT, 0, first.readTarget)), false)
+    assert.equal(w.calls.seen.length, 0)
+    assert.equal(chat.unreadCount, 14)
+    assert.equal(await w.run(wa.READ(CHAT)), true)
+    assert.equal((await w.list())[0].unread, 0)
+})
+
+test('WhatsApp: a settled zero followed by a stale 13 uses the last known message without hiding real unread arrivals', async () => {
+    const chat = chatOf(CHAT, [msg(12)], [], { t: 10, unreadCount: 0 })
+    const w = fakeWhatsApp({ [CHAT]: chat })
+    assert.equal((await w.list())[0].unread, 0)
+    chat.unreadCount = 13
+    chat.list.push(msg(13))
+    assert.equal((await w.list())[0].unread, 1)
+    chat.list.push(...Array.from({ length: 12 }, (_, i) => msg(i + 14)))
+    assert.equal((await w.list())[0].unread, 13)
+})
+
+test('WhatsApp: preserve the reported unread count when the old boundary is missing or the read failed', async () => {
+    for (const failed of [false, true]) {
+        const chat = chatOf(CHAT, [msg(12)], [], { t: 10, unreadCount: 12 })
+        const w = fakeWhatsApp({ [CHAT]: chat })
+        w.modules.WAWebUpdateUnreadChatAction.sendSeen = async () => !failed
+        assert.equal(await w.run(wa.READ(CHAT)), !failed)
+        if (!failed) chat.list.length = 0
+        chat.list.push(msg(13))
+        chat.unreadCount = 13
+        assert.equal((await w.list())[0].unread, 13)
+        assert.equal((await w.run(wa.HISTORY(CHAT))).unreadCount, 13)
+    }
+})
+
+test('WhatsApp: a partial or unavailable history must not reduce the count or remove other chats', async () => {
+    const chat = chatOf(CHAT, [msg(1)], [], { t: 10, unreadCount: 0 })
+    const w = fakeWhatsApp({ [CHAT]: chat, [GROUP]: chatOf(GROUP, [msg(2)], [], { t: 5, name: 'Group' }) })
+    await w.list()
+    chat.list.push(msg(2))
+    chat.unreadCount = 13
+    chat.lastReceivedKey = msg(3).id
+    assert.equal((await w.run(wa.HISTORY(CHAT))).atEnd, false)
+    assert.equal((await w.list())[0].unread, 13)
+    chat.lastReceivedKey = msg(2).id
+    assert.equal((await w.run(wa.HISTORY(CHAT))).atEnd, true)
+    chat.msgs.getModelsArray = () => { throw Error('loading') }
+    const rows = await w.list()
+    assert.equal(rows[0].unread, 13)
+    assert.equal(rows[1].key, GROUP)
+})
+
 test('WhatsApp: a manual unread mark and synchronous legacy sendSeen are supported', async () => {
     const chat = chatOf(CHAT, [msg(1)], [], { t: 10, unreadCount: -1 })
     const w = fakeWhatsApp({ [CHAT]: chat })
@@ -158,6 +289,48 @@ for (const source of ['history', 'page']) {
         assert.equal(messages[0].text, 'm1')
     })
 }
+
+test('WhatsApp: a disappearing chat can use the phone key of its last incoming message when its contact only has a LID', async () => {
+    const { mergeInbox } = require('../../renderer/all-inbox/merge')
+    const { notifiedChat } = require('../../renderer/all-inbox/notice')
+    const key = '4312@lid'
+    const chat = chatOf(key, [msg(1)], [], { t: 10, name: 'Чат', ephemeralDuration: 86400,
+        lastReceivedKey: { id: 'M1', remote: wid(CHAT) } })
+    const w = fakeWhatsApp({ [key]: chat, [GROUP]: chatOf(GROUP, [], [], { t: 9, name: 'Чат' }) })
+    const rows = mergeInbox([{ messenger: { id: 'wa', service: 'whatsapp' }, chats: await w.list() }], Date.now())
+    const pick = extra => notifiedChat(rows, 'whatsapp', { messengerId: 'wa', title: 'Чат', ...extra })?.key
+    assert.equal(pick({ peer: CHAT }), key)
+    assert.equal(pick({ messageId: 'M1' }), key)
+    assert.equal(pick({ messageId: 'M1', peer: '111111@c.us' }), undefined)
+    assert.equal(pick({ peer: GROUP, messageId: 'M1' }), undefined)
+})
+
+test('WhatsApp: an exact store match can open a disappearing chat even when no messages remain in its list', async () => {
+    const adapter = adapterFor('https://web.whatsapp.com/')
+    const { mergeInbox } = require('../../renderer/all-inbox/merge')
+    const { notifiedChat } = require('../../renderer/all-inbox/notice')
+    const key = '4312@lid'
+    const chat = chatOf(key, [], [], { name: 'Чат', ephemeralDuration: 86400 })
+    const w = fakeWhatsApp({ [key]: chat })
+    w.modules.WAWebCollections.Chat.get = id => id === CHAT || id === key ? chat : null
+    assert.deepEqual(await w.list(), [])
+    const notice = { messengerId: 'wa', peer: CHAT }
+    const script = adapter.listScript ? adapter.listScript({ notice }) : adapter.LIST
+    const chats = await w.run(script)
+    const rows = mergeInbox([{ messenger: { id: 'wa', service: 'whatsapp' }, chats }], Date.now())
+    assert.equal(notifiedChat(rows, 'whatsapp', notice)?.key, key)
+    assert.deepEqual(await w.list(), [])
+})
+
+test('WhatsApp: an attachment quote with a short stanza resolves to the exact earlier message', async () => {
+    const { quoteRow } = require('../../renderer/all-inbox/notice')
+    const chat = chatOf(CHAT, [msg(1, { type: 'image', body: '' }),
+        msg(2, { quotedMsg: { type: 'image' }, quotedStanzaId: 'M1' })])
+    const w = fakeWhatsApp({ [CHAT]: chat })
+    const rows = (await w.run(wa.HISTORY(CHAT))).messages.map(m => ({ ...m, type: 'msg' }))
+    assert.equal(rows[1].reply, 'Фото')
+    assert.equal(quoteRow(rows, rows[1]), rows[0])
+})
 
 test('a chat is read from the store by its id, not from the page', async () => {
     const chat = chatOf(CHAT, [msg(1), msg(2, { id: { _serialized: `true_${CHAT}_M2`, id: 'M2', fromMe: true }, ack: 3, body: '*жирный*' }), { id: { _serialized: 'e2e' }, type: 'e2e_notification', t: 1 }], [], { contact: { name: 'Аня' } })

@@ -151,6 +151,20 @@ test('a late delete cannot be addressed to the next chat when the same message i
 
 const flushTasks = () => new Promise(resolve => setImmediate(resolve))
 
+test('transcription requests share one call per message and ignore late answers in another conversation', async t => {
+    const requests = []
+    const f = fixture(t, 'telegram', () => new Promise(resolve => requests.push(resolve)))
+    const a = f.actions.onTranscribe('9')
+    const b = f.actions.onTranscribe('9')
+    assert.equal(requests.length, 1)
+    f.controller.open({ id: 'm1::43', key: '43', title: 'second', messengerId: 'm1' }, 'telegram')
+    const c = f.actions.onTranscribe('9')
+    assert.equal(requests.length, 2)
+    requests[0]('Старое сообщение')
+    requests[1]('Новое сообщение')
+    assert.deepEqual(await Promise.all([a, b, c]), [null, null, 'Новое сообщение'])
+})
+
 for (const kind of ['picture', 'video']) {
     test(kind + ' shares an outstanding download in the same chat and ignores a late answer after navigation', async t => {
         const requests = []

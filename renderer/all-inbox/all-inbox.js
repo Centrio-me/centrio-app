@@ -910,7 +910,7 @@ function createAllInbox({ state, switchTab, wakeTab, tGet, ipcRenderer, canOpen,
         const adapter = adapterFor(v.getURL())
         if (!adapter || !chats || !chatAdapterFor(adapter.id)) return false
         const token = openToken, tab = state.activeTabId, wasOpen = open
-        const script = adapter.listScript ? adapter.listScript({ sweep: false }) : adapter.LIST
+        const script = adapter.listScript ? adapter.listScript({ sweep: false, notice }) : adapter.LIST
         const whatsapp = adapter.id === 'whatsapp'
         const stale = () => !current() || token !== openToken || state.activeTabId !== tab || open !== wasOpen ||
             !account() || !allowed() || v !== webviewOf(id) || state.detachedTabs?.has(id) || state.sleepingTabs?.has(id) ||

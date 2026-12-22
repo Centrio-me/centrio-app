@@ -2,11 +2,14 @@
 // Run with CENTRIO_INBOX_READS=1. Real Centrio UI and guest scripts, two local pages.
 // Both deliberately leave their list badges stale after accepting a read.
 const assert = require('node:assert/strict')
-const { MAX_SOCKET } = require(require('node:path').resolve('renderer/all-inbox/data/max-socket'))
+const fs = require('node:fs/promises')
+const path = require('node:path')
+const { MAX_SOCKET } = require(path.resolve('renderer/all-inbox/data/max-socket'))
 
 function whatsapp() {
     document.body.id = 'pane-side'
-    const now = Math.floor(Date.now() / 1000)
+    const now = Number(window.localStorage.getItem('fixtureLast')) || Math.floor(Date.now() / 1000)
+    window.localStorage.setItem('fixtureLast', String(now))
     window.reads = []
     const make = (name, count) => {
         const key = name === 'Long' ? '123456789@c.us' : name + '@c.us'
@@ -18,13 +21,35 @@ function whatsapp() {
             msgs: { getModelsArray: () => rows, last: () => rows.at(-1), length: count, msgLoadState: { noEarlierMsgs: true } }
         }
     }
-    const chats = [make('First', 1), make('Long', 48)]
-    const Chat = { getModelsArray: () => chats, get: id => chats.find(c => c.id._serialized === id) }
+    // The disappearing conversation is present by id, but has lost its list timestamp.
+    const temporary = { ...make('123456780', 1), name: 'Temporary', t: 0 }
+    const chats = [make('First', 1), make('Long', 48), temporary]
+    const Chat = { getModelsArray: () => chats, get: id => id === '8888888@lid' ? temporary : chats.find(c => c.id._serialized === id) }
     window.require = name => {
         if (name === 'WAWebCollections') return { Chat }
+        if (name === 'WAWebUserPrefsMeUser') return { getMaybeMePnUser: () => ({ _serialized: '9999999@c.us' }) }
         if (name === 'WAWebUpdateUnreadChatAction') return { sendSeen: ({ chat }) => { window.reads.push(chat.name) } }
         throw Error('Unavailable in local test')
     }
+}
+
+function telegramVoice() {
+    // The guest stays on another peer. There is deliberately no Telegram bubble to click here.
+    window.appImManager = { chat: { peerId: 99 } }
+    const message = { _: 'message', peerId: 42, mid: 18, id: 8, date: Math.floor(Date.now() / 1000), pFlags: {},
+        media: { _: 'messageMediaDocument', document: { mime_type: 'audio/ogg', attributes: [
+            { _: 'documentAttributeAudio', duration: 12, pFlags: { voice: true } }
+        ] } } }
+    window.rootScope = { myId: 1, managers: {
+        appUsersManager: { getUser: async () => ({ first_name: 'Тест голоса' }) },
+        dialogsStorage: { getDialogOnly: async () => ({ unread_count: 0 }) },
+        appMessagesManager: {
+            getHistory: async () => ({ history: [18], messages: [message], count: 1, isEnd: { top: true } }),
+            getMessageByPeer: async (peer, id) => peer === 42 && id === 18 ? message : null,
+            canSendToPeer: async () => true,
+            transcribeAudio: async (m, final) => m === message && final ? { text: 'Текст голосового', pFlags: {} } : null
+        }
+    } }
 }
 
 function max(decode) {
@@ -48,11 +73,16 @@ function max(decode) {
             const seq = frame[2] * 256 + frame[3]
             const op = frame[4] * 256 + frame[5]
             if (op === 50) window.reads.push('Second')
+            if (op === 88 && window.allowDownload) {
+                const { chatId, messageId, fileId } = decode(frame).payload
+                if (chatId === 7 && messageId === 14 && fileId === 777)
+                    return window.__ciMx.wait[seq]({ payload: { url: 'https://test.invalid/plan' } })
+            }
             if (op === 83) {
                 const { videoId } = decode(frame).payload
                 window.testVideos.push(videoId)
                 return window.__ciMx.wait[seq]({ payload: videoId === 32
-                    ? { MP4_360: 'https://test.invalid/32' } : { error: 'unavailable' } })
+                    ? { MP4_360: 'https://test.invalid/expired', dynamicUrl: 'https://test.invalid/32' } : { error: 'unavailable' } })
             }
             if (op === 64) {
                 const { chatId, message } = decode(frame).payload
@@ -83,6 +113,9 @@ async function addVideoFixture() {
     if (blob.size < 100) throw Error('Empty test video')
     let attempts = 0
     window.fetch = async url => {
+        if (url === 'https://test.invalid/plan') return new window.Response('PK-test-bytes', {
+            headers: { 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet; charset=binary' }
+        })
         if (url !== 'https://test.invalid/32') return new window.Response('', { status: 404 })
         if (++attempts === 1) return new window.Response(blob)
         return new window.Response('broken video', { headers: { 'Content-Type': 'video/mp4' } })
@@ -190,8 +223,59 @@ module.exports = async function check({ app, page, click }) {
         assert.ok(await scroll.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight < 4))
     }
     await reopen('test-0', 'Second', 'Second', 1, 'max')
+    await page.evaluate(async code => {
+        const view = document.getElementById('webview-test-1')
+        await new Promise((resolve, reject) => {
+            const guard = setTimeout(() => reject(Error('Local WhatsApp fixture did not reload')), 4500)
+            view.addEventListener('dom-ready', () => { clearTimeout(guard); resolve() }, { once: true })
+            view.reload()
+        })
+        await view.executeJavaScript(code)
+    }, '(' + whatsapp.toString() + ')()')
     await reopen('test-1', '123456789@c.us', 'Long', 48, 'whatsapp')
-    console.log('PASS old list snapshots no longer pull a read conversation back to the unread boundary')
+    assert.deepEqual(await reads(1), [])
+    console.log('PASS WhatsApp guest reload and old list snapshots do not restore acknowledged badges')
+    await click(row('Second'))
+    await page.evaluate(async () => {
+        await document.getElementById('webview-test-1').executeJavaScript(`(() => {
+            const store = window.require('WAWebCollections').Chat
+            for (const id of ['123456789@c.us', 'First@c.us']) {
+                const c = store.get(id)
+                c.msgs.getModelsArray().push({ type: 'chat', id: { _serialized: 'false_' + id + '_new', fromMe: false }, t: c.t + 1, body: 'Новое' })
+                c.t++
+                c.unreadCount = 13
+                if (id === 'First@c.us') c.muteExpiration = -1
+            }
+        })()`)
+        await window.__centrioAllInbox.refresh('test-1')
+    })
+    await page.locator(row('Long') + ' .ai-unread').filter({ hasText: /^1$/ }).waitFor({ timeout: 5000 })
+    await page.locator(row('First') + '.is-muted .ai-unread').waitFor({ timeout: 3500 })
+    await badge(1)
+    assert.ok(await folder.isHidden())
+    console.log('PASS muted chat shows its row count without notifying the folder')
+    await focus(false)
+    await page.evaluate(() => window.__centrioAllInbox.openChatView({
+        messengerId: 'test-1', key: '123456789@c.us', id: 'test-1::123456789@c.us', title: 'Long', unread: 13
+    }, 'whatsapp'))
+    await page.locator('.aic-unread-bar').waitFor({ timeout: 4500 })
+    assert.equal(await page.locator('.aic-unread-bar').evaluate(el => el.nextElementSibling?.dataset.id), 'false_123456789@c.us_new')
+    const gap = await scroll.evaluate(async el => {
+        await new Promise(resolve => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)))
+        return el.scrollHeight - el.scrollTop - el.clientHeight
+    })
+    assert.ok(gap < 4, 'Last message displaced by ' + gap + ' px after layout')
+    assert.ok(await page.locator('.aic-down-n').isHidden())
+    console.log('PASS a stale 13 opens on the one new message, with no phantom down badge')
+    await focus(true)
+    await page.evaluate(async code => {
+        await document.getElementById('webview-test-2').executeJavaScript(code)
+        window.__centrioAllInbox.openChatView({ messengerId: 'test-2', key: '42', id: 'test-2::42', title: 'Тест голоса' }, 'telegram')
+    }, '(' + telegramVoice.toString() + ')()')
+    await page.locator('.aic-voice-tr').click({ timeout: 5000 })
+    await page.locator('.aic-voice-words').filter({ hasText: 'Текст голосового' }).waitFor({ timeout: 4500 })
+    assert.equal(await page.evaluate(() => document.getElementById('webview-test-2').executeJavaScript('window.appImManager.chat.peerId')), 99)
+    console.log('PASS Telegram voice transcript comes from the requested chat and the tab stays where it was')
     await click('#allInboxBtn')
     const notify = (channel, payload) => app.evaluate(({ BrowserWindow }, [event, data]) => {
         const win = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().endsWith('index.html'))
@@ -204,6 +288,10 @@ module.exports = async function check({ app, page, click }) {
         const b = row.getBoundingClientRect(), p = panel.getBoundingClientRect()
         return b.top >= p.top && b.bottom <= p.bottom
     }, id, { timeout: 5000 })
+    await notify('notification-clicked-id', { messengerId: 'test-1', title: 'WhatsApp', peer: '8888888@lid' })
+    await page.waitForFunction(() => document.querySelector('.aic-title')?.textContent === 'Temporary', null, { timeout: 5000 })
+    await targetVisible('false_123456780@c.us_0')
+    console.log('PASS a WhatsApp notice opens the exact chat missing from the list by alternate id')
     await notify('notification-clicked-id', { messengerId: 'test-1', title: 'WhatsApp', messageId: 'false_123456789@c.us_12', body: 'Скрытый текст' })
     await targetVisible('false_123456789@c.us_12')
     assert.ok(await page.evaluate(() => window.__centrioAllInbox.isOpen()))
@@ -228,6 +316,17 @@ module.exports = async function check({ app, page, click }) {
     assert.equal(await input.inputValue(), 'Неотправленный черновик')
     assert.ok(await original.isVisible())
     console.log('PASS an inbox notification preserves the open split and MAX draft')
+    await notify('notification-clicked-id', { messengerId: 'test-2', title: 'Встреча' })
+    await page.waitForFunction(() => document.activeElement?.id === 'webview-test-2', null, { timeout: 3500 })
+    assert.ok(await original.isVisible())
+    assert.equal(await input.inputValue(), 'Неотправленный черновик')
+    console.log('PASS notification focuses the other web pane without replacing inbox or draft')
+    await notify('notification-clicked-id', { messengerId: 'test-removed', title: 'Встреча' })
+    await notify('notification-clicked-id', { messengerId: 'test-2', title: 'Встреча' })
+    await page.waitForTimeout(200)
+    assert.ok(await original.isVisible(), 'A stale notification must not tear down the split')
+    assert.equal(await input.inputValue(), 'Неотправленный черновик')
+    console.log('PASS an outdated notification cannot replace the inbox or close the split')
     await notify('notification-clicked-id', { messengerId: 'test-1', title: 'Невозможно сопоставить' })
     await page.locator('.team-notice').filter({ hasText: 'чат WhatsApp' }).waitFor({ timeout: 5000 })
     assert.ok(await original.isVisible())
@@ -304,6 +403,21 @@ module.exports = async function check({ app, page, click }) {
     assert.deepEqual(await guest('window.testVideos'), [32, 31, 32])
     assert.ok(await original.isVisible())
     console.log('PASS forwarded MAX album plays the selected clip, expired and corrupt clips stay in the split')
+    await guest("window.__ciMxData.hist[7].msgs.push({id: 14, sender: 2, time: Date.now(), type: 'USER', attaches: [{_type: 'FILE', name:'Plan.xlsx', fileId: 777}]})")
+    await input.fill('Не потерять черновик')
+    await pane.locator('.aic-card.kind-file').click({ timeout: 6000 })
+    await pane.locator('.aic-toast').filter({ hasText: 'скачать' }).waitFor({ timeout: 3500 })
+    assert.ok(await original.isVisible())
+    assert.equal(await pane.locator('.aic-title').textContent(), 'Second')
+    assert.equal(await input.inputValue(), 'Не потерять черновик')
+    await guest('window.allowDownload = true')
+    await pane.locator('.aic-card.kind-file').click({ timeout: 3500 })
+    await pane.locator('.aic-toast').filter({ hasText: 'Файл сохранён' }).waitFor({ timeout: 5000 })
+    const root = await app.evaluate(({ app }) => app.getPath('userData'))
+    assert.equal(await fs.readFile(path.join(root, 'test-downloads', 'Plan.xlsx'), 'utf8'), 'PK-test-bytes')
+    assert.ok(await original.isVisible())
+    assert.equal(await input.inputValue(), 'Не потерять черновик')
+    console.log('PASS MAX spreadsheet failure and retry preserve the draft and split, correct file bytes written')
     await input.fill('Сохранить после смены сети', { timeout: 3500 })
     await page.evaluate(() => window.dispatchEvent(new Event('offline')))
     await notify('app-hidden')
@@ -316,6 +430,18 @@ module.exports = async function check({ app, page, click }) {
     assert.equal(await input.inputValue(), 'Сохранить после смены сети')
     assert.ok(await pane.locator('.aic-row').count() > 0)
     console.log('PASS split history and draft survive simulated tray, wake, network and VPN events')
+    await click('#studioNav button:nth-child(2)')
+    await click('#studioPopup [data-st-mode="trio"]')
+    await page.keyboard.press('Escape')
+    const notes = page.locator('.split-tool[data-tool="notes"]')
+    await notes.waitFor({ timeout: 3500 })
+    await notify('notification-clicked-id', { messengerId: 'test-2', title: 'Телемост', nid: 'n1' })
+    await page.waitForFunction(() => document.activeElement?.id === 'webview-test-2', null, { timeout: 3500 })
+    await page.waitForTimeout(450)
+    assert.ok(await original.isVisible())
+    assert.ok(await notes.isVisible())
+    assert.equal(await input.inputValue(), 'Сохранить после смены сети')
+    console.log('PASS three panes with inbox, notes and meeting, draft retained on popup and delayed guest click')
     await click('.split-tool[data-tool="inbox"] .split-tool-change')
     await click('#studioPopup [data-member="test-1"]')
     assert.ok(!await original.isVisible(), 'Replacing the inbox itself should close the conversation')

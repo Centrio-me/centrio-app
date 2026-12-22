@@ -56,6 +56,10 @@ store.set({
     firstStepsActive: false
 })
 // In-memory fixture similar to the panel tests, never persisted or shared with a shipped app.
+if (process.env.CENTRIO_INBOX_READS === '1') {
+    store.set('settings.downloadDir', path.join(root, 'test-downloads'))
+    store.set('settings.askDownload', false)
+}
 const read = store.get.bind(store)
 store.get = (key, ...args) =>
     key === 'cloud.user' ? { name: 'Test', id: 'offline-test', plan: 'PRO' } : read(key, ...args)

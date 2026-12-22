@@ -9,7 +9,7 @@ const { adapterFor } = require('../../renderer/all-inbox/adapters')
 const mx = chatAdapterFor('max')
 const ME = 1001, OLEG = 2002, BIG = '115623648203093036'
 
-function fakeMax({ chats, history = [], hidden = [], names = {}, path = '/77', read = () => ({}), video = () => ({}) } = {}) {
+function fakeMax({ chats, history = [], hidden = [], names = {}, path = '/77', read = () => ({}), video = () => ({}), file = () => ({}) } = {}) {
     const asked = []
     const words = { asks: 0 }
     const listeners = []
@@ -30,6 +30,7 @@ function fakeMax({ chats, history = [], hidden = [], names = {}, path = '/77', r
                 32: (p) => ({ contacts: p.contactIds.map((id) => ({ id, names: names[id] ? [{ name: names[id], type: 'ONEME' }] : id === OLEG ? [{ name: 'Олег Т', type: 'ONEME' }] : [{ firstName: 'Анна', type: 'ONEME' }, { name: 'Аня', type: 'CUSTOM' }] })) }),
                 49: () => typeof history === 'function' ? history() : { messages: history },
                 83: video,
+                88: file,
                 64: () => ({ message: { id: 1 } }),
                 80: () => ({ url: 'https://up.oneme.ru/upload?photoIds=7' }),
                 87: () => ({ info: [{ url: 'https://fu.oneme.ru/file', fileId: 55, token: 't' }] }),
@@ -236,6 +237,44 @@ test('MAX forwarded videos keep separate playable attachments under the same mes
     assert.deepEqual(f.asked.filter(q => q.opcode === 83).map(q => q.payload), [32, 31].flatMap(videoId => [
         { chatId: 77, messageId: BIG, videoId }, { chatId: -500, messageId: 8, videoId }
     ]))
+})
+
+test('MAX resolves the dynamic URL for the selected forwarded clip after the primary rendition expires', async () => {
+    const link = { type: 'FORWARD', chatId: -500, messageId: 8, message: { attaches: [31, 32].map(videoId => ({ _type: 'VIDEO', videoId })) } }
+    const f = fakeMax({ history: [msg(BIG, { link })], video: p => p.videoId === 32
+        ? { MP4_720: 'https://test.invalid/expired', dynamicUrl: 'https://test.invalid/clip32' } : {} })
+    await f.run(mx.data.HISTORY('Олег Т'))
+    f.ctx.window.__ciPeerOverride = 'Олег Т'
+    f.ctx.fetch = async url => ({ ok: url === 'https://test.invalid/clip32', blob: async () => new Blob(['0000ftypisom'], { type: 'video/mp4' }) })
+    f.ctx.FileReader = class { readAsDataURL(blob) { this.result = 'data:' + blob.type + ';base64,AAAA'; this.onload() } }
+    assert.equal((await f.run(mx.MEDIA(BIG, '32')))?.mime, 'video/mp4')
+    assert.equal(await f.run(mx.MEDIA(BIG, '31')), null)
+})
+
+test('MAX uses integer file IDs and keeps the original chat paired with its message when downloading a forwarded spreadsheet', async () => {
+    const fileId = '115623648203093038'
+    const link = { type: 'FORWARD', chatId: -500, message: { id: 8, attaches: [{ _type: 'FILE', fileId: { i64: fileId }, name: 'Смета.xlsx' }] } }
+    const f = fakeMax({ history: [msg(BIG, { link })], file: p => p.chatId === -500 && p.messageId === 8
+        ? { url: 'https://test.invalid/sheet' } : { error: 'wrong pair' } })
+    await f.run(mx.data.HISTORY('Олег Т'))
+    f.ctx.window.__ciPeerOverride = 'Олег Т'
+    f.ctx.fetch = async url => ({ ok: url === 'https://test.invalid/sheet', blob: async () => new Blob(['PK']) })
+    f.ctx.FileReader = class { readAsDataURL(blob) { this.result = 'data:' + blob.type + ';base64,UEs='; this.onload() } }
+    const got = await f.run(mx.FILE(BIG))
+    assert.equal(got?.name, 'Смета.xlsx')
+    assert.match(got.data, /^data:application\/octet-stream;base64,/)
+    assert.deepEqual(f.asked.filter(q => q.opcode === 88).map(q => q.payload), [
+        { chatId: 77, messageId: BIG, fileId }, { chatId: -500, messageId: 8, fileId }
+    ])
+})
+
+test('MAX preserves the sign of a forwarded album message when a tile is opened', async () => {
+    const { buildTimeline } = require('../../renderer/all-inbox/timeline')
+    const f = fakeMax({ history: [msg(-34, { link: { type: 'FORWARD', message: { id: 8,
+        attaches: [31, 32].map(videoId => ({ _type: 'VIDEO', videoId })) } } })] })
+    const history = await f.run(mx.data.HISTORY('Олег Т'))
+    const row = buildTimeline(history.messages, Date.now()).find(r => r.id === '-34')
+    assert.deepEqual(row?.album?.map(a => a.mid), ['-34', '-34'])
 })
 
 test('MAX skips an oversized stream and retries the same attachment at a smaller resolution', async () => {

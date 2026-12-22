@@ -145,15 +145,17 @@ function whatsappData({ IMAGE_HELPER }) {
         if (group) { var gm2 = chat.groupMetadata || {}, parts = gm2.participants; var n = Number(gm2.size) || (parts && (parts.length != null ? parts.length : (parts.getModelsArray ? parts.getModelsArray().length : 0))) || 0; if (n) subtitle = n + ' участн.'; }
         else if (chat.presence && chat.presence.isOnline) subtitle = 'в сети';
     } catch (e) {}
+    var unread = __waUnread(chat);
     return {
         title: __waTitle(C, chat),
         subtitle: subtitle,
         canWrite: canWrite,
         messages: out,
-        readTarget: __waUnread(chat) ? __waTarget(chat) : null,
+        unreadCount: unread,
+        readTarget: unread ? __waTarget(chat) : null,
         dropped: dropped,
         held: all.length,
-        atEnd: true,
+        atEnd: !unread || __waHasLatest(chat, list),
         // messages or pictures on their way: Centrio reads again soon
         picturesLoading: st.busy || (window.__ciWaFullBusy || 0) > 0 || (function () { var all = window.__centrioInboxImages || {}; for (var k in all) if (all[k] && all[k].busy) return true; return false; })(),
         atStart: !!ls.noEarlierMsgs && list.length >= all.filter(function (m) { return m && m.type !== 'album'; }).length

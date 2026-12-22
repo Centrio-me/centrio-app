@@ -6,6 +6,7 @@
 
 // every chat is listed, so search finds any (3.8.3, as Telegram); only the freshest get avatars asked for
 const { pageFunctions } = require('./page-functions')
+const { whatsappPeer } = require('../../shared/notice-peer')
 const WA_CHATS = 150
 const WA_ALL_CHATS = 1500
 const WA_MESSAGES = 120
@@ -53,20 +54,122 @@ function __waWave(levels) {
 }
 
 // The list can lag behind sendSeen in a chat that isn't open in WhatsApp's own tab.
-// Only suppress the exact acknowledged snapshot. Never change WhatsApp's models.
+// Only suppress a confirmed snapshot or its provably read prefix. Never change WhatsApp's models.
 const WA_READ_STATE = `
 var __waReads = window.__ciWaReads || (window.__ciWaReads = new WeakMap());
-function __waTarget(chat) {
-    var last = chat.msgs && chat.msgs.last && chat.msgs.last();
+var __waThrough = window.__ciWaThrough || (window.__ciWaThrough = new WeakMap());
+// WhatsApp can restore a stale badge on a fresh page. Persist only bounded, opaque
+// equality keys in this guest partition, never message text, names or raw JIDs.
+function __waStamp(value) {
+    var a = 2166136261, b = 5381;
+    for (var i = 0; i < value.length; i++) {
+        var c = value.charCodeAt(i);
+        a = Math.imul(a ^ c, 16777619);
+        b = Math.imul(b, 33) ^ c;
+    }
+    return (a >>> 0).toString(36) + '-' + (b >>> 0).toString(36);
+}
+var __waBook;
+function __waReceipts() {
+    if (__waBook !== undefined) return __waBook;
+    __waBook = null;
+    try {
+        var prefs = window.require('WAWebUserPrefsMeUser');
+        var me = (prefs.getMaybeMePnUser && prefs.getMaybeMePnUser()) || (prefs.getMaybeMeLidUser && prefs.getMaybeMeLidUser());
+        if (!me || !me._serialized || !window.localStorage) return null;
+        var key = 'centrio.seen.1.' + __waStamp(me._serialized);
+        var book = window.__ciWaReceipts;
+        if (!book || book.key !== key) {
+            var raw = window.localStorage.getItem(key), entries;
+            try { entries = new Map(JSON.parse(raw || '[]').slice(-256)); } catch (e) { entries = new Map(); }
+            book = window.__ciWaReceipts = { key: key, entries: entries };
+        }
+        __waBook = book;
+    } catch (e) {}
+    return __waBook;
+}
+function __waMessageStamp(m) {
+    var key = m && m.id && (m.id._serialized || m.id.id);
+    return key ? __waStamp(String(key)) : '';
+}
+// A chat-list update can precede the corresponding message in the local store.
+function __waHasLatest(chat, list) {
+    var key = chat.lastReceivedKey;
+    if (!key || (!key.id && !key._serialized)) return true;
+    for (var i = list.length - 1; i >= Math.max(0, list.length - 256); i--) {
+        var id = list[i] && list[i].id;
+        if (id && !id.fromMe && ((key.id && id.id === key.id) || (key._serialized && id._serialized === key._serialized))) return true;
+    }
+    return false;
+}
+// A stale raw badge may go from 12 to 13 after 12 were seen. Never subtract
+// a guessed count: require the actual read message in a contiguous loaded tail.
+function __waAfterRead(chat, last, count) {
+    var boundary = __waThrough.get(chat);
+    if (count < 2 || !boundary || boundary.until <= Date.now() || !chat.msgs || !chat.msgs.getModelsArray) return count;
+    var list;
+    try { list = chat.msgs.getModelsArray(); } catch (e) { return count; }
+    if (!list || !list.length || !__waHasLatest(chat, list) || __waMessageStamp(list[list.length - 1]) !== __waMessageStamp(last)) return count;
+    var incoming = 0;
+    for (var i = list.length - 1; i >= Math.max(0, list.length - 256); i--) {
+        var m = list[i], stamp = __waMessageStamp(m);
+        if (!stamp) return count;
+        if (stamp === boundary.stamp) return incoming || count;
+        if (!m.id.fromMe && ++incoming >= count) return count;
+    }
+    return count;
+}
+function __waRemember(chat, last, target) {
+    if (!chat.id || !chat.id._serialized) return false;
+    var until = Date.now() + 7 * 86400000;
+    var known = __waMessageStamp(last);
+    if (target || chat.unreadCount === 0) {
+        var boundary = __waThrough.get(chat);
+        if (known && (!boundary || boundary.stamp !== known || target)) __waThrough.set(chat, { stamp: known, until: until });
+    } else if (chat.unreadCount === -1) __waThrough.delete(chat);
+    var book = __waReceipts();
+    if (!book || (!target && !book.entries.size)) return false;
+    var id = __waStamp(chat.id._serialized), entries = book.entries, old = entries.get(id);
+    if (!old && !target) return false;
+    if (chat.unreadCount > 0 && !known) return false;
+    var stamp = known && chat.unreadCount > 0 ? __waStamp(target || __waTarget(chat, last)) : '';
+    if (!target && stamp && old && Date.now() < old[1]) {
+        if (old[2]) __waThrough.set(chat, { stamp: old[2], until: old[1] });
+        if (old[0] === stamp) return true;
+        // Keep the boundary across restarts without suppressing a later manual unread mark.
+        if (old[2] && !old[0]) return false;
+    }
+    if (!old && !stamp) return false;
+    entries.delete(id);
+    if (target && stamp) {
+        entries.set(id, [stamp, until, known]);
+        if (entries.size > 256) entries.delete(entries.keys().next().value);
+    } else if (stamp && old && old[2] && Date.now() < old[1]) {
+        entries.set(id, ['', old[1], old[2]]);
+    }
+    // A single poll can retire many receipts. Write the final snapshot once.
+    if (!book.pending) {
+        book.pending = true;
+        Promise.resolve().then(function () {
+            book.pending = false;
+            try { window.localStorage.setItem(book.key, JSON.stringify(Array.from(entries))); } catch (e) {}
+        });
+    }
+    return false;
+}
+function __waTarget(chat, last) {
+    if (last === undefined) last = chat.msgs && chat.msgs.last && chat.msgs.last();
     var id = last && last.id || {}, received = chat.lastReceivedKey || {};
     return JSON.stringify([id._serialized || id.id || '', received._serialized || received.id || '', chat.t, chat.unreadCount]);
 }
-function __waUnread(chat) {
+function __waUnread(chat, last) {
+    if (last === undefined) last = chat.msgs && chat.msgs.last && chat.msgs.last();
     var count = chat.unreadCount === -1 ? 1 : Math.max(0, Number(chat.unreadCount) || 0);
     var saved = __waReads.get(chat);
-    if (saved && count && saved.target === __waTarget(chat)) return saved.done ? 0 : count;
+    if (saved && count && saved.target === __waTarget(chat, last)) return saved.done ? 0 : __waAfterRead(chat, last, count);
     if (saved) __waReads.delete(chat);
-    return count;
+    if (__waRemember(chat, last)) return 0;
+    return __waAfterRead(chat, last, count);
 }
 `
 
@@ -82,7 +185,10 @@ function __waSeen(chat, target) {
     __waReads.set(chat, receipt);
     function finish(ok) {
         if (__waReads.get(chat) === receipt) {
-            if (ok && __waTarget(chat) === key) receipt.done = true;
+            if (ok && __waTarget(chat) === key) {
+                receipt.done = true;
+                __waRemember(chat, chat.msgs && chat.msgs.last && chat.msgs.last(), key);
+            }
             else __waReads.delete(chat);
         }
         return ok;
@@ -228,7 +334,7 @@ function __waLine(m) {
 function __waQuoteId(m) {
     if (!m || !m.quotedMsg) return '';
     var id = m.quotedMsg.id;
-    var key = id && (id._serialized || id.id) || m.quotedStanzaID || (typeof id === 'string' ? id : '');
+    var key = m.quotedStanzaID || m.quotedStanzaId || (id && (id._serialized || id.id)) || (typeof id === 'string' ? id : '');
     return typeof key === 'string' && /^[a-zA-Z0-9_@.:-]{1,160}$/.test(key) ? key : '';
 }
 function __waQuote(m) {
@@ -248,10 +354,7 @@ function __waQuote(m) {
 
 /** @param {{ AVATAR_HELPER: string }} helpers */
 function whatsappList({ AVATAR_HELPER }) {
-    return {
-        id: 'whatsapp',
-        match: (url) => /^https:\/\/web\.whatsapp\.com\//.test(url),
-        LIST: `(function () {${AVATAR_HELPER}${WA_STORE}${WA_READ_STATE}
+    const list = (peers) => `(function () {${AVATAR_HELPER}${WA_STORE}${WA_READ_STATE}
             // pictures of the rows on screen, by their title (the store rarely has the small avatars loaded)
             var seen = window.__ciWaAv || (window.__ciWaAv = {});
             var rows = document.querySelectorAll('#pane-side [role=listitem], #pane-side [role=row]');
@@ -272,9 +375,20 @@ function whatsappList({ AVATAR_HELPER }) {
                 var id = c.id && c.id._serialized || '';
                 return (c.t || isMe(c)) && id !== 'status@broadcast' && id.indexOf('@broadcast') < 0;
             }).sort(function (a, b) { return (b.t || 0) - (a.t || 0); }).slice(0, ${WA_ALL_CHATS});
+            // A disappearing chat can lose its timestamp and drop out of the list.
+            // Only a notification may add its exact, still-existing model to this snapshot.
+            var requested = new Map();
+            ${JSON.stringify(peers)}.forEach(function (peer) {
+                var match;
+                try { match = C.Chat.get(peer); } catch (e) { return; }
+                if (!match || !match.id || !match.id._serialized) return;
+                requested.set(match.id._serialized, peer);
+                if (!chats.some(function (c) { return c.id && c.id._serialized === match.id._serialized; })) chats.push(match);
+            });
             var out = [];
             chats.forEach(function (c, place) {
                 var title = __waTitle(C, c);
+                if (!title && requested.has(c.id._serialized)) title = 'WhatsApp';
                 if (!title) return;
                 var last = c.msgs && c.msgs.last ? c.msgs.last() : null;
                 var line = __waLine(last);
@@ -288,19 +402,29 @@ function whatsappList({ AVATAR_HELPER }) {
                     Promise.resolve(C.ProfilePicThumb.find(c.id)).catch(function () {}).then(function () { setTimeout(function () { delete loading[c.id._serialized]; }, 60000); });
                 }
                 var ack = last && last.id && last.id.fromMe ? last.ack : -1;
-                var server = c.id.server || '';
-                var unread = __waUnread(c);
+                var server = c.id.server || String(c.id._serialized || '').split('@')[1] || '';
+                var unread = __waUnread(c, last);
                 // A notification can use the phone number while the chat list uses the private LID (or vice versa).
-                var aliases = [];
+                var aliases = [], received = c.lastReceivedKey || {};
+                var incoming = last && last.id && !last.id.fromMe ? last.id : {};
                 if (!__waGroup(c) && (server === 'lid' || server === 'c.us')) {
                     var contact = c.contact || {};
                     var other = server === 'lid' ? contact.phoneNumber : contact.lid;
-                    var alt = typeof other === 'string' ? other : other && (other._serialized || (other.user + '@' + other.server));
-                    if (typeof alt === 'string' && (server === 'lid' ? /^[0-9]{1,20}@(c[.]us|s[.]whatsapp[.]net)$/ : /^[0-9]{1,20}@lid$/).test(alt)) aliases.push(alt);
+                    // Private chats can carry the other address on the message key even without a contact.
+                    // Never treat group senders or participants as the destination.
+                    [other, requested.get(c.id._serialized), received.remote, received.remoteJid, incoming.remote, incoming.remoteJid].forEach(function (value) {
+                        var alt = typeof value === 'string' ? value : value && (value._serialized || (value.user + '@' + value.server));
+                        if (typeof alt !== 'string') return;
+                        if (value === other && /^[0-9]{5,20}$/.test(alt)) alt += server === 'lid' ? '@c.us' : '@lid';
+                        alt = alt.replace(/@s[.]whatsapp[.]net$/, '@c.us');
+                        if ((server === 'lid' ? /^[0-9]{1,20}@c[.]us$/ : /^[0-9]{1,20}@lid$/).test(alt) && aliases.indexOf(alt) < 0) aliases.push(alt);
+                    });
+                    if (aliases.length > 1) aliases = [];
                 }
                 out.push({
                     key: c.id._serialized,
                     aliases: aliases,
+                    receivedId: received.id || incoming.id || '',
                     title: title,
                     preview: line,
                     at: (c.t || 0) * 1000,
@@ -314,7 +438,17 @@ function whatsappList({ AVATAR_HELPER }) {
                 });
             });
             return out;
-        })()`,
+        })()`
+    const LIST = list([])
+    return {
+        id: 'whatsapp',
+        match: (url) => /^https:\/\/web\.whatsapp\.com\//.test(url),
+        LIST,
+        listScript: ({ notice }) => {
+            if (!notice || notice.kind === 'count') return LIST
+            const peers = [...new Set([notice.peer, notice.messageId].map(whatsappPeer).filter(Boolean))]
+            return peers.length ? list(peers) : LIST
+        },
         // WhatsApp opens a chat by its id with its own command: nothing is clicked, it cannot land on another chat
         open: (key) => `(function () {${WA_STORE}
             var C = __waStore();
