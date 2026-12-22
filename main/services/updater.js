@@ -328,11 +328,11 @@ function checkPendingUpdateOutcome({ appendCrashLog, reportCrashToServer } = {})
         const currentVersion = app.getVersion()
         rememberJustUpdated(pending, currentVersion)
 
-        // Grace window: an install+relaunch cycle (or a download that just
-        // finished) must not be judged before it had time to complete.
+        // A fast relaunch already running the requested version is conclusive.
+        // Delay only negative reports, since this check runs just once per launch.
         const GRACE_MS = 2 * 60 * 1000
         const reference = pending.installTriggeredAt || pending.at
-        if (Date.now() - reference < GRACE_MS) return
+        if (currentVersion !== pending.toVersion && Date.now() - reference < GRACE_MS) return
 
         if (currentVersion === pending.toVersion) {
             writeLog('update applied successfully:', pending.fromVersion, '->', currentVersion)

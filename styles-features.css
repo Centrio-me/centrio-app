@@ -439,6 +439,15 @@
    renderer/downloads-bind.js). Не нативный HTML5-drag (см. комментарий там
    про предыдущие два провалившихся подхода) — курсор-ghost, следующий за
    мышью, плюс подсветка целевого <webview> при наведении. */
+.downloads-drag-surface {
+    position: fixed;
+    inset: 0;
+    z-index: 99999;
+    cursor: grabbing;
+    user-select: none;
+    -webkit-app-region: no-drag;
+}
+
 .downloads-drag-ghost {
     position: fixed;
     z-index: 100000;

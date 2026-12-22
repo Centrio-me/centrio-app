@@ -174,7 +174,7 @@ function createChatView({ onBack = () => false, onReloadTab = null, onNewest = (
     const editSaying = onEdit ? (...a) => said(onEdit(...a), 'Не удалось изменить сообщение') : onEdit
     const composer = createComposer({ root, onSend: sendSaying, onEdit: editSaying, onPickFiles, onDescribeFiles, onPasteImage,
         onDraft: text => drafts.keep(chatId, text), chatKey: () => chatId, draftFor: id => drafts.take(id),
-        sessionOf: drafts.sessionOf,
+        sessionOf: drafts.sessionOf, notify: flash,
         onDraftFor: (id, text) => drafts.keep(id, text) })
     composer.setVisible(false)
     // the «down» button and the toast stand above the field, however tall it grows (styles-all-inbox.css)

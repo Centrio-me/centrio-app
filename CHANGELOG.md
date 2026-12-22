@@ -6,6 +6,16 @@ This is a **technical companion to the in-app changelog** shown in the "Исто
 
 The format is based on Keep a Changelog. This project does not currently follow strict Semantic Versioning (patch numbers are sometimes skipped or reused across build attempts), so version numbers should be read as chronological release identifiers rather than strict semver.
 
+## [Unreleased]
+
+### Добавлено
+
+- Перетащите готовый файл из «Загрузок» прямо в открытую переписку во «Всех мессенджерах». Файл появится рядом с набранным текстом. Проверьте вложение и нажмите «Отправить», когда будете готовы. Работает и в сплите. Отменить перетаскивание можно клавишей Esc.
+
+### Исправлено
+
+- Исправили учёт успешных обновлений при быстром перезапуске приложения.
+
 ## [4.0.0] — 2026-12-22
 
 ### Добавлено

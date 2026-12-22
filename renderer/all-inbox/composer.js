@@ -3,7 +3,8 @@ const { FORMATS, wrapSelection } = require('./text-format')
 // «Все мессенджеры»: the message field of our conversation window — text, emoji and files. Files come from the
 // paper clip, from Explorer (dragged onto the window or copied) and from a pasted picture; they wait here as
 // previews until «Отправить», then go to the messenger tab with the text as their caption.
-const { addFiles, removeFile, formatSize } = require('./attachments')
+const { addFiles, removeFile, formatSize, MAX_ATTACH } = require('./attachments')
+const { registerInboxDrop, createInboxDrop } = require('./download-drop')
 const { createEmojiPicker } = require('./emoji-picker')
 
 const MAX_INPUT_PX = 160
@@ -38,7 +39,7 @@ function pathsOf(fileList) {
  *   onPickFiles: () => Promise<object[]>, onDescribeFiles: (paths: string[]) => Promise<object[]>,
  *   onPasteImage: () => Promise<object|null> }} deps
  */
-function createComposer({ root, onSend, onEdit = null, onPickFiles, onDescribeFiles, onPasteImage, onDraft = () => {}, chatKey = () => '', draftFor = () => '', onDraftFor = () => {}, sessionOf = () => null }) {
+function createComposer({ root, onSend, onEdit = null, onPickFiles, onDescribeFiles, onPasteImage, notify = () => {}, onDraft = () => {}, chatKey = () => '', draftFor = () => '', onDraftFor = () => {}, sessionOf = () => null }) {
     const form = el('form', 'aic-compose')
     form.autocomplete = 'off'
     form.innerHTML = `
@@ -354,6 +355,23 @@ function createComposer({ root, onSend, onEdit = null, onPickFiles, onDescribeFi
             e.preventDefault()
             await stageForChat(onPasteImage())
         }
+    })
+
+    registerInboxDrop(root, () => {
+        const key = chatKey()
+        const session = sessionOf(key)
+        return createInboxDrop({
+            current: () => root.isConnected && !root.hidden && !form.hidden && !blocked && !editing &&
+                key && key === chatKey() && session === sessionOf(key) ? generation : null,
+            highlight(on) { drop.hidden = !on },
+            describe: onDescribeFiles,
+            notify,
+            append(file) {
+                if (files.some(f => f.path === file.path)) return notify('Файл уже прикреплён')
+                if (files.length >= MAX_ATTACH) return notify(`К сообщению можно прикрепить до ${MAX_ATTACH} файлов`)
+                stage([file])
+            }
+        })
     })
 
     // files dragged from Explorer onto the conversation

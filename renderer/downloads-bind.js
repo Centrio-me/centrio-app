@@ -1,5 +1,6 @@
 const { isLive, trimHistory } = require('../shared/download-progress')
 const { positionDownloadPopover } = require('./download-notice')
+const { captureInboxDrops } = require('./all-inbox/download-drop')
 
 // Менеджер загрузок: список последних загрузок (из главного окна и из
 // сессий мессенджеров), с контекстным меню «Показать в папке» / «Открыть файл».
@@ -315,6 +316,8 @@ function bindDownloadsUi({
             el.addEventListener('mousedown', (e) => {
                 const d = downloads.find(x => x.id === el.dataset.id)
                 if (!d || d.state !== 'completed' || e.button !== 0) return
+                e.preventDefault() // Don't start a second, native drag from an image thumbnail.
+                suppressClick = false
                 startDownloadDrag(e, d, () => { suppressClick = true })
             })
 
@@ -334,30 +337,7 @@ function bindDownloadsUi({
 
     // ── Drag-and-drop файла из панели прямо в мессенджер ────────────────────────
     const DRAG_START_THRESHOLD_PX = 6
-    let dragCtx = null // { ghostEl, targetWv }
-
-    function setWebviewsPointerEvents(enabled) {
-        // <webview> — отдельный слой композитора со своим процессом; пока
-        // курсор над ним, host-документ вообще не получает mousemove (это же
-        // причина, по которой renderer/split.js делает то же самое при
-        // ресайзе разделителя сплита). Без этого geometry-based определение
-        // целевой вкладки не сработало бы, пока курсор реально над webview.
-        document.querySelectorAll('webview').forEach(wv => {
-            wv.style.pointerEvents = enabled ? '' : 'none'
-        })
-    }
-
-    function findWebviewAtPoint(x, y) {
-        const webviews = document.querySelectorAll('webview')
-        for (const wv of webviews) {
-            const rect = wv.getBoundingClientRect()
-            if (rect.width === 0 || rect.height === 0) continue // скрыт (display:none)
-            if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) {
-                return wv
-            }
-        }
-        return null
-    }
+    let dragCtx = null
 
     function clearDragTargetHighlight() {
         document.querySelectorAll('webview.downloads-drag-target')
@@ -380,8 +360,16 @@ function bindDownloadsUi({
     const HOVER_THROTTLE_MS = 40
 
     function beginDrag(record) {
-        setWebviewsPointerEvents(false)
-        dragCtx = { ghostEl: createGhost(record.filename), targetWv: null, record, lastHoverSentAt: 0 }
+        // The popup backdrop would otherwise be the topmost element under the mouse.
+        document.dispatchEvent(new CustomEvent('close-all-popups'))
+        // Keep mouse events in the host over guest pages without changing their hit-testing.
+        const surface = document.createElement('div')
+        surface.className = 'downloads-drag-surface'
+        document.body.appendChild(surface)
+        dragCtx = {
+            surface, ghostEl: createGhost(record.filename), record, lastHoverSentAt: 0,
+            targets: captureInboxDrops(document), inbox: null, targetWv: null
+        }
     }
 
     function sendLeave(wv) {
@@ -395,7 +383,16 @@ function bindDownloadsUi({
         dragCtx.ghostEl.style.left = `${x}px`
         dragCtx.ghostEl.style.top = `${y}px`
 
-        const wv = findWebviewAtPoint(x, y)
+        // Hit-test the actual top layer, never a hidden messenger kept warm behind a chat.
+        const hit = document.elementsFromPoint(x, y).find(el => el !== dragCtx.surface)
+        const target = dragCtx.targets.get(hit?.closest('.aic'))
+        const inbox = target?.ready() ? target : null
+        if (inbox !== dragCtx.inbox) {
+            dragCtx.inbox?.highlight(false)
+            inbox?.highlight(true)
+            dragCtx.inbox = inbox
+        }
+        const wv = hit?.closest('webview') || null
         if (wv !== dragCtx.targetWv) {
             clearDragTargetHighlight()
             // BUGFIX ("файлы перетаскиваются, но мессенджер не показывает
@@ -415,7 +412,7 @@ function bindDownloadsUi({
             dragCtx.targetWv = wv
             dragCtx.lastHoverSentAt = 0
         }
-        dragCtx.ghostEl.classList.toggle('drag-invalid', !wv)
+        dragCtx.ghostEl.classList.toggle('drag-invalid', !wv && !inbox)
 
         if (wv) {
             const now = performance.now()
@@ -435,12 +432,18 @@ function bindDownloadsUi({
         }
     }
 
-    async function finishDrag(x, y, record) {
-        const targetWv = dragCtx?.targetWv
-        dragCtx?.ghostEl?.remove()
+    function clearDrag() {
+        dragCtx.inbox?.highlight(false)
+        dragCtx.ghostEl.remove()
         clearDragTargetHighlight()
-        setWebviewsPointerEvents(true)
+        dragCtx.surface.remove()
         dragCtx = null
+    }
+
+    async function finishDrag(x, y, record) {
+        const { targetWv, inbox } = dragCtx
+        clearDrag()
+        if (inbox) return inbox.attach(record)
 
         if (!targetWv) return
         const rect = targetWv.getBoundingClientRect()
@@ -450,6 +453,7 @@ function bindDownloadsUi({
             return null
         })
         if (!result?.success || !result.data) {
+            sendLeave(targetWv)
             console.warn('[downloads-drag] no usable file data, aborting drop:', result?.error)
             return
         }
@@ -473,6 +477,7 @@ function bindDownloadsUi({
         let armed = false
 
         function onMove(moveEv) {
+            if (!(moveEv.buttons & 1)) return cancel()
             if (!armed) {
                 const dx = moveEv.clientX - startX
                 const dy = moveEv.clientY - startY
@@ -484,14 +489,39 @@ function bindDownloadsUi({
             updateDrag(moveEv.clientX, moveEv.clientY)
         }
 
-        function onUp(upEv) {
+        function detach() {
             document.removeEventListener('mousemove', onMove)
             document.removeEventListener('mouseup', onUp)
-            if (armed) finishDrag(upEv.clientX, upEv.clientY, record)
+            window.removeEventListener('keydown', onKey, true)
+            window.removeEventListener('blur', cancel)
+        }
+        function cancel() {
+            detach()
+            if (!armed) return
+            sendLeave(dragCtx.targetWv)
+            clearDrag()
+        }
+        function onKey(e) {
+            if (e.key !== 'Escape' || !armed) return
+            e.stopImmediatePropagation()
+            e.preventDefault()
+            cancel()
+        }
+        function onUp(upEv) {
+            if (upEv.button !== 0) return
+            detach()
+            if (!armed) return
+            const previous = dragCtx.inbox || dragCtx.targetWv
+            updateDrag(upEv.clientX, upEv.clientY)
+            // A pane may disappear under the pointer. Never redirect its file to the tab below it.
+            if (previous && previous !== (dragCtx.inbox || dragCtx.targetWv)) return cancel()
+            finishDrag(upEv.clientX, upEv.clientY, record)
         }
 
         document.addEventListener('mousemove', onMove)
         document.addEventListener('mouseup', onUp)
+        window.addEventListener('keydown', onKey, true)
+        window.addEventListener('blur', cancel)
     }
 
     // ── Контекстное меню ───────────────────────────────────────────────────────
