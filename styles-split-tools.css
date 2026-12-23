@@ -117,7 +117,7 @@ body.all-inbox-chat-open:not(:has(.split-has-inbox)) .split-tool { visibility: h
 @container split-pane (width < 720px) {
     .split-tool-body:has(> .aic:not([hidden])) > .all-inbox-panel { display: none; }
     .split-tool .notes-window .notes-panel:has(> #notesEditView:not([style*="none"])) #notesListView { display: none !important; }
-    .split-tool .notes-window #notesBackBtn { display: inline-flex; }
+    .split-tool .notes-window #notesBackBtn, .split-tool .notes-window #notesFindBtn { display: inline-flex; }
     .split-tool .notes-window-dialog:has(#notesEditView:not([style*="none"])) { grid-template-columns: minmax(0, 1fr); }
     .split-tool .notes-window-dialog:has(#notesEditView:not([style*="none"])) .notes-folders { display: none; }
 }

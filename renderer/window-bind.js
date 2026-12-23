@@ -1,7 +1,7 @@
 const { getVisualMessengerOrder } = require('./tab-order')
 const { getFocusedMessengerId } = require('./focused-messenger')
 const { openNotifiedChat } = require('./notif-open-chat')
-const { notificationTarget } = require('../shared/yandex-navigation')
+const { notificationTarget, telemostChatScript } = require('../shared/yandex-navigation')
 const { sendReply } = require('./notif-reply')
 const { pickNotificationTarget } = require('./notif-target')
 
@@ -35,7 +35,7 @@ function bindWindowUi({
         const restore = () => {
             if (!current()) return
             openMessenger(messengerId, choice === 'inbox' ? '' : choice)
-            if (notice.nid || notice.url) openWebsite({ ...notice, messengerId }, current)
+            if (notice.nid || notice.url || notice.title) openWebsite({ ...notice, messengerId }, current)
         }
         const inbox = window.__centrioAllInbox
         if (inbox?.openNotification && pickNotificationTarget({ state, id: messengerId, choice }).kind === 'inbox') {
@@ -165,8 +165,24 @@ function bindWindowUi({
                 if (target) Promise.resolve(webview.loadURL(target)).catch(() => {})
             } catch {}
         }
-        if (nid) openNotifiedChat(messengerId, nid, openByLink, current)
-        else openByLink()
+        const fallback = async () => {
+            if (!current()) return
+            const messenger = state.activeMessengers?.find(m => m.id === messengerId)
+            const script = payload.kind !== 'count' && telemostChatScript(messenger?.url, payload.title, url)
+            if (script) {
+                const pane = document.getElementById(`webview-${messengerId}`)
+                if (!pane) return
+                try {
+                    if (await pane.executeJavaScript(script)) return
+                    if (!current() || document.getElementById(`webview-${messengerId}`) !== pane) return
+                    // A full reload would interrupt a meeting.
+                    if (pane.isCurrentlyAudible?.()) return
+                } catch { return }
+            }
+            openByLink()
+        }
+        if (nid) openNotifiedChat(messengerId, nid, fallback, current)
+        else fallback()
     }
     ipcRenderer.on('notification-open-chat', payload => openWebsite(payload))
 

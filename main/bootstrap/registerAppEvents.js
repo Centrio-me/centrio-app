@@ -354,7 +354,7 @@ const NOTIF_PATCH_SCRIPT = `(function() {
             var url = null
             if (typeof rawData === 'string') url = rawData
             else if (rawData && typeof rawData === 'object') {
-                url = rawData.url || rawData.link || rawData.deepLink || rawData.href || null
+                url = rawData.url || rawData.link || rawData.deepLink || rawData.href || rawData.chatUrl || rawData.actionUrl || null
             }
 
             // The id of the chat, when the site puts it into the notification (Telegram Web: data.custom.peerId): the

@@ -46,7 +46,9 @@ function migrateItem(t) {
     }
 }
 
-function bindTodosUi({ store, tGet, ipcRenderer, openRightPanel, closeRightPanel, getLang = () => 'ru' }) {
+const { createTaskNoteLinks } = require('./task-note-links')
+
+function bindTodosUi({ store, tGet, ipcRenderer, openRightPanel, closeRightPanel, getLang = () => 'ru', getNotesApi }) {
     const btn         = document.getElementById('todosBtn')
     const panel       = document.getElementById('todosPanel')
     const list        = document.getElementById('todosList')
@@ -506,12 +508,24 @@ function bindTodosUi({ store, tGet, ipcRenderer, openRightPanel, closeRightPanel
         `).join('')
     }
 
+    const linkButton = document.getElementById('taskLinkNote')
+    const links = linkButton && getNotesApi ? createTaskNoteLinks({
+        add: linkButton,
+        selected: document.getElementById('taskLinkedNotes'),
+        picker: document.getElementById('taskNotePicker'),
+        input: document.getElementById('taskNoteSearch'),
+        results: document.getElementById('taskNoteResults'),
+        owner: () => store.get('cloud.user', null)?.id ?? null,
+        getApi: getNotesApi, save: saveTaskDetail, tGet
+    }) : null
+
     function openTaskDetail(id) {
         const data = getData()
         const todo = data.items.find(t => String(t.id) === String(id))
         if (!todo || !detailModal) return
 
         detailTodoId = id
+        links?.start(todo)
         detailSubtasksDraft = (todo.subtasks || []).map(s => ({ ...s }))
 
         if (detailTitle) detailTitle.value = todo.text
@@ -525,11 +539,13 @@ function bindTodosUi({ store, tGet, ipcRenderer, openRightPanel, closeRightPanel
     }
 
     function closeTaskDetail() {
+        links?.close()
         detailModal?.classList.remove('show')
         detailTodoId = null
     }
 
     function saveTaskDetail() {
+        if (links && !links.valid()) return closeTaskDetail()
         if (detailTodoId == null) return
         const data = getData()
         const idx = data.items.findIndex(t => String(t.id) === String(detailTodoId))
@@ -546,6 +562,7 @@ function bindTodosUi({ store, tGet, ipcRenderer, openRightPanel, closeRightPanel
         item.priority = detailPriority?.value || 'none'
         item.reminderEnabled = !!detailReminder?.checked
         item.notes = detailNotes?.value || ''
+        links?.apply(item)
         item.subtasks = detailSubtasksDraft
 
         saveData(data)
@@ -718,6 +735,7 @@ function bindTodosUi({ store, tGet, ipcRenderer, openRightPanel, closeRightPanel
 
     // Tasks changed from outside (the phone, through the cloud): redraw if the panel is on screen.
     function refresh() {
+        if (detailTodoId != null && links && !links.valid()) closeTaskDetail()
         if (panel.classList.contains('active')) renderAll()
         document.dispatchEvent(new CustomEvent('centrio-tasks-changed'))
     }
@@ -731,6 +749,7 @@ function bindTodosUi({ store, tGet, ipcRenderer, openRightPanel, closeRightPanel
 
     return {
         closePanel,
+        closeTaskDetail,
         refresh,
         addTask: (task) => { const item = addTask(task); refresh(); return item },
         toggleTask,

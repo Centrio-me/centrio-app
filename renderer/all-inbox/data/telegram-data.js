@@ -495,12 +495,13 @@ function SEND(peerId, text, { replyTo = 0, threadId = 0, entities = [] } = {}) {
  * way); some went: 'unsure' (not sent again — they would come twice).
  */
 function SEND_FILES(peerId, files, caption, asFile, replyTo, threadId = 0) {
+    const formatted = require('../text-format').entitiesOf(String(caption || ''))
     const pid = Number(peerId) || 0
     const tid = Number(threadId) || 0
     return `(function () {
     var M = window.rootScope && rootScope.managers;
     if (!M || !M.appMessagesManager || typeof M.appMessagesManager.sendFile !== 'function') return 'missing';
-    var files = ${JSON.stringify(files || [])}, caption = ${JSON.stringify(String(caption || ''))}, asDoc = ${asFile ? 'true' : 'false'};
+    var files = ${JSON.stringify(files || [])}, caption = ${JSON.stringify(formatted.text)}, asDoc = ${asFile ? 'true' : 'false'};
     var reply = Number(${JSON.stringify(String(replyTo || '').replace(/[^0-9]/g, ''))});
     if (!${pid} || !files.length) return 'failed';
     function fileOf(f) { var bin = atob(f.data), bytes = new Uint8Array(bin.length); for (var k = 0; k < bin.length; k++) bytes[k] = bin.charCodeAt(k); return new File([bytes], f.name || 'file', { type: f.mime || 'application/octet-stream' }); }
@@ -527,7 +528,11 @@ function SEND_FILES(peerId, files, caption, asFile, replyTo, threadId = 0) {
         return (photo ? size(file) : Promise.resolve(null)).then(function (d) {
             var o = { peerId: ${pid}, file: file, isMedia: !!(photo && d) };
             if (photo && d) { o.width = d.w; o.height = d.h; o.objectURL = URL.createObjectURL(file); }
-            if (i === 0 && caption) o.caption = caption;
+            if (i === 0 && caption) {
+                o.caption = caption;
+                var entities = ${JSON.stringify(formatted.entities)};
+                if (entities.length) o.entities = entities;
+            }
             if (i === 0 && reply) o.replyToMsgId = reply;
             if (${tid}) o.threadId = ${tid};
             return Promise.resolve(M.appMessagesManager.sendFile(o)).then(function (r) { return settled(r && r.message ? r.message.mid : null); }).then(function (ok) {

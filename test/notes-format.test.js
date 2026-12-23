@@ -113,3 +113,18 @@ test('a checklist and an empty note are the same as before', () => {
     assert.equal(noteToMarkedText({ type: 'CHECKLIST', title: 'М', items: [{ text: 'Хлеб', done: true }] }), 'М\n\n☑ Хлеб')
     assert.equal(noteToMarkedText(null), '')
 })
+
+test('the inbox composer preserves note marks for MAX, Telegram and WhatsApp until send', () => {
+    const { entitiesOf, toMessenger } = require('../renderer/all-inbox/text-format')
+    const text = marksForService('**Да** *но* ~~нет~~ ++тут++', 'inbox')
+    assert.deepEqual(entitiesOf(text), {
+        text: 'Да но нет тут',
+        entities: [
+            { _: 'messageEntityBold', offset: 0, length: 2 },
+            { _: 'messageEntityItalic', offset: 3, length: 2 },
+            { _: 'messageEntityStrike', offset: 6, length: 3 },
+            { _: 'messageEntityUnderline', offset: 10, length: 3 }
+        ]
+    })
+    assert.equal(toMessenger(text, 'whatsapp'), '*Да* _но_ ~нет~ тут')
+})

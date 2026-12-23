@@ -25,3 +25,13 @@ test('nothing unread or nothing incoming: no place to start', () => {
     assert.strictEqual(firstUnreadId([msg('a')], 0), '')
     assert.strictEqual(firstUnreadId([msg('a', true)], 3), '')
 })
+
+test('only fully scrolled incoming rows reduce the remaining count, and scrolling back cannot increase it', () => {
+    const { remainingBelow } = require('../../renderer/all-inbox/first-unread')
+    const rows = [10, 30, 50, 70, 90].map(bottom => ({ getBoundingClientRect: () => ({ bottom }) }))
+    assert.equal(remainingBelow(rows, 3, 54), 2)
+    assert.equal(remainingBelow(rows, 2, 18), 2)
+    assert.equal(remainingBelow(rows, 2, 76), 1)
+    assert.equal(remainingBelow(rows, 1, 90), 0)
+    assert.equal(remainingBelow(rows, 12, 50), 12)
+})

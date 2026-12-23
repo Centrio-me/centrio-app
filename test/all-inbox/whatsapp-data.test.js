@@ -33,7 +33,7 @@ function fakeWhatsApp(chats, { send = true } = {}) {
     const window = { require: (n) => { if (!(n in modules)) throw new Error('no ' + n); return modules[n] } }
     window.window = window
     const document = { querySelector: (sel) => (String(sel).includes('#pane-side') ? {} : null), querySelectorAll: () => [] }
-    const ctx = vm.createContext({ ...window, window, document, Promise, Date, Math, String, Number, Array, Object, JSON, setTimeout, URL, Blob: class {}, fetch: async () => ({ ok: false }) })
+    const ctx = vm.createContext({ ...window, window, document, Promise, Date, Math, String, Number, Array, Object, JSON, setTimeout, clearTimeout, URL, Blob: class {}, fetch: async () => ({ ok: false }) })
     const run = async (code) => { const v = await vm.runInContext(code, ctx); return v === undefined ? v : JSON.parse(JSON.stringify(v)) }
     const list = () => run(adapterFor('https://web.whatsapp.com/').LIST)
     return { run, calls, modules, list, document, ctx }
@@ -404,4 +404,85 @@ test('WhatsApp still starting (no chat list drawn) is not asked for its modules 
     document.querySelectorAll = () => []
     assert.deepEqual(JSON.parse(JSON.stringify(vm.runInContext(whatsappList({ AVATAR_HELPER }).LIST, ctx))), [])
     assert.equal(asked, 0)
+})
+
+test('WhatsApp: a time-only refresh cannot resurrect three acknowledged messages', async () => {
+    const chat = chatOf(CHAT, [msg(1), msg(2), msg(3)], [], { t: 10, lastReceivedKey: msg(3).id, unreadCount: 3 })
+    const w = fakeWhatsApp({ [CHAT]: chat })
+    const { readTarget } = await w.run(wa.HISTORY(CHAT))
+    await w.run(wa.READ(CHAT, null, readTarget))
+    chat.t++
+    assert.equal((await w.list())[0].unread, 0)
+    chat.lastReceivedKey = msg(4).id
+    assert.equal((await w.list())[0].unread, 3)
+    assert.equal((await w.run(wa.HISTORY(CHAT))).atEnd, false)
+})
+
+test('WhatsApp: re-fetch the missing tail after priming, without polling recent history on every tick', async () => {
+    const chat = chatOf(CHAT, [msg(1)], [], { t: 10 })
+    const w = fakeWhatsApp({ [CHAT]: chat })
+    await w.run(wa.HISTORY(CHAT))
+    await new Promise(resolve => setImmediate(resolve))
+    chat.unreadCount = 3
+    chat.lastReceivedKey = msg(4).id
+    w.ctx.window.__ciWaData[CHAT].askedAt = 0
+    w.modules.WAWebChatLoadMessages.loadRecentMsgs = async () => {
+        w.calls.loadRecent++
+        chat.list.push(msg(2), msg(3), msg(4))
+    }
+    const pending = await w.run(wa.HISTORY(CHAT))
+    assert.equal(pending.atEnd, false)
+    await new Promise(resolve => setImmediate(resolve))
+    const fresh = await w.run(wa.HISTORY(CHAT))
+    assert.equal(fresh.atEnd, true)
+    assert.equal(w.calls.loadRecent, 2)
+    assert.equal(await w.run(wa.READ(CHAT, null, fresh.readTarget)), true)
+    assert.equal((await w.list())[0].unread, 0)
+})
+
+test('WhatsApp: a timestamp-less disappearing chat can be found by a verified phone alias', async () => {
+    const chat = chatOf('4312@lid', [], [], { name: 'Чат', contact: { phoneNumber: wid(CHAT) } })
+    const w = fakeWhatsApp({ '4312@lid': chat })
+    const list = peer => w.run(adapterFor('https://web.whatsapp.com/').listScript({ notice: { peer } }))
+    assert.deepEqual(await list('55555555@c.us'), [])
+    assert.equal((await list(CHAT))[0]?.key, '4312@lid')
+    assert.deepEqual(await w.list(), [])
+})
+
+test('WhatsApp: a photo missing mediaData initially upgrades from a blurred thumbnail when its blob arrives', async () => {
+    const photo = msg(1, { type: 'image', body: '/9j/AAAA', mimetype: 'image/jpeg' })
+    const w = fakeWhatsApp({ [CHAT]: chatOf(CHAT, [photo]) })
+    w.ctx.Blob = Blob
+    w.ctx.createImageBitmap = async () => ({ width: 800, height: 600, close() {} })
+    w.document.createElement = () => ({ getContext: () => ({ drawImage() {} }), toDataURL: () => 'data:image/jpeg;base64,BBBB' })
+    const preview = async () => (await w.run(wa.HISTORY(CHAT))).messages[0]?.media
+    assert.equal(await preview(), 'data:image/jpeg;base64,/9j/AAAA')
+    await new Promise(resolve => setImmediate(resolve))
+    photo.mediaData = { mediaBlob: new Blob(['image']) }
+    await preview()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(await preview(), 'data:image/jpeg;base64,BBBB')
+    assert.equal(w.ctx.window.__ciWaFullBusy, 0)
+})
+
+test('WhatsApp: a cached static thumbnail gives way to the photo opened in WhatsApp', async () => {
+    const photo = msg(1, { type: 'image', mediaData: { staticUrl:'blob:thumb' }, mimetype:'image/jpeg' })
+    const w = fakeWhatsApp({ [CHAT]: chatOf(CHAT, [photo]) })
+    w.ctx.Blob = Blob
+    w.ctx.fetch = async () => ({ ok:true, blob:async () => new Blob(['thumb']) })
+    w.ctx.createImageBitmap = async blob => ({ width:800, height:600, tag:await blob.text(), close() {} })
+    let last
+    w.document.createElement = () => ({
+        getContext: () => ({ drawImage(bitmap) { last = bitmap.tag } }),
+        toDataURL: () => 'data:image/jpeg;base64,' + last
+    })
+    const preview = async () => (await w.run(wa.HISTORY(CHAT))).messages[0]?.media
+    const tick = () => new Promise(resolve => setImmediate(resolve))
+    await preview()
+    await tick()
+    assert.equal(await preview(), 'data:image/jpeg;base64,thumb')
+    photo.mediaData.mediaBlob = { _blob:new Blob(['original']) }
+    assert.equal(await preview(), 'data:image/jpeg;base64,thumb')
+    await tick()
+    assert.equal(await preview(), 'data:image/jpeg;base64,original')
 })

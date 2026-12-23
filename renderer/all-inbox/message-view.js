@@ -443,11 +443,11 @@ function renderMessage(m, ctx) {
         b.append(name)
     }
     if (m.forwarded) {
-        const from = el(m.forwardUrl ? 'button' : 'div', 'aic-fwd', `Переслано от ${m.forwarded}`)
-        if (m.forwardUrl) {
+        const from = el(m.forwardUrl || m.maxForward ? 'button' : 'div', 'aic-fwd', `Переслано от ${m.forwarded}`)
+        if (m.forwardUrl || m.maxForward) {
             from.type = 'button'
             from.title = 'Открыть публикацию в канале'
-            from.addEventListener('click', e => { e.stopPropagation(); ctx.onLink(m.forwardUrl) })
+            from.addEventListener('click', e => { e.stopPropagation(); m.maxForward ? ctx.onLink(null, m.id) : ctx.onLink(m.forwardUrl) })
             from.addEventListener('dblclick', e => e.stopPropagation())
         }
         b.append(from)

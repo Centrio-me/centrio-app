@@ -415,12 +415,14 @@ test('max data: photos and files go by MAX\'s own uploads; photos share a messag
         return { ok: true }
     }
     const files = [{ name: 'a.png', mime: 'image/png', data: 'AAAA' }, { name: 'c.jpg', mime: 'image/jpeg', data: 'AAAA' }, { name: 'b.pdf', mime: 'application/pdf', data: 'AAAA' }]
-    assert.equal(await f.run(mx.data.SEND_FILES('Олег Т', files, 'смотри', false, BIG)), true)
+    assert.equal(await f.run(mx.data.SEND_FILES('Олег Т', files, '~~смотри~~', false, BIG)), true)
     assert.deepEqual(posted.map((p) => p.field || p.range), ['file', 'file', '0-2/3'])
     const sends = f.asked.filter((a) => a.opcode === 64).map((a) => a.payload)
     assert.equal(sends.length, 2)
     assert.equal(sends[0].chatId, 77)
     assert.equal(sends[0].message.text, 'смотри')
+    assert.deepEqual(sends[0].message.elements, [{ type: 'STRIKETHROUGH', from: 0, length: 6 }])
+    assert.deepEqual(sends[1].message.elements, [])
     assert.deepEqual(sends[0].message.attaches, [{ _type: 'PHOTO', photoToken: 'ph-tok' }, { _type: 'PHOTO', photoToken: 'ph-tok' }])
     assert.deepEqual(sends[0].message.link, { type: 'REPLY', messageId: BIG })
     // the file goes alone, without the words and the answer
@@ -435,4 +437,55 @@ test('max data: a failed upload sends nothing and says so (the tab\'s way may be
     f.ctx.fetch = async () => ({ ok: false, status: 500 })
     assert.equal(await f.run(mx.data.SEND_FILES('Олег Т', [{ name: 'a.png', mime: 'image/png', data: 'AAAA' }], '', false, '')), 'failed')
     assert.equal(f.asked.filter((a) => a.opcode === 64).length, 0)
+})
+
+test('MAX resolves the original channel and exact 64-bit post from the current forwarded message', async () => {
+    const { buildTimeline } = require('../../renderer/all-inbox/timeline')
+    const link = { type: 'FORWARD', chatId: -660, messageId: { i64: BIG }, message: { text: 'пост', time: 1765180800700 } }
+    const f = fakeMax({ history: [msg(7, { link })], hidden: [{ id: -660, type: 'CHANNEL', title: 'Новости' }] })
+    const rows = buildTimeline((await f.run(mx.data.HISTORY('Олег Т'))).messages, Date.now())
+    assert.equal(rows.find(r => r.id === '7').maxForward, true)
+    assert.deepEqual(await f.run(mx.data.SOURCE('Олег Т', '7')), { peer: '-660', mid: BIG, title: 'Новости', time: 1765180800700 })
+    assert.equal(await f.run(mx.data.SOURCE('Олег Т', '8')), null)
+    const group = fakeMax({ history: [msg(7, { link })], hidden: [{ id: -660, type: 'CHAT', title: 'Чужая группа' }] })
+    await group.run(mx.data.HISTORY('Олег Т'))
+    assert.equal(await group.run(mx.data.SOURCE('Олег Т', '7')), null)
+})
+
+test('MAX: a historic post uses its own range and cannot acknowledge newer messages', async () => {
+    const f = fakeMax({ history: [msg(7)] })
+    const old = await f.run(mx.data.HISTORY('Олег Т', 0, 1765180800700))
+    assert.equal(old.atEnd, false)
+    assert.equal(old.readTarget, null)
+    assert.equal(f.asked.find(a => a.opcode === 49).payload.from, 1765180800701)
+    assert.equal(await f.run(mx.data.READ('Олег Т')), false)
+    const current = await f.run(mx.data.HISTORY('Олег Т'))
+    assert.equal(current.atEnd, true)
+    assert.equal(f.asked.filter(a => a.opcode === 49).length, 2)
+})
+
+test('MAX: the video ticket stays in MAX and a nested MP4 rendition can play', async () => {
+    const link = { type: 'FORWARD', chatId: -660, messageId: 88, message: { attaches: [
+        { _type: 'VIDEO', videoId: 31, token: 'test-ticket', duration: 66000 }
+    ] } }
+    const f = fakeMax({ history: [msg(BIG, { link })], video: p => p.token === 'test-ticket' && p.chatId === -660
+        ? { urls: { mp4_480: 'https://test.invalid/stream' } } : { error: 'unavailable' } })
+    const rows = await f.run(mx.data.HISTORY('Олег Т'))
+    assert.doesNotMatch(JSON.stringify(rows), /test-ticket/)
+    f.ctx.window.__ciPeerOverride = 'Олег Т'
+    f.ctx.fetch = async url => ({ ok: url === 'https://test.invalid/stream', blob: async () => new Blob(['0000ftypisom'], { type: 'video/mp4' }) })
+    f.ctx.FileReader = class { readAsDataURL(blob) { this.result = 'data:' + blob.type + ';base64,AAAA'; this.onload() } }
+    assert.equal((await f.run(mx.MEDIA(BIG, '31')))?.mime, 'video/mp4')
+})
+
+test('MAX edits long text with a generated link preview, preserving files by rejecting unsupported edits', async () => {
+    const url = 'https://test.invalid/'
+    const text = ('Длинный текст с переносом\n').repeat(85) + url
+    const f = fakeMax({ history: [msg(BIG, { sender: ME, text, attaches: [{ _type: 'SHARE', url }] }),
+        msg(7, { sender: ME, text: 'Фото', attaches: [{ _type: 'PHOTO', baseUrl: url }] })] })
+    await f.run(mx.data.HISTORY('Олег Т'))
+    f.ctx.window.__ciPeerOverride = 'Олег Т'
+    assert.equal(await f.run(mx.EDIT(BIG, 'Теперь ' + text)), true)
+    assert.equal(await f.run(mx.EDIT('7', 'Без файла')), false)
+    assert.deepEqual(f.asked.filter(a => a.opcode === 67).map(a => a.payload.text), ['Теперь ' + text])
 })

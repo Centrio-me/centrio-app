@@ -324,3 +324,22 @@ for (const service of ['max', 'instagram']) {
         assert.deepEqual(f.drawn, [])
     })
 }
+
+test('MAX forward navigation highlights the exact post and restores the original split conversation', async t => {
+    const post = '115623648203093036'
+    const reads = [history('9'), { peer: '-660', mid: post, title: 'Канал', time: 1765180800700 }, history(post), history('9')]
+    const f = fixture(t, 'max', () => reads.shift())
+    const restored = [], shown = [], highlighted = []
+    f.state.activeMessengers = [{ id: 'm1' }]
+    Object.assign(f.view, {
+        locating() {}, flash: assert.fail, capturePosition: () => ({ top: 345 }),
+        show: (chat, service) => shown.push([chat.key, service]),
+        restorePosition: s => restored.push(s.top), revealPost: id => highlighted.push(id)
+    })
+    await f.poll()
+    await f.actions.onLink(null, '9')
+    assert.deepEqual(highlighted, [post])
+    assert.equal(f.actions.onBack(), true)
+    assert.deepEqual(restored, [345])
+    assert.deepEqual(shown, [['-660', 'max'], ['42', 'max']])
+})

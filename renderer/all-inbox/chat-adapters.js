@@ -81,11 +81,12 @@ function __ciPicture(key, img) {
         return '';
     }
 }
-function __ciFetchPicture(key, src) {
+function __ciFetchPicture(key, src, localBlob) {
     var had = __ciImg[key];
     if (had && had.src === src && (had.data || had.busy || had.tries > 2)) return;
     __ciImg[key] = { src: src, data: '', busy: true, tries: (had && had.src === src ? had.tries || 0 : 0) + 1 };
-    fetch(src, { credentials: 'omit' }).then(function (r) { return r.ok ? r.blob() : null; }).then(function (blob) {
+    var image = localBlob ? Promise.resolve(localBlob) : fetch(src, { credentials: 'omit' }).then(function (r) { return r.ok ? r.blob() : null; });
+    image.then(function (blob) {
         return blob ? createImageBitmap(blob) : null;
     }).then(function (bmp) {
         var cur = __ciImg[key];

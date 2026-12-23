@@ -212,7 +212,15 @@ jobs:
           case "$TAG" in *-beta*) BETA=1 ;; *) BETA=0 ;; esac
           echo "tag $TAG beta=$BETA"
 
-          put "$ROOT/" artifacts/win-artifacts/*.exe artifacts/win-artifacts/*.exe.blockmap
+          # A beta tested by direct link can be promoted intact before this job.
+          # Never replace those bytes with a second build of the same version.
+          WIN_PROMOTED=0
+          if [ "$BETA" = 1 ] && [ -f ".github/$TAG.windows.sha256" ]; then
+            $SSH "$DEST" "cd $ROOT && sha256sum --strict -c -" < ".github/$TAG.windows.sha256"
+            WIN_PROMOTED=1
+          else
+            put "$ROOT/" artifacts/win-artifacts/*.exe artifacts/win-artifacts/*.exe.blockmap
+          fi
           put "$ROOT/mac/" artifacts/mac-artifacts/*.dmg
           put "$ROOT/linux/" artifacts/linux-artifacts/*.AppImage artifacts/linux-artifacts/*.deb
 
@@ -236,7 +244,7 @@ jobs:
               echo "beta$sfx.yml stays $theirs (newer than $mine)"
             fi
           }
-          publish artifacts/win-artifacts "$ROOT" ""
+          if [ "$WIN_PROMOTED" = 0 ]; then publish artifacts/win-artifacts "$ROOT" ""; fi
           publish artifacts/mac-artifacts "$ROOT/mac" "-mac"
           publish artifacts/linux-artifacts "$ROOT/linux" "-linux"
 

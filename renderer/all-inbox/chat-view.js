@@ -9,7 +9,7 @@ const { samePayload, syncMessageNodes, readingMark } = require('./message-list')
 const { createMediaPlayer } = require('./media-player')
 const { createRoundPlayer } = require('./round-player')
 const { sharedDrafts } = require('./drafts')
-const { firstUnreadId } = require('./first-unread')
+const { firstUnreadId, remainingBelow } = require('./first-unread')
 const { notifiedRow, quoteRow } = require('./notice')
 const { createComposer } = require('./composer')
 const { contactPhoto } = require('./contact-photo')
@@ -369,11 +369,15 @@ function createChatView({ onBack = () => false, onReloadTab = null, onNewest = (
     // the round «down» button of Telegram: shows while reading above, counts what arrived meanwhile
     const down = q('.aic-down')
     const downN = q('.aic-down-n')
+    let incoming = []
     let unseen = 0
     function refreshDown(bottom = atBottom()) {
         const away = !stick && !bottom
         if (down.hidden !== !away) down.hidden = !away
         if (!away) unseen = 0
+        else if (unseen && scroll.clientHeight && !search.isOpen() && document.visibilityState === 'visible') {
+            unseen = remainingBelow(incoming, unseen, scroll.getBoundingClientRect().bottom)
+        }
         if (downN.hidden !== !unseen) downN.hidden = !unseen
         const label = unseen > 99 ? '99+' : String(unseen)
         if (downN.textContent !== label) downN.textContent = label
@@ -965,6 +969,7 @@ function createChatView({ onBack = () => false, onReloadTab = null, onNewest = (
             byId = new Map()
             dayOf = new Map()
             let dayLabel = ''
+            incoming = []
             const firstDraw = !seenIds.size
             // A list snapshot can predate the newest WhatsApp history. Align both the
             // divider and the down button once, without scrolling again on later polls.
@@ -985,6 +990,7 @@ function createChatView({ onBack = () => false, onReloadTab = null, onNewest = (
                 const message = withFrame(r)
                 const prior = r.id && !ids.has(r.id) && previous?.get(r.id)
                 const node = prior && samePayload(prior.message, message) ? prior.node : renderMessage(message, ctx)
+                if (!r.out && !r.pending && r.type === 'msg') incoming.push(node)
                 if (r.id) bubbles.set(r.id, { message, node })
                 if (startId && r.id === startId) {
                     startBar = el('div', 'aic-unread-bar')
@@ -995,7 +1001,7 @@ function createChatView({ onBack = () => false, onReloadTab = null, onNewest = (
                 byId.set(r.id, r)
                 dayOf.set(r.id, dayLabel)
                 // what came in since the last look slides in softly, like in Telegram
-                if (!firstDraw && !seenIds.has(r.id) && lastSeenAt >= 0 && i > lastSeenAt) { node.classList.add('is-new'); arrived++ }
+                if (!firstDraw && !seenIds.has(r.id) && lastSeenAt >= 0 && i > lastSeenAt) { node.classList.add('is-new'); if (!r.out && !r.pending) arrived++ }
                 nodes.push(node)
             })
             seenIds = ids
@@ -1084,6 +1090,7 @@ function createChatView({ onBack = () => false, onReloadTab = null, onNewest = (
             floatingDay.reset()
             search.reset()
             lastRows = []
+            incoming = []
             byId.clear()
             dayOf.clear()
             bubbles.clear()

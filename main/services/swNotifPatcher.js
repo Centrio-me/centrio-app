@@ -42,7 +42,7 @@ const EXTRACT_URL_SNIPPET = `
         try {
             if (typeof __rawData === 'string') __url = __rawData
             else if (__rawData && typeof __rawData === 'object') {
-                __url = __rawData.url || __rawData.link || __rawData.deepLink || __rawData.href || null
+                __url = __rawData.url || __rawData.link || __rawData.deepLink || __rawData.href || __rawData.chatUrl || __rawData.actionUrl || null
             }
         } catch (e) {}
 `

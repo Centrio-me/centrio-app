@@ -27,10 +27,20 @@ function __wdFill(chat, st) {
     try { L = window.require('WAWebChatLoadMessages'); } catch (e) { return; }
     var ls = chat.msgs.msgLoadState || {};
     var need = chat.msgs.length < st.limit && !ls.noEarlierMsgs;
-    if (!need && st.primed) return;
+    var missing = chat.unreadCount > 0 && !__waHasLatest(chat, chat.msgs.getModelsArray());
+    if (!missing) { st.misses = 0; st.nextRecent = 0; }
+    var recent = !st.primed || (missing && Date.now() >= (st.nextRecent || 0));
+    if (!need && !recent) return;
     st.busy = true; st.busyAt = st.askedAt = Date.now();
     var step = Promise.resolve();
-    if (!st.primed) { st.primed = true; step = step.then(function () { try { return __wdStep(L.loadRecentMsgs({ chat: chat }), 2500); } catch (e) {} }); }
+    if (recent) {
+        st.primed = true;
+        if (missing) {
+            st.misses = Math.min(5, (st.misses || 0) + 1);
+            st.nextRecent = Date.now() + 1500 * Math.pow(2, st.misses - 1);
+        }
+        step = step.then(function () { try { return __wdStep(L.loadRecentMsgs({ chat: chat }), 2500); } catch (e) {} });
+    }
     if (need) step = step.then(function () { try { return __wdStep(L.loadEarlierMsgs({ chat: chat }), 8000); } catch (e) {} });
     step.then(function () { st.busy = false; st.askedAt = Date.now(); }, function () { st.busy = false; });
 }
@@ -88,9 +98,7 @@ function whatsappData({ IMAGE_HELPER }) {
         // background (shown on a later read), else the little preview it keeps in the message
         var media = '';
         if (kind === 'photo' || kind === 'video' || kind === 'sticker') {
-            var md = m.mediaData || {};
-            var file = md.renderableUrl || md.staticUrl;
-            if (file && /^(blob:|https:)/.test(file)) { __ciFetchPicture('wa' + id2, file); media = __ciImg['wa' + id2] && __ciImg['wa' + id2].data || ''; }
+            media = __waPreview(m, id2, kind);
             if (!media && kind !== 'video') {
                 var full = window.__ciWaFull || (window.__ciWaFull = {});
                 if (full[id2] && full[id2] !== 1) { __ciFetchPicture('wa' + id2, full[id2]); media = __ciImg['wa' + id2] && __ciImg['wa' + id2].data || ''; }

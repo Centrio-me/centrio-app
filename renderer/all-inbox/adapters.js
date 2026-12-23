@@ -147,8 +147,23 @@ const telegram = {
         if (!m || !m.dialogsStorage || !m.appChatsManager || !m.appUsersManager) return fromDom();
         var titles = window.__ciTgTitles || (window.__ciTgTitles = {});
         var peers = window.__ciTgPeers || (window.__ciTgPeers = {});
-        function titleOf(peerId) {
-            if (titles[peerId]) return Promise.resolve(titles[peerId]);
+        var refresh = window.__ciTgPeerRefresh || (window.__ciTgPeerRefresh = {});
+        var remaining = ${TELEGRAM_AVATARS_AT_ONCE};
+        function titleOf(peerId, place) {
+            if (titles[peerId]) {
+                // A title often arrives while the photo is still missing. Refresh
+                // a bounded batch of those peers in the background without blocking the list.
+                if (peerId < 0 && place < ${TELEGRAM_CHATS} && remaining > 0 &&
+                    !(peers[peerId] && peers[peerId].photo && peers[peerId].photo.photo_id) && Date.now() >= (refresh[peerId] || 0)) {
+                    refresh[peerId] = Date.now() + 60000;
+                    remaining--;
+                    Promise.resolve().then(function () { return m.appChatsManager.getChat(-peerId); }).then(function (peer) {
+                        if (peer) peers[peerId] = peer;
+                    }).catch(function () {});
+                }
+                return Promise.resolve(titles[peerId]);
+            }
+            refresh[peerId] = Date.now() + 60000;
             if (peerId === rs.myId) return Promise.resolve(titles[peerId] = 'Избранное');
             var p = peerId < 0
                 ? m.appChatsManager.getChat(-peerId).then(function (c) { peers[peerId] = c; return c && c.title || ''; })
@@ -164,7 +179,8 @@ const telegram = {
             if (!photo || !photo.photo_id || !m.appAvatarsManager) return '';
             var id = String(photo.photo_id), have = avatars[peerId];
             if (have && have.id === id) return have.data;
-            if (!loadingAv[peerId] && Object.keys(loadingAv).length < ${TELEGRAM_AVATARS_AT_ONCE}) {
+            var nextAttempt = window.__ciTgAvatarRetry || (window.__ciTgAvatarRetry = {});
+            if (!loadingAv[peerId] && !(nextAttempt[peerId] > Date.now()) && Object.keys(loadingAv).length < ${TELEGRAM_AVATARS_AT_ONCE}) {
                 loadingAv[peerId] = 1;
                 __ciPhotoBlob(m.appAvatarsManager, peerId, photo)
                     .then(function (blob) { return blob ? createImageBitmap(blob) : null; })
@@ -175,7 +191,10 @@ const telegram = {
                         if (c) avatars[peerId] = { id: id, data: c.toDataURL('image/jpeg', 0.9) };
                     })
                     .catch(function () {})
-                    .then(function () { delete loadingAv[peerId]; });
+                    .then(function () {
+                        delete loadingAv[peerId];
+                        if (!avatars[peerId] || avatars[peerId].id !== id) nextAttempt[peerId] = Date.now() + 15000;
+                    });
             }
             return have ? have.data : '';
         }
@@ -219,7 +238,7 @@ const telegram = {
             // «Избранное» is always there, however old: it is where people send things to themselves
             if (!top.some(function (x) { return x.peerId === rs.myId; })) { var saved = dialogs.filter(function (x) { return x && x.peerId === rs.myId; })[0]; if (saved) top.push(saved); }
             // titles come from the page's worker; the first read waits a moment for them, later reads are cached
-            var named = Promise.all(top.map(function (x) { return titleOf(x.peerId); }));
+            var named = Promise.all(top.map(function (x, place) { return titleOf(x.peerId, place); }));
             // «в сети» changes all the time: the freshest people are asked again in the background on every read
             var statuses = window.__ciTgStatus || (window.__ciTgStatus = {});
             top.filter(function (x) { return x.peerId > 0 && x.peerId !== rs.myId; }).slice(0, ${TELEGRAM_STATUS_PEERS}).forEach(function (x) {

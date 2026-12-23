@@ -6,6 +6,7 @@
 // read 50, reactions 178/179, video address 83, file address 88 (opcodes as MAX's clients use them).
 // Page scripts are plain ES5 strings.
 
+const { entitiesOf } = require('../text-format')
 const { MAX_SOCKET } = require('./max-socket')
 
 const FIRST_MESSAGES = 40
@@ -345,7 +346,8 @@ function __mxdBuild(chatId, h) {
             avatarKey: group && !isOut ? 'mxa' + m.sender : '',
             avatarText: '',
             group: group ? 'u' + m.sender + '_' + groupN : '',
-            forwarded: fwd ? (nameOf(fwd.message.sender) || fwd.chatName || 'пересланное') : '',
+            forwarded: fwd ? (fwd.chatName || nameOf(fwd.message.sender) || 'пересланное') : '',
+            maxForward: !!(fwd && (fwd.chatId || src.chatId) && (fwd.messageId || src.id)),
             videoId: kind === 'video' ? String(first.videoId || first.id || '') : '',
             reply: reply ? __mxdLine(reply).slice(0, 140) : '',
             replyId: reply ? String(m.link.messageId || reply.id || '') : '',
@@ -375,9 +377,9 @@ function __mxdBuild(chatId, h) {
         subtitle: subtitle,
         canWrite: !channel || String(chat.owner) === __mxd.me,
         messages: out,
-        readTarget: msgs.length ? String(chatId) + ':' + msgs[msgs.length - 1].id : '',
+        readTarget: h.anchor ? null : msgs.length ? String(chatId) + ':' + msgs[msgs.length - 1].id : '',
         readConfirmed: !!(msgs.length && !h.stale && h.readAt != null && h.readAt === msgs[msgs.length - 1].id && !(chat.newMessages > 0)),
-        atEnd: true,
+        atEnd: !h.anchor,
         picturesLoading: (function () { var all = window.__centrioInboxImages || {}; for (var k in all) if (all[k] && all[k].busy) return true; return false; })(),
         atStart: !!h.atStart
     };
@@ -409,13 +411,33 @@ function maxData({ IMAGE_HELPER }) {
     return {
         // SEND and SEND_FILES carry the original id directly, without a click in MAX's tab.
         repliesById: true,
-        HISTORY: (key) => forChat(key, `${BUILD}
-            var h = __mxd.hist[chatId] || (__mxd.hist[chatId] = { limit: ${FIRST_MESSAGES}, msgs: null, at: 0, stale: true, busy: false, busyAt: 0, atStart: false });
+        // Resolve only the forward actually present in this conversation. MAX's
+        // message IDs must survive the round trip without Number conversion.
+        SOURCE: (key, id) => forChat(key, `
+            var row = __mxdFind(chatId, ${JSON.stringify(String(id))});
+            var link = row && row.link, src = link && link.message;
+            if (!src || link.type !== 'FORWARD') return null;
+            var peer = String(link.chatId || src.chatId || ''), mid = String(link.messageId || src.id || '');
+            if (!/^-?[0-9]{1,15}$/.test(peer) || !/^-?[0-9]{1,20}$/.test(mid)) return null;
+            function describe(c) {
+                if (!c || String(c.id) !== peer || c.type !== 'CHANNEL') return null;
+                __mxd.chats[peer] = c;
+                return { peer: peer, mid: mid, title: __mxdTitleOf(c) || 'Канал', time: Number(src.time) || 0 };
+            }
+            if (__mxd.chats[peer]) return describe(__mxd.chats[peer]);
+            return __mxAsk(48, { chatIds: [__mxdI64(peer)] }, 8000).then(function (r) {
+                return describe(r && !r.error && r.chats && r.chats[0]);
+            });`),
+        HISTORY: (key, _thread, anchor = 0) => forChat(key, `${BUILD}
+            var anchor = ${Number.isSafeInteger(anchor) && anchor > 0 ? anchor : 0};
+            var previous = __mxd.hist[chatId];
+            if (previous && (previous.anchor || 0) !== anchor) delete __mxd.hist[chatId];
+            var h = __mxd.hist[chatId] || (__mxd.hist[chatId] = { anchor: anchor, limit: ${FIRST_MESSAGES}, msgs: null, at: 0, stale: true, busy: false, busyAt: 0, atStart: false });
             if (!__mxd.listAt) __mxdList(false);
             if (h.msgs && !h.stale && Date.now() - h.at < ${FRESH_MS}) return __mxdBuild(chatId, h);
             if (h.busy && Date.now() - h.busyAt < 12000) return h.msgs ? __mxdBuild(chatId, h) : null;
             h.busy = true; h.busyAt = Date.now(); h.stale = false;
-            return __mxAsk(49, { chatId: __mxdI64(chatId), from: Date.now() + 60000, forward: 0, backward: h.limit, getMessages: true }, 10000).then(function (r) {
+            return __mxAsk(49, { chatId: __mxdI64(chatId), from: anchor ? anchor + 1 : Date.now() + 60000, forward: 0, backward: h.limit, getMessages: true }, 10000).then(function (r) {
                 h.busy = false;
                 if (!r || r.error || !Array.isArray(r.messages)) { h.stale = true; return h.msgs ? __mxdBuild(chatId, h) : null; }
                 // A cached empty result cannot serve as its own confirmation.
@@ -442,7 +464,7 @@ function maxData({ IMAGE_HELPER }) {
                 return h && h.msgs && h.msgs.length ? h.msgs.reduce(function (a, b) { return (b.time || 0) >= (a.time || 0) ? b : a; }) : null;
             }
             var last = newest(), target = ${JSON.stringify(target)};
-            if (!last || h.stale || h.readPending || (target != null && target !== String(chatId) + ':' + last.id)) return false;
+            if (!last || h.anchor || h.stale || h.readPending || (target != null && target !== String(chatId) + ':' + last.id)) return false;
             if (h.readAt === last.id && !(c && c.newMessages > 0)) return false;
             var entry = window.__ciMaxChats && window.__ciMaxChats[key];
             var pending = h.readPending = {};
@@ -479,7 +501,7 @@ function maxData({ IMAGE_HELPER }) {
         // the first. Everything is uploaded before anything is sent, so a failed upload sends nothing ('failed': Centrio may
         // try the tab's way); once one message went, a later failure says 'unsure' and nothing is sent again
         SEND_FILES: (key, files, caption, asFile, replyTo) => forChat(key, `
-            var files = ${JSON.stringify(files || [])}, caption = ${JSON.stringify(String(caption || ''))}, asDoc = ${asFile ? 'true' : 'false'};
+            var files = ${JSON.stringify(files || [])}, formatted = ${JSON.stringify(entitiesOf(String(caption || '')))}, asDoc = ${asFile ? 'true' : 'false'};
             var reply = ${JSON.stringify(String(replyTo || ''))};
             if (!window.__ciMx || !window.__ciMx.ws) { __mxSock(); return 'missing'; }
             if (!files.length) return 'failed';
@@ -531,7 +553,9 @@ function maxData({ IMAGE_HELPER }) {
                 });
                 function sendOne(list, first) {
                     var cid = Math.max(Date.now(), (window.__ciMxCid || 0) + 1); window.__ciMxCid = cid;
-                    var message = { text: first ? caption : '', cid: cid, elements: [], attaches: list };
+                    var kinds = { messageEntityBold: 'STRONG', messageEntityItalic: 'EMPHASIZED', messageEntityUnderline: 'UNDERLINE', messageEntityStrike: 'STRIKETHROUGH' };
+                    var marks = formatted.entities.map(function (e) { return { type: kinds[e._], from: e.offset, length: e.length }; });
+                    var message = { text: first ? formatted.text : '', cid: cid, elements: first ? marks : [], attaches: list };
                     if (first && reply) message.link = { type: 'REPLY', messageId: __mxdI64(reply) };
                     function send(n) {
                         return __mxAsk(64, { chatId: __mxdI64(chatId), message: message, notify: true }, 20000).then(function (r) {
@@ -567,7 +591,7 @@ function maxData({ IMAGE_HELPER }) {
             EDIT: (id, text, entities) => forMessage(`
                 var m = __mxdFind(chatId, ${JSON.stringify(String(id))});
                 // a message with a photo or a file keeps it: such an edit is left to MAX itself
-                if (!m || (m.attaches && m.attaches.length)) return false;
+                if (!m || (m.attaches || []).some(function (a) { return !a || a._type !== 'SHARE'; })) return false;
                 var ENT = { messageEntityBold: 'STRONG', messageEntityItalic: 'EMPHASIZED', messageEntityUnderline: 'UNDERLINE', messageEntityStrike: 'STRIKETHROUGH' };
                 var elements = ${JSON.stringify(entities || [])}.filter(function (e) { return ENT[e._]; }).map(function (e) { return { type: ENT[e._], from: e.offset, length: e.length }; });
                 return __mxAsk(67, { chatId: __mxdI64(chatId), messageId: __mxdI64(m.id), text: ${JSON.stringify(String(text || ''))}, elements: elements, attachments: [] }, 10000).then(function (r) {
@@ -648,9 +672,12 @@ function maxData({ IMAGE_HELPER }) {
                 }
                 if (a._type === 'AUDIO') return load(a.url).catch(function () { return null; });
                 async function video(chat, message) {
-                    var r = await __mxAsk(83, { chatId: __mxdI64(chat), messageId: __mxdI64(message), videoId: __mxdI64(a.videoId || a.id) }, 10000);
+                    var request = { chatId: __mxdI64(chat), messageId: __mxdI64(message), videoId: __mxdI64(a.videoId || a.id) };
+                    if (typeof a.token === 'string' && a.token) request.token = a.token;
+                    var r = await __mxAsk(83, request, 10000);
                     if (!r || r.error) return null;
-                    var keys = Object.keys(r).filter(function (k) { return /^MP4_[0-9]+$/.test(k); });
+                    if (r.urls && typeof r.urls === 'object') r = Object.assign({}, r.urls, r);
+                    var keys = Object.keys(r).filter(function (k) { return /^MP4_[0-9]+$/i.test(k); });
                     keys.sort(function (a, b) { return Number(b.slice(4)) - Number(a.slice(4)); });
                     var urls = new Set(keys.concat('url', 'dynamicUrl').map(function (k) { return r[k]; }));
                     for (var url of urls) {

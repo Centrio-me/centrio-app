@@ -40,6 +40,7 @@ function fixture(t) {
     const api=bindNotesUi({
         store:{get:(k,d)=>k==='cloud.user'?{id:source.owner}:d},
         tGet:k=>k,
+        onAccountChange:()=>{source.changes=(source.changes||0)+1},
         authorizedInvoke:async (method,id,patch)=>{
             if(method==='api-notes-list')return source.list()
             if(method==='api-notes-update'){
@@ -282,4 +283,75 @@ test('a response for another note is not a receipt for the active draft',async t
     assert.equal(get('notesSaveIndicator').textContent,'notes.unsavedIndicator')
     await api.reload()
     assert.equal(api.getNotes()[0].title,'still here')
+})
+
+test('notes search covers other folders, formatting and checklist rows, and Back keeps the query', async t => {
+    const { get, source, api, edit, open, click } = fixture(t)
+    source.list = () => list(note, { ...note, id:'n2', title:'Бюджет', folderId:'f2', body:'**Годовой** отчёт' },
+        { ...note, id:'n3', title:'Задачи', type:'CHECKLIST', items:[{text:'купить ёлку'}] })
+    await api.reload()
+    api.setFolderFilter('f1')
+    edit('notesSearchInput','отчет бюджет')
+    assert.match(get('notesList').innerHTML, /data-id="n2"/)
+    assert.doesNotMatch(get('notesList').innerHTML, /data-id="n1"/)
+    open('n2')
+    click('notesBackBtn')
+    assert.equal(get('notesSearchInput').value,'отчет бюджет')
+    edit('notesSearchInput','елку')
+    assert.match(get('notesList').innerHTML, /data-id="n3"/)
+    edit('notesSearchInput','')
+    assert.doesNotMatch(get('notesList').innerHTML, /data-id="n3"/)
+    source.owner='other'
+    api.invalidate()
+    assert.equal(get('notesSearchInput').value,'')
+})
+
+test('task links select the latest local draft by ID, never by title or from a prior account', async t => {
+    const { get, source, api, edit, open } = fixture(t)
+    source.list = () => list(note, { ...note, id:'n2' })
+    await api.reload()
+    open('n1')
+    edit('notesEditBody','несохранённая правка')
+    const choices = await api.taskNotes()
+    assert.equal(choices[0].body,'несохранённая правка')
+    assert.equal(api.openLinkedNote('n2'), true)
+    assert.equal(get('notesEditBody').value,'body')
+    assert.equal(api.openLinkedNote('n1'), true)
+    assert.equal(get('notesEditBody').value,'несохранённая правка')
+    assert.equal(api.openLinkedNote('deleted'), false)
+    source.owner='other'
+    assert.equal(api.openLinkedNote('n1'), false)
+})
+
+test('task picker drops an answer that arrived after logout', async t => {
+    const { source, api } = fixture(t)
+    let release
+    source.list = () => new Promise(resolve => { release = resolve })
+    const pending = api.taskNotes()
+    source.owner='b'
+    release(list(note))
+    assert.deepEqual(await pending, [])
+    assert.deepEqual(api.getNotes(), [])
+})
+
+test('task picker waits for a pending panel refresh and reuses its result', async t => {
+    const { source, api } = fixture(t)
+    let release, requests = 0
+    source.list = () => new Promise(resolve => { requests++; release = resolve })
+    const initial = api.reload()
+    const choices = api.taskNotes()
+    await pause()
+    assert.equal(requests, 1)
+    release(list(note))
+    await initial
+    assert.equal((await choices)[0]?.id, note.id)
+})
+
+test('account changes notify other note consumers once and discard stale references', async t => {
+    const { source, api } = fixture(t)
+    await api.reload()
+    source.owner = 'b'
+    api.invalidate()
+    assert.deepEqual(api.getNotes(), [])
+    assert.equal(source.changes, 1)
 })

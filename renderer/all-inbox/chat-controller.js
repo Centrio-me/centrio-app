@@ -311,7 +311,7 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
 
     // Keep the source visible while Telegram resolves the address. A late
     // response must never replace a newly selected conversation or account.
-    async function followLink(url) {
+    async function followLink(url, forwardedId = '') {
         const cur = current
         if (!cur) return
         const messenger = state.activeMessengers.find(m => m.id === cur.chat.messengerId)
@@ -320,22 +320,27 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         const w = tab()
         following = null
         view.locating(false)
-        if (!target) return external()
-        if (!w || !messenger) return view.flash('Откройте Telegram и повторите переход')
+        const fromMax = !url && forwardedId && cur.service === 'max' && isData(cur)
+        if (!target && !fromMax) return url ? external() : undefined
+        if (!w || !messenger) return view.flash('Откройте мессенджер и повторите переход')
         const operation = following = {}
         const valid = () => following === operation && owns(w, cur) &&
             state.activeMessengers.some(m => m.id === messenger.id) && state.loginStates?.[messenger.id] !== 'out'
         view.locating(true)
         try {
-            const info = await runInTab(w, resolveChannelScript(target), DATA_READ_TIMEOUT_MS)
+            const resolve = fromMax ? cur.adapter.data.SOURCE(cur.chat.key, forwardedId) : resolveChannelScript(target)
+            const info = await runInTab(w, resolve, DATA_READ_TIMEOUT_MS)
             if (!valid()) return
-            if (info === false) return external()
-            if (!Number.isSafeInteger(info?.peer) || info.peer >= 0 || !Number.isSafeInteger(info.mid) || info.mid < 0 ||
-                typeof info.title !== 'string' || (target.post && !info.mid)) return view.flash('Канал недоступен для этого аккаунта')
+            if (info === false && !fromMax) return external()
+            const correct = fromMax
+                ? /^-?[0-9]{1,15}$/.test(info?.peer) && /^-?[0-9]{1,20}$/.test(info?.mid)
+                : Number.isSafeInteger(info?.peer) && info.peer < 0 && Number.isSafeInteger(info.mid) && info.mid >= 0 && (!target.post || !!info.mid)
+            if (!correct || typeof info.title !== 'string') return view.flash('Канал недоступен для этого аккаунта')
+            const anchor = fromMax ? (Number.isSafeInteger(info.time) && info.time > 0 ? info.time : 0) : info.mid
             const key = String(info.peer)
             const chat = { key, id: messenger.id + '::' + key, title: info.title, kind: 'channel',
                 messengerId: messenger.id, messengerName: cur.chat.messengerName, messengerIcon: cur.chat.messengerIcon }
-            const script = withImageMemo(cur.adapter.data.HISTORY(key, 0, info.mid), newSession())
+            const script = withImageMemo(cur.adapter.data.HISTORY(key, 0, anchor), newSession())
             const data = await runInTab(w, script, DATA_READ_TIMEOUT_MS)
             if (!valid()) return
             if (!Array.isArray(data?.messages) || !data.messages.length ||
@@ -346,7 +351,7 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
             trail.push({ chat: cur.chat, thread: cur.thread, anchor: cur.anchor, position: view.capturePosition(),
                 history: cur.history, canWrite: cur.canWrite, topics: cur.topics, subtitle: cur.subtitle })
             if (trail.length > 8) trail.shift()
-            switchChannel({ chat, anchor: info.mid, script }, data)
+            switchChannel({ chat, anchor, post: info.mid, script }, data)
         } finally {
             if (following === operation) { following = null; view.locating(false) }
         }
@@ -365,7 +370,7 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
 
     function switchChannel(entry, snapshot) {
         const { chat, thread = 0, anchor = 0, position } = entry
-        const adapter = current.adapter
+        const { adapter, service } = current
         following = null
         reading = null
         clearTimeout(openingTimer)
@@ -374,17 +379,17 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         pressed.clear()
         transfers.clear()
         const cur = current = {
-            chat, thread, anchor, adapter, service: 'telegram', independent: true, confirmed: true, openedAt: Date.now(),
-            returnMid: Number(position?.mark?.id?.replace(/^s/, '')) || 0,
+            chat, thread, anchor, adapter, service, independent: true, confirmed: true, openedAt: Date.now(),
+            returnMid: service === 'telegram' ? Number(position?.mark?.id?.replace(/^s/, '')) || 0 : 0,
             images: new Map(), topics: entry.topics, history: entry.history, canWrite: entry.canWrite,
             script: entry.script || withImageMemo(adapter.data.HISTORY(chat.key, thread, anchor), newSession())
         }
         onNavigate(chat)
-        view.show({ ...chat, unread: 0, notice: null }, 'telegram', thread, trail.at(-1)?.chat.title, position)
+        view.show({ ...chat, unread: 0, notice: null }, service, thread, trail.at(-1)?.chat.title, position)
         view.setMismatch(false, '')
         if (snapshot) {
             presentData(tab(), cur, snapshot)
-            if (anchor) view.revealPost(String(anchor))
+            if (entry.post) view.revealPost(String(entry.post))
         } else {
             // Draw the saved rows immediately. The next live read can then
             // insert new messages without losing the previous visual anchor.
@@ -941,7 +946,8 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         const id = String(m.id).split('+')[0]
         let ok = false
         if (typeof cur.adapter.EDIT === 'function') {
-            ok = await run(w, cur.adapter.EDIT(id, text, entities)) === true
+            // MAX may wait up to ten seconds for its edit acknowledgement.
+            ok = await run(w, cur.adapter.EDIT(id, text, entities), isData(cur) ? DATA_READ_TIMEOUT_MS : READ_TIMEOUT_MS) === true
         } else if (cur.adapter.contextEdit) {
             if (await openMessageMenu(w, id, cur) && owns(w, cur) && await run(w, cur.adapter.MENU_ITEM('Редактировать'))) {
                 await wait(FOCUS_SETTLE_MS * 3)
@@ -1148,7 +1154,7 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         view.show(chat, adapterId)
         // a note waiting to be sent on goes into the field of the chat that was chosen
         const waiting = window.__centrioPendingNote
-        if (waiting) { window.__centrioPendingNote = null; view.prefill({ ...waiting, text: marksForService(waiting.text, adapterId) }); document.dispatchEvent(new CustomEvent('all-inbox-note-delivered')) }
+        if (waiting) { window.__centrioPendingNote = null; view.prefill({ ...waiting, text: marksForService(waiting.text, 'inbox') }); document.dispatchEvent(new CustomEvent('all-inbox-note-delivered')) }
         view.setMismatch(true, '')
         const opened = current
         clearTimeout(openingTimer)

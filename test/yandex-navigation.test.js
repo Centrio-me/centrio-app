@@ -52,3 +52,31 @@ test('Telemost links accept its two official origins only, with no cross-service
     }
     assert.equal(notificationTarget('https://web.telegram.org', 'https://web.telegram.org/k/#12'), 'https://web.telegram.org/k/#12')
 })
+
+test('Telemost push retains a specific chat action URL when the guest has no click listener', async () => {
+    const page = guest()
+    new page.Notification('Группа', { data: { chatUrl: '/chat/123' } })
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(page.__centrioPendingNotifs[0].url, '/chat/123')
+})
+
+test('Telemost opens a unique visible chat in its page and rejects ambiguous or external links', () => {
+    const { telemostChatScript } = require('../shared/yandex-navigation')
+    const clicks = []
+    const link = (href, title) => ({ href, innerText: title, getAttribute: () => null, getClientRects: () => [1], click: () => clicks.push(href) })
+    const origin = 'https://telemost.yandex.ru'
+    const links = [link(origin + '/chat/12', 'Планёрка'), link(origin + '/chat/22', 'Планёрка'),
+        link('https://outside.invalid/chat/12', 'Собрание')]
+    const open = (title, url = '', site = origin) => vm.runInNewContext(telemostChatScript(origin, title, url),
+        { document: { querySelectorAll: () => links }, URL, location: { origin: site } })
+    assert.equal(open('Планёрка'), false)
+    assert.equal(open('Собрание'), false)
+    assert.equal(open('Планёрка', origin + '/chat/12', 'https://outside.invalid'), false)
+    assert.equal(open('Планёрка', origin + '/chat/22'), true)
+    assert.deepEqual(clicks, [origin + '/chat/22'])
+    links.pop()
+    links.pop()
+    assert.equal(open('Планёрка'), true)
+    assert.equal(open('Планёрка', origin + '/chat/999'), false)
+    assert.equal(telemostChatScript('https://web.whatsapp.com/', 'Планёрка'), '')
+})

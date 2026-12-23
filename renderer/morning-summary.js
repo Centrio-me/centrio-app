@@ -177,6 +177,8 @@ function createMorningSummary({ state, store, tGet, switchTab, assistantUi, open
         const text = asText(summary)
         assistantUi?.addProactiveMessage?.(`${greeting()}\n${text}`)
         setBadge(true)
+        // Keep the summary in the assistant without covering the conversation or split controls.
+        if (!force && (document.body.classList.contains('all-inbox-chat-open') || document.querySelector('.content-area.split-active'))) return true
         const top = summary.services[0]
         const actions = []
         if (top) actions.push({ label: t('open', { name: top.name }), primary: true, run: () => switchTab(top.id) })

@@ -14,4 +14,17 @@ function firstUnreadId(rows, unread) {
     return String(incoming[Math.max(0, incoming.length - count)].id)
 }
 
-module.exports = { firstUnreadId }
+// Display only. The messenger receives a receipt separately, at the confirmed tail.
+// The loaded page can be shorter than the unread history. Do not guess in that case.
+function remainingBelow(incoming, unseen, bottom) {
+    if (!unseen || unseen > incoming.length) return unseen
+    let lo = incoming.length - unseen, hi = incoming.length
+    while (lo < hi) {
+        const mid = Math.floor((lo + hi) / 2)
+        if (incoming[mid].getBoundingClientRect().bottom <= bottom) lo = mid + 1
+        else hi = mid
+    }
+    return incoming.length - lo
+}
+
+module.exports = { firstUnreadId, remainingBelow }

@@ -261,7 +261,9 @@ test('telegram data: photos and files go through Telegram\'s own sending of file
     class File { constructor(parts, name, o) { this.name = name; this.type = o.type } }
     Object.assign(tg.ctx, { File, atob: (b) => Buffer.from(b, 'base64').toString('binary'), createImageBitmap: async () => ({ width: 800, height: 600 }), URL: { createObjectURL: () => 'blob:x' } })
     const files = [{ name: 'a.jpg', mime: 'image/jpeg', data: 'AAAA' }, { name: 'b.pdf', mime: 'application/pdf', data: 'AAAA' }]
-    assert.equal(await tg.run(SEND_FILES(USER, files, 'смотри', false, '77')), true)
+    assert.equal(await tg.run(SEND_FILES(USER, files, '~~смотри~~', false, '77')), true)
+    assert.deepEqual(JSON.parse(JSON.stringify(tg.calls.sendFile[0].entities)), [{ _: 'messageEntityStrike', offset: 0, length: 6 }])
+    assert.equal(tg.calls.sendFile[1].entities, undefined)
     assert.deepEqual(tg.calls.sendFile.map((o) => [o.peerId, o.file, o.isMedia, o.caption || '', o.replyToMsgId || 0, o.width || 0]), [[USER, 'a.jpg', true, 'смотри', 77, 800], [USER, 'b.pdf', false, '', 0, 0]])
     // «как файл»: the photo goes as a file
     assert.equal(await tg.run(SEND_FILES(USER, [files[0]], '', true, '')), true)

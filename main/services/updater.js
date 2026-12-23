@@ -3,7 +3,7 @@ const { safeSendToWindow } = require('../utils/window')
 const { IPC_CHANNELS } = require('../config/constants')
 const { t } = require('./i18n')
 const store = require('./store')
-const { updateChannelFor } = require('./update-channel')
+const { updateChannelFor, applyChannel } = require('./update-channel')
 const { centrioUpdateMode } = require('../../package.json')
 
 const automaticUpdatesEnabled = centrioUpdateMode !== 'pinned'
@@ -214,9 +214,7 @@ function applyUpdateChannel() {
     const user = store.get('cloud.user')
     const betaTester = user && typeof user === 'object' && typeof user.betaTester === 'boolean' ? user.betaTester : undefined
     const channel = updateChannelFor({ betaTester, version: app.getVersion(), current: autoUpdater && autoUpdater.channel })
-    if (!channel || autoUpdater.channel === channel) return
-    autoUpdater.channel = channel
-    writeLog('update channel:', channel)
+    if (applyChannel(autoUpdater, channel, centrioUpdateMode)) writeLog('update channel:', channel)
 }
 
 async function checkForUpdates() {

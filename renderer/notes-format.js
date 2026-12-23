@@ -35,7 +35,7 @@ function toEditorHtml(text) {
 // the editor (a field that shows the formatting while it is typed, 2026-11-22) gives the text back as our plain marks
 const MARK_OF = { b: '**', strong: '**', i: '*', em: '*', u: '++', s: '~~', strike: '~~', del: '~~' }
 const BLOCKS = new Set(['div', 'p', 'li'])
-const NBSP = / /g
+const NBSP = /\u00a0/g
 const NEW_LINE = '\n'
 
 function isBreak(node) { return !!node && String(node.nodeName).toLowerCase() === 'br' }
@@ -120,7 +120,7 @@ function applyFormat(text, start, end, kind) {
 function noteText(note, keepMarks) {
     if (!note) return ''
     const title = String(note.title || '').trim()
-    let body = ''
+    let body
     if (note.type === 'CHECKLIST') {
         const items = Array.isArray(note.items) ? note.items : []
         body = items.map((i) => `${i && i.done ? '☑' : '☐'} ${String((i && i.text) || '').trim()}`).filter((l) => l.length > 2).join('\n')
@@ -137,6 +137,7 @@ const noteToMarkedText = (note) => noteText(note, true)
 // how each service reads formatting typed as marks (Oleg, 2026-11-17: «при пересылке заметки форматирование не сохраняется»);
 // a service not listed, and a kind with no mark of its own (underline), gets the words alone
 const SERVICE_MARKS = {
+    inbox: { bold: ['**', '**'], italic: ['__', '__'], strike: ['~~', '~~'], underline: ['++', '++'] },
     telegram: { bold: ['**', '**'], italic: ['__', '__'], strike: ['~~', '~~'] },
     whatsapp: { bold: ['*', '*'], italic: ['_', '_'], strike: ['~', '~'] }
 }

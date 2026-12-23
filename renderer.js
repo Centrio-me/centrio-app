@@ -4220,6 +4220,7 @@ function applyTabZoom(level) {
     }
 
     todosUiApiRef = bindTodosUi({
+        getNotesApi: () => notesUiApiRef,
         store,
         tGet,
         ipcRenderer,
@@ -4424,6 +4425,11 @@ function applyTabZoom(level) {
         authorizedInvoke,
         invokeIpc,
         onSendToChat: sendNoteToChat,
+        onAccountChange() {
+            todosUiApiRef?.closeTaskDetail?.()
+            window.__centrioPendingNote = null
+            clearSendHint()
+        },
         // beside an open «Все мессенджеры» chat the whole notes window (folders, list, editor) stands as a column next to
         // the conversation instead of over it (Oleg, 2026-11-13: «универсальный чат + полноценное дерево заметок»); tasks
         // open in the right panel beside them

@@ -12,10 +12,11 @@
 // Ассистента/Задач/Уведомлений), этот модуль отвечает за содержимое.
 
 const { createSaveQueue } = require('./notes-save-queue')
+const { noteFilter } = require('./note-search')
 const { toEditorHtml, marksFromNode, stripMarks, noteToMarkedText } = require('./notes-format')
 const { staleAction, sameNotes } = require('./notes-cache')
 
-function bindNotesUi({ store, tGet, authorizedInvoke, invokeIpc, openRightPanel, closeRightPanel, getUserIsPro, requirePro, onNotesChange, onSendToChat = null }) {
+function bindNotesUi({ store, tGet, authorizedInvoke, invokeIpc, openRightPanel, closeRightPanel, getUserIsPro, requirePro, onNotesChange, onSendToChat = null, onAccountChange = null }) {
     const btn = document.getElementById('notesBtn')
     const panel = document.getElementById('notesPanel')
     const listView = document.getElementById('notesListView')
@@ -58,6 +59,7 @@ function bindNotesUi({ store, tGet, authorizedInvoke, invokeIpc, openRightPanel,
     let savedLabelTimer = null // гасит подпись «Сохранено»; свой таймер, не общий с сохранением
     const ownerId = () => store?.get?.('cloud.user', null)?.id ?? null
     let owner = ownerId()
+    let taskChoices = []
     let accountVersion = 0
     const saveQueue = createSaveQueue({ delay: 500, send: sendNotePatch, onResult: applySaveResult })
     saveIndicator.setAttribute('role', 'status')
@@ -76,6 +78,7 @@ function bindNotesUi({ store, tGet, authorizedInvoke, invokeIpc, openRightPanel,
         const next = ownerId()
         if (next === owner) return version === accountVersion
         accountVersion++
+        taskChoices = []
         owner = next
         loading = null
         saveQueue.clear()
@@ -96,6 +99,7 @@ function bindNotesUi({ store, tGet, authorizedInvoke, invokeIpc, openRightPanel,
         editor.textContent = ''
         checklistItemsEl.replaceChildren()
         showList()
+        onAccountChange?.()
         return false
     }
 
@@ -155,16 +159,6 @@ function bindNotesUi({ store, tGet, authorizedInvoke, invokeIpc, openRightPanel,
         return d.toLocaleDateString(undefined, opts)
     }
 
-    function matchesSearch(note, query) {
-        if (!query) return true
-        const q = query.toLowerCase()
-        if ((note.title || '').toLowerCase().includes(q)) return true
-        if (note.type === 'CHECKLIST') {
-            return (note.items || []).some(i => (i.text || '').toLowerCase().includes(q))
-        }
-        return (note.body || '').toLowerCase().includes(q)
-    }
-
     // Drag&drop сортировка доступна только в обычном (неархивном) списке без
     // активного поиска — только там порядок элементов `notes` 1:1 совпадает
     // с тем, что видит пользователь, и пересчёт position после переноса
@@ -175,7 +169,8 @@ function bindNotesUi({ store, tGet, authorizedInvoke, invokeIpc, openRightPanel,
 
     function renderList() {
         changed()
-        const visible = notes.filter(n => matchesSearch(n, searchQuery) && (folderFilter === 'all' || n.folderId === folderFilter))
+        const visible = searchQuery ? notes.filter(noteFilter(searchQuery)) :
+            notes.filter(n => folderFilter === 'all' || n.folderId === folderFilter)
         if (!visible.length) {
             const msg = searchQuery
                 ? (tGet('notes.searchEmpty') || 'Ничего не найдено')
@@ -227,12 +222,14 @@ function bindNotesUi({ store, tGet, authorizedInvoke, invokeIpc, openRightPanel,
         return escapeHtml(formatNoteDate(note.updatedAt || note.createdAt))
     }
 
-    function showList() {
+    function showList(keepSearch = false) {
         activeNote = null
         listView.style.display = ''
         editView.style.display = 'none'
-        searchQuery = ''
-        if (searchInput) searchInput.value = ''
+        if (!keepSearch) {
+            searchQuery = ''
+            if (searchInput) searchInput.value = ''
+        }
         renderList()
     }
 
@@ -499,12 +496,20 @@ function bindNotesUi({ store, tGet, authorizedInvoke, invokeIpc, openRightPanel,
         return false
     }
 
-    async function loadNotes({ quiet = false } = {}) {
+    function loadNotes({ quiet = false } = {}) {
         sameAccount()
-        if (loading?.archived === viewingArchived) return
+        if (loading?.archived === viewingArchived) {
+            if (!quiet) loading.quiet = false
+            return loading.promise
+        }
         // A successful save, creation or deletion can overtake this list response.
-        const request = { archived: viewingArchived, updates: new Map() }
+        const request = { archived: viewingArchived, updates: new Map(), quiet }
         loading = request
+        request.promise = fetchNoteList(request)
+        return request.promise
+    }
+
+    async function fetchNoteList(request) {
         // The previous list may belong to the other section. Show this
         // section's drafts immediately, even when the next request fails.
         const local = saveQueue.merge(notes, viewingArchived)
@@ -536,15 +541,16 @@ function bindNotesUi({ store, tGet, authorizedInvoke, invokeIpc, openRightPanel,
         try { result = await authorizedInvoke('api-notes-list', { archived: viewingArchived }) }
         catch { result = null }
         if (!sameAccount() || loading !== request) return
+        const { quiet } = request
         loading = null
         if (!result?.success) {
             if (await handleAuthError(result)) return
             // a quiet refresh that failed leaves the list on screen as it is
-            if (quiet) return
+            if (quiet) return false
             if (!notes.length) {
                 listEl.innerHTML = `<div class="app-notif-empty">${escapeHtml(tGet('notes.syncError') || 'Не удалось синхронизировать заметки')}</div>`
             }
-            return
+            return false
         }
         const byId = new Map((result.data?.notes || []).map(note => [note.id, note]))
         for (const [id, note] of request.updates) {
@@ -722,7 +728,7 @@ function bindNotesUi({ store, tGet, authorizedInvoke, invokeIpc, openRightPanel,
     // ── события ──────────────────────────────────────────────────────────
     addNoteBtn?.addEventListener('click', (e) => { e.stopPropagation(); createNote('NOTE') })
     addChecklistBtn?.addEventListener('click', (e) => { e.stopPropagation(); createNote('CHECKLIST') })
-    backBtn?.addEventListener('click', (e) => { e.stopPropagation(); showList() })
+    backBtn?.addEventListener('click', (e) => { e.stopPropagation(); showList(true) })
 
     listEl.addEventListener('click', (e) => {
         const card = e.target.closest('.note-card')
@@ -903,16 +909,19 @@ function bindNotesUi({ store, tGet, authorizedInvoke, invokeIpc, openRightPanel,
         sendBtn.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4z"/></svg>'
         dupBtn.parentNode.insertBefore(sendBtn, dupBtn)
         sendBtn.addEventListener('click', async () => {
-            if (!activeNote) return
+            if (!sameAccount() || !activeNote || sendBtn.disabled) return
+            const selected = activeNote, version = accountVersion
+            const stillSelected = () => sameAccount(version) && activeNote?.id === selected.id && hasAccess()
             sendBtn.disabled = true
             try {
                 const pictures = []
-                const list = invokeIpc ? await invokeIpc('notes-images:list', activeNote.id).catch(() => []) : []
+                const list = invokeIpc ? await invokeIpc('notes-images:list', selected.id).catch(() => []) : []
                 for (const img of Array.isArray(list) ? list : []) {
-                    const full = await invokeIpc('notes-images:full', activeNote.id, img.id).catch(() => '')
+                    if (!stillSelected()) return
+                    const full = await invokeIpc('notes-images:full', selected.id, img.id).catch(() => '')
                     if (full) pictures.push(full)
                 }
-                await onSendToChat({ text: noteToMarkedText(activeNote), pictures })
+                if (stillSelected()) await onSendToChat({ text: noteToMarkedText(selected), pictures })
             } finally { sendBtn.disabled = false }
         })
     }
@@ -1003,6 +1012,28 @@ function bindNotesUi({ store, tGet, authorizedInvoke, invokeIpc, openRightPanel,
         formatSelection(kind)
     })
 
+    function focusSearch() {
+        if (!sameAccount() || !searchInput) return
+        if (activeNote && !searchInput.getClientRects().length) {
+            saveQueue.flush(activeNote.id)
+            showList(true)
+        }
+        searchInput.focus()
+        searchInput.select()
+    }
+    document.getElementById('notesFindBtn')?.addEventListener('click', focusSearch)
+    panel.addEventListener('keydown', e => {
+        if ((e.ctrlKey || e.metaKey) && e.code === 'KeyF') {
+            e.preventDefault()
+            e.stopPropagation()
+            focusSearch()
+        } else if (e.target === searchInput && e.key === 'Escape' && searchInput.value) {
+            e.preventDefault()
+            e.stopPropagation()
+            searchInput.value = searchQuery = ''
+            renderList()
+        }
+    })
     searchInput?.addEventListener('input', () => {
         searchQuery = searchInput.value.trim()
         renderList()
@@ -1116,6 +1147,43 @@ function bindNotesUi({ store, tGet, authorizedInvoke, invokeIpc, openRightPanel,
         setFolders(list) { folders = Array.isArray(list) ? list : []; if (folderFilter !== 'all' && !folders.some(fd => fd.id === folderFilter)) folderFilter = 'all'; renderFolderSelect(); renderList() },
         moveToFolder(id, folderId) { return patchNoteById(id, { folderId: folderId || null }) },
         getNotes() { sameAccount(); return notes },
+        canLinkNotes: hasAccess,
+        async taskNotes() {
+            sameAccount()
+            const version = accountVersion
+            if (!hasAccess()) return []
+            // Opening a task must not switch a split editor out of its archive.
+            if (viewingArchived) {
+                const result = await authorizedInvoke('api-notes-list', { archived: false })
+                if (!sameAccount(version) || !hasAccess()) return []
+                if (!result?.success) return null
+                taskChoices = saveQueue.merge(result.data?.notes || [], false)
+                return taskChoices
+            }
+            const success = await loadNotes({ quiet: true })
+            if (!sameAccount(version) || !hasAccess() || viewingArchived) return []
+            return success === false && !notes.length ? null : notes
+        },
+        openLinkedNote(id) {
+            if (!sameAccount() || !hasAccess()) return false
+            const list = viewingArchived ? saveQueue.merge(taskChoices, false) : notes
+            const note = list.find(n => String(n.id) === String(id) && !n.archived)
+            if (!note) return false
+            saveQueue.flush()
+            if (viewingArchived) {
+                loading = null
+                viewingArchived = false
+                archiveToggleBtn?.classList.remove('active')
+                if (addNoteBtn) addNoteBtn.style.display = ''
+                if (addChecklistBtn) addChecklistBtn.style.display = ''
+                notes = list
+                taskChoices = []
+            }
+            showList()
+            openRightPanel?.()
+            showEdit(note)
+            return true
+        },
         // a note made of a message in «Все мессенджеры» (3.8.3)
         // pictures given as data URLs (a message's photos) are added to the note open now; returns how many were added
         async addPictures(dataUrls) {

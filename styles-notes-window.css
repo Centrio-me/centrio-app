@@ -72,7 +72,7 @@ html[data-fx] .notes-window-dialog { background: var(--fx-panel-solid, #0d1120);
 .notes-window .notes-panel #notesListView { display: flex !important; flex: 1 1 auto; min-width: 0; padding-top: 6px; }
 .notes-window .notes-panel:has(> #notesEditView:not([style*="none"])) #notesListView { flex: 0 0 320px; border-right: 1px solid var(--border); }
 .notes-window .notes-panel #notesEditView { flex: 1 1 auto; min-width: 0; padding: 6px 52px 0 6px; }
-.notes-window #notesBackBtn { display: none; }
+.notes-window #notesBackBtn, .notes-window #notesFindBtn { display: none; }
 .notes-window .notes-edit-body { font-size: 14.5px; line-height: 1.6; }
 
 /* the folder of a note, in the editor */

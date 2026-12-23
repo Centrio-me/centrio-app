@@ -917,7 +917,7 @@
                 </div>
                 <div class="notes-search-wrap">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="notes-search-icon"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-                    <input type="text" id="notesSearchInput" class="notes-search-input" data-i18n-placeholder="notes.searchPlaceholder" maxlength="200">
+                    <input type="search" aria-label="Поиск по заметкам" id="notesSearchInput" class="notes-search-input" data-i18n-placeholder="notes.searchPlaceholder" maxlength="200">
                 </div>
                 <div id="notesList" class="app-notif-list notes-list">
                     <div class="app-notif-empty" data-i18n="notes.emptyTitle"></div>
@@ -925,6 +925,9 @@
             </div>
             <div id="notesEditView" class="notes-edit-view" style="display:none;">
                 <div class="notes-edit-header">
+                    <button type="button" id="notesFindBtn" class="app-notif-mute-btn" aria-label="Поиск по заметкам" title="Поиск по заметкам (Ctrl+F)">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg>
+                    </button>
                     <button type="button" id="notesBackBtn" class="app-notif-mute-btn" data-i18n-title="notes.backBtn">
                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                             <path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/>
@@ -1256,6 +1259,24 @@
         <section class="cl-main" id="clMain" tabindex="-1"></section>
     </div>
     <div class="changelog-popup-body changelog-source" hidden aria-hidden="true">
+        <div class="changelog-entry" data-date="2026-12-23" data-hl="messages|Все мессенджеры|Счётчики WhatsApp, видео MAX и переходы из уведомлений;note|Заметки к задачам|Поиск по папкам и ссылки на нужные записи;file|Файлы из загрузок|Перетащите файл в переписку и проверьте перед отправкой">
+            <div class="changelog-version">v4.0.1</div>
+            <ul class="changelog-list">
+                <li>Добавлено В «Заметках» нажмите Ctrl+F, чтобы найти запись по заголовку, тексту или пункту чек-листа сразу во всех папках. Поиск работает и в узкой панели сплита.</li>
+                <li>Добавлено К личной задаче можно прикрепить несколько заметок. Нажмите на название, чтобы сохранить задачу и открыть заметку. Если убрать ссылку из задачи, сама заметка сохранится.</li>
+                <li>Добавлено Во «Всех мессенджерах» можно перейти из пересланной записи MAX к исходной публикации в доступном канале и вернуться на прежнее место в переписке.</li>
+                <li>Добавлено Перетащите готовый файл из «Загрузок» прямо в открытую переписку во «Всех мессенджерах». Файл появится рядом с набранным текстом. Проверьте вложение и нажмите «Отправить», когда будете готовы. Работает и в сплите. Отменить перетаскивание можно клавишей Esc.</li>
+                <li>Исправлено Во «Всех мессенджерах» счётчик у стрелки вниз уменьшается по мере чтения. Отметку о прочтении отправляем, когда вы дошли до конца чата.</li>
+                <li>Исправлено В WhatsApp прочитанные сообщения могли снова попадать в счётчик при обновлении данных чата. Исправили этот случай и переходы по уведомлениям в диалоги с исчезающими сообщениями.</li>
+                <li>Исправлено Фото WhatsApp с загруженным оригиналом больше не остаётся размытой миниатюрой. Если снимок ещё загружается, Centrio повторит попытку.</li>
+                <li>Исправлено В MAX улучшили воспроизведение пересланных видео и редактирование сообщений со ссылками. При медленном ответе MAX дольше ждём подтверждения правки.</li>
+                <li>Исправлено В сплите исправили переход к чату из уведомления Телемоста. Утренняя сводка теперь остаётся в помощнике и не перекрывает открытую переписку или кнопки панели.</li>
+                <li>Исправлено В Telegram повторно загружаем аватар канала, если при открытии списка было доступно только название.</li>
+                <li>Исправлено При переносе заметки в чаты MAX и Telegram сохраняем форматирование текста, включая зачёркивание и подписи к вложениям.</li>
+                <li>Исправлено Исправили учёт успешных обновлений при быстром перезапуске приложения.</li>
+                <li>Исправлено При установке этой тестовой сборки по прямой ссылке Centrio не откатится на предыдущую версию во время проверки обновлений.</li>
+            </ul>
+        </div>
         <div class="changelog-entry" data-date="2026-12-22" data-hl="sparkles|Выберите свой интерфейс|Новый Centrio 4.0 или знакомый классический вид;note|Чаты и дела рядом|Переписки, документы и задачи в одном окне;messages|Одноклассники|Найдите ОК в каталоге и откройте отдельной вкладкой">
             <div class="changelog-version">v4.0.0</div>
             <ul class="changelog-list">
@@ -4510,6 +4531,15 @@
 
             <label class="chatwidget-label" data-i18n="todos.notes"></label>
             <textarea id="taskDetailNotes" class="chatwidget-input task-detail-notes" maxlength="2000" data-i18n-placeholder="todos.notesPh"></textarea>
+
+            <div class="task-note-links">
+                <div id="taskLinkedNotes"></div>
+                <button type="button" class="task-link-note" id="taskLinkNote" aria-controls="taskNotePicker" aria-expanded="false" data-i18n="todos.linkNote">+ Прикрепить заметку</button>
+                <div id="taskNotePicker" hidden>
+                    <input type="search" class="chatwidget-input" id="taskNoteSearch" maxlength="200" data-i18n-placeholder="notes.searchPlaceholder" aria-label="Поиск по заметкам">
+                    <div id="taskNoteResults" aria-live="polite"></div>
+                </div>
+            </div>
 
             <label class="chatwidget-label" data-i18n="todos.subtasks"></label>
             <div id="taskDetailSubtasks" class="task-detail-subtasks"></div>

@@ -160,7 +160,10 @@ function __waRemember(chat, last, target) {
 function __waTarget(chat, last) {
     if (last === undefined) last = chat.msgs && chat.msgs.last && chat.msgs.last();
     var id = last && last.id || {}, received = chat.lastReceivedKey || {};
-    return JSON.stringify([id._serialized || id.id || '', received._serialized || received.id || '', chat.t, chat.unreadCount]);
+    // Chat metadata (including the timestamp) can change without a new message.
+    // Keep the received key as a second guard when the history trails the list.
+    var lastId = id._serialized || id.id || '';
+    return JSON.stringify([lastId, received._serialized || received.id || '', lastId ? 0 : chat.t, chat.unreadCount]);
 }
 function __waUnread(chat, last) {
     if (last === undefined) last = chat.msgs && chat.msgs.last && chat.msgs.last();
@@ -239,9 +242,51 @@ function __waMsg(C, id) {
     }
     return null;
 }
-// The file of a message from WhatsApp's own store (3.8.3, owner 2026-11-13: pictures opened as little previews, voice
-// messages sent to the web page). A file WhatsApp no longer has on its server (NEED_POKE) is asked from the phone
-// first — what WhatsApp itself does on a click — then downloaded; resolves to a Blob, or null.
+// Store just the resized preview, never a permanent object URL for the full file.
+function __waPreview(m, id, kind) {
+    var md = m.mediaData, key = 'wa' + id, hit = __ciImg[key];
+    if (!md || m.isViewOnce || m.isViewOnceV2) return '';
+    var file = md.renderableUrl || md.staticUrl;
+    if (hit && hit.data) {
+        // The small static image may already be cached when the user opens the original.
+        if (!hit.busy && kind === 'photo' && !hit.src.startsWith('local:')) {
+            var held = md.mediaBlob;
+            if (held && typeof Blob !== 'undefined') {
+                var blob = held instanceof Blob ? held : held._blob;
+                if (blob instanceof Blob && blob.size) __ciFetchPicture(key, 'local:held', blob);
+            }
+            if (__ciImg[key] === hit && md.renderableUrl && hit.src === md.staticUrl && file !== hit.src && /^(blob:|https:)/.test(file)) {
+                __ciFetchPicture(key, file);
+            }
+            if (__ciImg[key] !== hit) __ciImg[key].data = hit.data;
+        }
+        return hit.data;
+    }
+    if (hit && hit.busy) return '';
+    if (file && /^(blob:|https:)/.test(file) && (!hit || hit.src !== file || hit.tries < 3)) {
+        __ciFetchPicture(key, file);
+        return '';
+    }
+    if (kind === 'video' || (window.__ciWaFullBusy || 0) >= 3) return '';
+    var pending = window.__ciWaPreviews || (window.__ciWaPreviews = new WeakMap());
+    var old = pending.get(m);
+    if (old && (old.busy || (old.retry > Date.now() && old.blob === !!md.mediaBlob))) return '';
+    var job = { busy: true, blob: !!md.mediaBlob, tries: (old ? old.tries : 0) + 1 };
+    pending.set(m, job);
+    window.__ciWaFullBusy = (window.__ciWaFullBusy || 0) + 1;
+    var timer;
+    var timeout = new Promise(function (resolve) { timer = setTimeout(function () { resolve(null); }, 20000); });
+    Promise.race([Promise.resolve().then(function () { return __waFile(m, 15000); }), timeout]).then(function (blob) {
+        if (blob && blob.size) __ciFetchPicture(key, 'local:' + job.tries, blob);
+    }).catch(function () {}).finally(function () {
+        clearTimeout(timer);
+        window.__ciWaFullBusy--;
+        job.busy = false;
+        job.retry = Date.now() + Math.min(120000, 2500 * Math.pow(2, job.tries));
+    });
+    return '';
+}
+// Ask the phone for expired files (NEED_POKE) before downloading. Resolves to a Blob or null.
 function __waFile(m, waitMs) {
     if (!m || !m.mediaData) return Promise.resolve(null);
     var md = m.mediaData;
@@ -380,7 +425,19 @@ function whatsappList({ AVATAR_HELPER }) {
             var requested = new Map();
             ${JSON.stringify(peers)}.forEach(function (peer) {
                 var match;
-                try { match = C.Chat.get(peer); } catch (e) { return; }
+                try { match = C.Chat.get(peer); } catch (e) {}
+                if (!match && /@(lid|c[.]us)$/.test(peer)) {
+                    // An expired chat has no timestamp and Chat.get may only index its LID.
+                    // Only accept one explicit, opposite-address contact mapping.
+                    var candidates = C.Chat.getModelsArray().filter(function (c) {
+                        var id = c.id && c.id._serialized, contact = c.contact;
+                        if (!id || !contact) return false;
+                        var alt = /@lid$/.test(id) ? contact.phoneNumber : /@c[.]us$/.test(id) ? contact.lid : null;
+                        var addr = typeof alt === 'string' ? alt : alt && alt._serialized;
+                        return !!addr && addr.replace(/@s[.]whatsapp[.]net$/, '@c.us') === peer;
+                    });
+                    if (candidates.length === 1) match = candidates[0];
+                }
                 if (!match || !match.id || !match.id._serialized) return;
                 requested.set(match.id._serialized, peer);
                 if (!chats.some(function (c) { return c.id && c.id._serialized === match.id._serialized; })) chats.push(match);
@@ -560,19 +617,7 @@ function whatsappChat({ AVATAR_HELPER, IMAGE_HELPER }) {
                 // store, or else the little preview it keeps — an old photo it no longer has shows just that (3.8.3)
                 var stored = '';
                 if (!pic && m && (kind === 'photo' || kind === 'video' || kind === 'sticker')) {
-                    var file = m.mediaData && (m.mediaData.renderableUrl || m.mediaData.staticUrl);
-                    if (file && /^(blob:|https:)/.test(file)) { __ciFetchPicture('wa' + id, file); stored = __ciImg['wa' + id] && __ciImg['wa' + id].data || ''; }
-                    // no address: the real photo is taken once, in the background, from WhatsApp's store or its server — older photos
-                    // stayed blurred little previews (Oleg, 2026-11-13); the next read shows it
-                    if (!stored && kind === 'photo') {
-                        var full = window.__ciWaFull || (window.__ciWaFull = {});
-                        if (full[id] && full[id] !== 1) { __ciFetchPicture('wa' + id, full[id]); stored = __ciImg['wa' + id] && __ciImg['wa' + id].data || ''; }
-                        else if (!full[id] && (window.__ciWaFullBusy || 0) < 3) {
-                            full[id] = 1;
-                            window.__ciWaFullBusy = (window.__ciWaFullBusy || 0) + 1;
-                            __waFile(m, 15000).then(function (k) { return function (blob) { window.__ciWaFullBusy--; if (blob && blob.size) window.__ciWaFull[k] = URL.createObjectURL(blob); }; }(id));
-                        }
-                    }
+                    stored = __waPreview(m, id, kind);
                     if (!stored && blurred) pic = blurred;
                     else if (!stored && kind !== 'sticker' && /^\\/9j\\//.test(String(m.body || ''))) stored = 'data:image/jpeg;base64,' + m.body;
                 }

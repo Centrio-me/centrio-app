@@ -21,4 +21,13 @@ function updateChannelFor({ betaTester, version, current }) {
     return null
 }
 
-module.exports = { updateChannelFor }
+// A build shared directly can be newer than both feeds. The channel setter
+// implicitly enables downgrades, even before the user signs in.
+function applyChannel(updater, channel, mode) {
+    if (!updater || !channel || updater.channel === channel) return false
+    updater.channel = channel
+    if (mode === 'upgrade-only') updater.allowDowngrade = false
+    return true
+}
+
+module.exports = { updateChannelFor, applyChannel }
