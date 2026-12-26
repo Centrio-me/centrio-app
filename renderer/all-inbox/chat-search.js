@@ -35,7 +35,7 @@ function button(cls, icon, title) {
 }
 
 /** @param {{ root: HTMLElement, list: HTMLElement, anchor: HTMLElement }} deps */
-function createChatSearch({ root, list, anchor }) {
+function createChatSearch({ root, list, anchor, onOlder }) {
     const bar = document.createElement('div')
     bar.className = 'aic-find'
     bar.hidden = true
@@ -49,7 +49,39 @@ function createChatSearch({ root, list, anchor }) {
     const up = button('aic-find-btn', ICON_UP, 'Раньше')
     const down = button('aic-find-btn', ICON_DOWN, 'Позже')
     const close = button('aic-find-btn', ICON_CLOSE, 'Закрыть поиск')
-    bar.append(input, count, up, down, close)
+    const deeper = button('aic-find-btn aic-find-deeper', 'Искать раньше', 'Загрузить предыдущие сообщения и продолжить поиск')
+    deeper.hidden = true
+    bar.append(input, count, deeper, up, down, close)
+    let generation = 0
+    let scanning = false
+    function stopScan() {
+        generation++
+        scanning = false
+        deeper.textContent = 'Искать раньше'
+    }
+    deeper.addEventListener('click', async () => {
+        if (scanning) { stopScan(); return }
+        const token = ++generation
+        const initial = ranges.length
+        const first = list.firstElementChild
+        scanning = true
+        deeper.textContent = 'Стоп'
+        // Wait for the adapter's history poll. Stop at a new match or after
+        // eight pages, never continue after a query or conversation change.
+        for (let page = 0; page < 8 && token === generation; page++) {
+            let more
+            try { more = await onOlder() } catch { break }
+            if (generation !== token || more === false) break
+            await new Promise(resolve => setTimeout(resolve, 1700))
+            if (ranges.length > initial) break
+        }
+        if (token !== generation) return
+        stopScan()
+        if (ranges.length > initial) {
+            at = ranges.length - initial - 1
+            paint(true)
+        } else deeper.textContent = first === list.firstElementChild ? 'Повторить' : 'Ещё раньше'
+    })
     anchor.after(bar)
 
     const supported = typeof CSS !== 'undefined' && CSS.highlights && typeof Highlight === 'function'
@@ -83,7 +115,7 @@ function createChatSearch({ root, list, anchor }) {
 
     function paint(scroll) {
         clearMarks()
-        count.textContent = input.value.trim().length < MIN_QUERY ? '' : ranges.length ? `${ranges.length - at} из ${ranges.length}` : 'Нет совпадений'
+        count.textContent = input.value.trim().length < MIN_QUERY ? '' : ranges.length ? `${ranges.length - at} из ${ranges.length}` : '0'
         bar.classList.toggle('is-empty', input.value.trim().length >= MIN_QUERY && !ranges.length)
         up.disabled = at <= 0
         down.disabled = at < 0 || at >= ranges.length - 1
@@ -95,6 +127,8 @@ function createChatSearch({ root, list, anchor }) {
 
     // the newest match first; a new search starts there
     function run() {
+        stopScan()
+        deeper.hidden = !onOlder || input.value.trim().length < MIN_QUERY
         ranges = collect()
         at = ranges.length - 1
         paint(true)
@@ -115,6 +149,8 @@ function createChatSearch({ root, list, anchor }) {
     }
 
     function hide() {
+        stopScan()
+        deeper.hidden = true
         bar.hidden = true
         root.classList.remove('is-finding')
         ranges = []

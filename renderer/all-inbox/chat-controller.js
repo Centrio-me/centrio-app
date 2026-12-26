@@ -540,6 +540,7 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         if (missingImages(data.messages, cur.images)) cur.script = withImageMemo(cur.adapter.data.HISTORY(cur.chat.key, cur.thread, cur.anchor), newSession())
         cur.history = keepMediaSizes(cur.history || [], resolveImages(data.messages, cur.images))
         cur.atStart = data.atStart === true
+        view.setAnchored?.(!!cur.anchor)
         cur.canWrite = data.canWrite !== false
         lastRows = buildTimeline(cur.history, Date.now())
         // A quick reopen may still have the list's previous badge. Consult the current
@@ -1127,10 +1128,13 @@ function createChatController({ state, webviewOf, host, ipcRenderer, onSubtitle 
         if (!w || !current || Date.now() - lastOlder < OLDER_THROTTLE_MS) return
         lastOlder = Date.now()
         if (isData(current)) {
-            if (current.atStart) return
+            if (current.atStart) return false
             const cur = current
-            runInTab(w, cur.adapter.data.OLDER(cur.chat.key, cur.thread), DATA_READ_TIMEOUT_MS).then((more) => { if (more && owns(w, cur)) poll(true) }).catch(() => {})
-            return
+            return runInTab(w, cur.adapter.data.OLDER(cur.chat.key, cur.thread), DATA_READ_TIMEOUT_MS).then((more) => {
+                if (!owns(w, cur)) return false
+                if (more) poll(true)
+                return more
+            }).catch(() => false)
         }
         // the tab was scrolled up for the person: only then it is brought back to its newest (toNewest)
         current.wentUp = true

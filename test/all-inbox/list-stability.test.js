@@ -72,3 +72,13 @@ test('no hold gives the fresh list untouched', () => {
     assert.equal(holdOrder(fresh, null), fresh)
     assert.equal(holdOrder(fresh, []), fresh)
 })
+
+test('a partial single chat updates its row without losing the other dialogs', () => {
+    const prev = many(8)
+    const only = [{ id: 'c1', title: 'Updated' }]
+    const result = acceptChats(prev, only, 5)
+    assert.equal(result.chats.length, 8)
+    assert.equal(result.chats[1], only[0])
+    assert.equal(acceptChats(prev, only, 12).chats, only)
+    assert.equal(acceptChats(prev, [{ id: 'unrelated' }]).chats.length, 1)
+})

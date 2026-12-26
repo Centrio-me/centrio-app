@@ -2002,6 +2002,18 @@ body.platform-darwin .titlebar-left  { padding-left: 78px; } /* отступ п�
     gap: 8px;
 }
 
+.screenshot-option {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    min-height: 36px;
+    font-size: 13px;
+    color: var(--text-primary);
+    cursor: pointer;
+}
+.screenshot-option .toggle { flex-shrink: 0; }
+.screenshot-option input:focus-visible + .toggle-slider { outline: 2px solid currentColor; outline-offset: 3px; }
 .ext-card {
     display: flex;
     align-items: center;

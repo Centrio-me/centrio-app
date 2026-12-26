@@ -27,12 +27,11 @@ function forceForegroundWindows(win) {
         const handle = win.getNativeWindowHandle()
         const hwnd = handle.length >= 8 ? handle.readBigUInt64LE(0).toString() : String(handle.readUInt32LE(0))
         const script = [
-            "$sig = '[DllImport(\"user32.dll\")] public static extern bool SetForegroundWindow(IntPtr h); [DllImport(\"user32.dll\")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra); [DllImport(\"user32.dll\")] public static extern bool ShowWindow(IntPtr h, int cmd);'",
+            "$sig = '[DllImport(\"user32.dll\")] public static extern bool SetForegroundWindow(IntPtr h); [DllImport(\"user32.dll\")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);'",
             'Add-Type -MemberDefinition $sig -Name W -Namespace Centrio',
             '$h = [IntPtr]' + hwnd,
             '[Centrio.W]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)',
             '[Centrio.W]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)',
-            '[Centrio.W]::ShowWindow($h, 9) | Out-Null',
             '[Centrio.W]::SetForegroundWindow($h) | Out-Null'
         ].join('; ')
         require('child_process').execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', script], { windowsHide: true, timeout: 8000 }, () => {})
@@ -45,7 +44,6 @@ function raiseWindow(win) {
     if (!isWindowAlive(win)) return false
     if (win.isMinimized()) win.restore()
     if (!win.isVisible()) win.show()
-    win.show()
     if (process.platform === 'win32') {
         win.setAlwaysOnTop(true)
         win.moveTop()

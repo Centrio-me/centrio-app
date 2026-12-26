@@ -65,3 +65,27 @@ test('unavailable storage falls back to the theme and reports a failed save', t 
     assert.equal(saveBackground('max', 'telegram'), false)
     assert.equal(saveBackground(null, 'telegram'), false)
 })
+
+test('custom photos inherit by service and can be removed without touching the common photo', t => {
+    setup(t)
+    const { applyBackground } = require('../../renderer/all-inbox/chat-backgrounds')
+    const photo = 'data:image/webp;base64,QUJD'
+    const node = { dataset: {}, style: {} }
+    assert.equal(saveBackground(photo), true)
+    assert.equal(readBackground('max'), photo)
+    assert.equal(saveBackground(photo + 'QUJD', 'max'), true)
+    applyBackground(node, 'max')
+    assert.equal(node.dataset.bg, 'custom')
+    assert.equal(saveBackground(null, 'max'), true)
+    assert.equal(readBackground('max'), photo)
+    assert.equal(saveBackground('theme'), true)
+    applyBackground(node, 'max')
+    assert.equal(node.style.backgroundImage, '')
+    assert.equal(saveBackground('data:image/svg+xml,test'), false)
+    assert.equal(saveBackground(photo + 'A'.repeat(340000)), false)
+})
+test('unsupported and oversized photos are rejected before decoding', async () => {
+    const { encodePhoto } = require('../../renderer/all-inbox/chat-backgrounds')
+    await assert.rejects(encodePhoto({ type: 'image/svg+xml', size: 10 }), /15/)
+    await assert.rejects(encodePhoto({ type: 'image/png', size: 16000000 }), /15/)
+})

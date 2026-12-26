@@ -489,3 +489,11 @@ test('MAX edits long text with a generated link preview, preserving files by rej
     assert.equal(await f.run(mx.EDIT('7', 'Без файла')), false)
     assert.deepEqual(f.asked.filter(a => a.opcode === 67).map(a => a.payload.text), ['Теперь ' + text])
 })
+
+test('MAX requests posts after a quoted message and keeps channel history unread', async () => {
+    const f = fakeMax({ history: [msg(7), msg(8)] })
+    const data = await f.run(mx.data.HISTORY('Олег Т', 0, 1700000000000))
+    assert.ok(f.asked.find(a => a.opcode === 49).payload.forward > 0)
+    assert.equal(data.atEnd, false)
+    assert.equal(data.readTarget, null)
+})

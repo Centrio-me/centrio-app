@@ -13,7 +13,7 @@ const { firstUnreadId, remainingBelow } = require('./first-unread')
 const { notifiedRow, quoteRow } = require('./notice')
 const { createComposer } = require('./composer')
 const { contactPhoto } = require('./contact-photo')
-const { readBackground, createBackgroundMenu, CHANGED, BG_KEY } = require('./chat-backgrounds')
+const { applyBackground, createBackgroundMenu, CHANGED, BG_KEY } = require('./chat-backgrounds')
 const { tGet } = require('../i18n')
 const { createLightbox, galleryOf } = require('./lightbox')
 const { pictureFileMime } = require('./picture-file')
@@ -109,7 +109,7 @@ function stuckCard(chat, service, { onReload, onOpenInTab }) {
 function createChatView({ onBack = () => false, onReloadTab = null, onNewest = () => {}, onReachEnd = () => {}, onDismissPending = () => {}, host, onSend, onOpenInTab, onClose, onOlder, onLink, onPicture, onPickFiles, onDescribeFiles, onPasteImage, canReply = () => false, onEdit = null, canEdit = () => false, onReact = null, reactionsFor = () => [], onDelete = null, canDelete = () => false, onMedia = () => Promise.resolve(null), canPlay = () => false, onFile = null, canFile = () => false, onInfo = null, canInfo = () => false, onVote = null, canVote = () => false, onTopic = null, onTopicEdit = null, canTopicEdit = () => false, onTranscribe = null, canTranscribe = () => false }) {
     const root = el('section', 'aic')
     root.hidden = true
-    root.dataset.bg = readBackground()
+    applyBackground(root)
     root.innerHTML = `
         <header class="aic-head">
             <button type="button" class="aic-btn aic-icon aic-back" hidden aria-label="Назад" title="Назад (Esc)">
@@ -249,7 +249,7 @@ function createChatView({ onBack = () => false, onReloadTab = null, onNewest = (
         lightbox.openVideo(dataToBlobUrl(got.data, got.mime), [m.out ? 'Вы' : (m.author || q('.aic-title').textContent), m.time].filter(Boolean).join(' · '), !!m.round)
     }
     const floatingDay = createFloatingDay({ root, scroll, list })
-    const search = createChatSearch({ root, list, anchor: q('.aic-head') })
+    const search = createChatSearch({ root, list, anchor: q('.aic-head'), onOlder })
     q('.aic-search-btn').addEventListener('click', () => (search.isOpen() ? search.hide() : search.open()))
     root.addEventListener('keydown', (e) => {
         if ((e.ctrlKey || e.metaKey) && e.code === 'KeyF') { e.preventDefault(); e.stopPropagation(); search.open() }
@@ -263,7 +263,7 @@ function createChatView({ onBack = () => false, onReloadTab = null, onNewest = (
     const bgMenu = createBackgroundMenu(bgText, () => toggleBackgrounds(false))
     function syncBackground() {
         const service = openingFor.service
-        root.dataset.bg = readBackground(service)
+        applyBackground(root, service)
         bgMenu.render(service)
         bgButton.title = bgText('bgTitle')
         bgButton.setAttribute('aria-label', bgButton.title)
@@ -369,10 +369,11 @@ function createChatView({ onBack = () => false, onReloadTab = null, onNewest = (
     // the round «down» button of Telegram: shows while reading above, counts what arrived meanwhile
     const down = q('.aic-down')
     const downN = q('.aic-down-n')
+    let anchored = false
     let incoming = []
     let unseen = 0
     function refreshDown(bottom = atBottom()) {
-        const away = !stick && !bottom
+        const away = anchored || (!stick && !bottom)
         if (down.hidden !== !away) down.hidden = !away
         if (!away) unseen = 0
         else if (unseen && scroll.clientHeight && !search.isOpen() && document.visibilityState === 'visible') {
@@ -886,6 +887,7 @@ function createChatView({ onBack = () => false, onReloadTab = null, onNewest = (
             round.stop()
             videoToken++
             floatingDay.reset()
+            anchored = false
             search.reset()
             cancelQuote()
             lastRows = []
@@ -905,7 +907,10 @@ function createChatView({ onBack = () => false, onReloadTab = null, onNewest = (
             q('.aic-title').textContent = chat.title
             q('.aic-sub').textContent = chat.messengerName
             const ava = q('.aic-ava')
-            ava.replaceChildren()
+            const photo = ava.querySelector('img.contact-photo')
+            if (!switching && chatId === chat.id && !chat.icon && photo && photo.getAttribute('src') === chat.avatar) {
+                ava.querySelector('.ai-service')?.remove()
+            } else ava.replaceChildren()
             ava.className = `aic-ava${chat.icon ? ` is-icon is-${chat.icon}` : ''}`
             if (chat.icon === 'saved') ava.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4.2L5 21V4a1 1 0 0 1 1-1z"/></svg>'
             else contactPhoto(ava, chat.avatar, initials(chat.title))
@@ -1030,6 +1035,11 @@ function createChatView({ onBack = () => false, onReloadTab = null, onNewest = (
             refreshDown()
         },
         // the tab shows another chat: nothing of it is drawn and nothing can be sent until the right one is open
+        setAnchored(value) {
+            if (anchored === value) return
+            anchored = value
+            refreshDown()
+        },
         setMismatch(on, openTitle) {
             const warn = q('.aic-warn')
             // another chat in the tab: said plainly; the chat still opening: the turning mark, no words

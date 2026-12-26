@@ -3296,28 +3296,61 @@ function applyTabZoom(level) {
     const { openExtensionsSection } = extensionsUiApi
 
     let capturing = false
-    async function takeScreenshot() {
+    function screenshotSource() {
+        const primary = !state.splitMode || (state.splitLayout === '2col' ? state.splitFocus !== 'right' : !state.splitZoneFocus)
+        const chat = primary ? document.querySelector('.aic:not([hidden])') : null
+        if (chat?.checkVisibility({ visibilityProperty: true })) return chat
+        const guest = getActiveWebview()
+        if (guest?.checkVisibility({ visibilityProperty: true })) return guest
+        return null
+    }
+
+    async function takeScreenshot(mode, whole, fromSettings) {
         if (capturing) return
         capturing = true
         let status = 'failed'
         try {
+            if (mode === 'menu') {
+                const labels = Object.fromEntries(['messenger', 'window', 'copy', 'save', 'both']
+                    .map(key => [key, tGet('extensions.screenshot.' + key)]))
+                const choice = await invokeIpc('screenshot:menu', labels)
+                if (!choice) { status = 'cancelled'; return }
+                mode = choice.mode
+                whole = choice.kind === 'window'
+            }
+            if (fromSettings) document.getElementById('closeSettingsBtn')?.click()
+            const source = whole ? null : screenshotSource()
+            const sourceId = source?.getWebContentsId?.()
             document.body.classList.add('taking-screenshot')
             document.dispatchEvent(new CustomEvent('close-all-popups'))
             // capturePage reads the last submitted frame. On Windows the GPU
             // can still show the old popover after two animation frames.
             await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 120))))
             if (document.hidden || document.querySelector('#lockScreen')?.getClientRects().length) return
-            const result = await invokeIpc('screenshot:capture')
+            let target = { kind: 'window' }
+            if (!whole) {
+                status = 'noTarget'
+                if (!source || screenshotSource() !== source) return
+                const { left, top, right, bottom, width, height } = source.getBoundingClientRect()
+                if (!width || !height || !source.contains(document.elementFromPoint(left + width / 2, top + height / 2))) return
+                if (source.matches('webview')) {
+                    if (!sourceId || sourceId !== source.getWebContentsId()) return
+                    target = { kind: 'guest', id: sourceId }
+                } else {
+                    target = { kind: 'chat', left, top, right, bottom }
+                }
+            }
+            const result = await invokeIpc('screenshot:capture', mode, target)
             status = result?.status || 'failed'
         } catch {
             status = 'failed'
         } finally {
             capturing = false
             document.body.classList.remove('taking-screenshot')
-            showTeamNotice(tGet('extensions.screenshot.' + status), 'screenshot')
+            if (status !== 'cancelled') showTeamNotice(tGet('extensions.screenshot.' + status), 'screenshot')
         }
     }
-    document.getElementById('screenshotBtn')?.addEventListener('click', takeScreenshot)
+    extensionsUiApi.bindCamera(document.getElementById('screenshotBtn'))
 
     // Initial screenshot button state
     const initialExtState = store.get('extensionsState', {})
@@ -4562,7 +4595,10 @@ function applyTabZoom(level) {
     // "Войти автоматически": login saved by the team owner, typed in by the main process (never shown to the employee)
     createVaultLoginBar({ state, tGet, autoLogin: (id) => orgTeamApi.vaultAutoLogin(id) })
     orgTeamApi.start()
+    ipcRenderer.on('system-resume', orgTeamApi.refreshPresence)
+    window.addEventListener('online', orgTeamApi.refreshPresence)
     orgTeamTickRef = () => {
+        orgTeamApi.refreshPresence()
         orgTeamApi.tick()
         teamTasksUi.refresh()
     }

@@ -33,11 +33,39 @@ const ids = new Set(BACKGROUNDS.map(bg => bg.id))
 const key = service => service ? BG_KEY + ':' + service : BG_KEY
 const pickBackground = saved => ids.has(saved) ? saved : DEFAULT_BG
 
+const isPhoto = value => typeof value === 'string' && value.length <= 340000 &&
+    /^data:image\/webp;base64,[A-Za-z0-9+/]+={0,2}$/.test(value)
+
+async function encodePhoto(file) {
+    if (!file || !['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 15 * 1024 * 1024)
+        throw Error('Выберите JPG, PNG или WebP до 15 МБ')
+    const photo = await createImageBitmap(file)
+    try {
+        const canvas = document.createElement('canvas')
+        for (const limit of [1920, 1440, 1080, 800, 600]) {
+            const scale = Math.min(1, limit / Math.max(photo.width, photo.height))
+            canvas.width = Math.max(1, Math.round(photo.width * scale))
+            canvas.height = Math.max(1, Math.round(photo.height * scale))
+            canvas.getContext('2d').drawImage(photo, 0, 0, canvas.width, canvas.height)
+            const data = canvas.toDataURL('image/webp', 0.83)
+            if (isPhoto(data)) return data
+        }
+        throw Error('Слишком большое изображение')
+    } finally { photo.close() }
+}
+
+function applyBackground(node, service) {
+    const saved = readBackground(service)
+    const photo = isPhoto(saved)
+    node.dataset.bg = photo ? 'custom' : saved
+    node.style.backgroundImage = photo ? 'url("' + saved + '")' : ''
+}
+
 function choice(service) {
     if (service && !SERVICES.has(service)) return null
     try {
         const saved = localStorage.getItem(key(service))
-        return ids.has(saved) ? saved : null
+        return ids.has(saved) || isPhoto(saved) ? saved : null
     } catch { return null }
 }
 
@@ -47,7 +75,7 @@ function readBackground(service) {
 
 function saveBackground(id, service = '') {
     if (service && !SERVICES.has(service)) return false
-    if (!ids.has(id) && !(service && id === null)) return false
+    if (!ids.has(id) && !isPhoto(id) && !(service && id === null)) return false
     try {
         if (id === null) localStorage.removeItem(key(service))
         else localStorage.setItem(key(service), id)
@@ -71,6 +99,29 @@ function createPicker(t, onChoose) {
     const error = element('span', 'aib-error')
     error.setAttribute('role', 'status')
     let service = ''
+    const tools = element('div', 'aib-custom')
+    const upload = element('button', 'aib-inherit', 'Загрузить свой фон')
+    const remove = element('button', 'aib-inherit', 'Удалить')
+    const file = element('input', '')
+    file.type = 'file'
+    file.hidden = true
+    file.accept = 'image/jpeg,image/png,image/webp'
+    tools.append(upload, remove, file)
+    let ticket = 0
+    upload.addEventListener('click', () => { file.value = ''; file.click() })
+    file.addEventListener('change', async () => {
+        const selected = file.files[0]
+        if (!selected) return
+        const current = ++ticket
+        upload.disabled = true
+        try {
+            const data = await encodePhoto(selected)
+            if (ticket === current) select(data)
+        } catch {
+            if (ticket === current) error.textContent = 'Не удалось открыть изображение. Выберите JPG, PNG или WebP до 15 МБ.'
+        } finally { upload.disabled = false }
+    })
+    remove.addEventListener('click', () => select(service ? null : DEFAULT_BG))
     const options = BACKGROUNDS.map(({ id, name }) => {
         const b = element('button', 'aib-swatch')
         b.dataset.bg = id
@@ -83,6 +134,7 @@ function createPicker(t, onChoose) {
     })
     reset.addEventListener('click', () => select(null))
     function select(id) {
+        ticket++
         if (!saveBackground(id, service)) {
             error.textContent = t('bgError', 'Не удалось сохранить фон')
             return
@@ -91,8 +143,12 @@ function createPicker(t, onChoose) {
         onChoose()
     }
     function render(scope) {
+        if (scope !== service) ticket++
         service = SERVICES.has(scope) ? scope : ''
         const active = readBackground(service)
+        remove.hidden = !isPhoto(choice(service))
+        upload.textContent = remove.hidden ? 'Загрузить свой фон' : 'Заменить фон'
+        tools.style.backgroundImage = isPhoto(active) ? 'url("' + active + '")' : ''
         const inherited = service && !choice(service)
         reset.hidden = !service
         reset.setAttribute('aria-pressed', String(Boolean(inherited)))
@@ -104,7 +160,7 @@ function createPicker(t, onChoose) {
         }
         error.textContent = ''
     }
-    return { grid, reset, render, error }
+    return { grid, reset, render, error, tools }
 }
 
 function createBackgroundSettings(t) {
@@ -139,7 +195,7 @@ function createBackgroundSettings(t) {
         tabs.append(b)
     }
     header.append(title, picker.reset, tabs)
-    panel.append(header, picker.grid, picker.error)
+    panel.append(header, picker.tools, picker.grid, picker.error)
     refresh()
     return panel
 }
@@ -152,7 +208,7 @@ function createBackgroundMenu(t, onChoose) {
     const title = element('div', 'aib-title')
     const picker = createPicker(t, onChoose)
     header.append(title, picker.reset)
-    el.append(header, picker.grid, picker.error)
+    el.append(header, picker.tools, picker.grid, picker.error)
     return {
         el,
         render(service) {
@@ -166,6 +222,6 @@ function createBackgroundMenu(t, onChoose) {
 }
 
 module.exports = {
-    CHANGED, BG_KEY, BACKGROUNDS, DEFAULT_BG, pickBackground, readBackground, saveBackground,
+    applyBackground, encodePhoto, CHANGED, BG_KEY, BACKGROUNDS, DEFAULT_BG, pickBackground, readBackground, saveBackground,
     createBackgroundMenu, createBackgroundSettings
 }

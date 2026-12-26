@@ -226,7 +226,7 @@ function detectLoginStateInPage() {
     function visible(el) {
         try {
             var s = window.getComputedStyle(el)
-            if (s.display === 'none' || s.visibility === 'hidden') return false
+            if (s.display === 'none' || s.visibility === 'hidden' || s.opacity === '0') return false
             return !!(el.getClientRects && el.getClientRects().length)
         } catch (e) { return false }
     }
@@ -245,8 +245,11 @@ function detectLoginStateInPage() {
     var route = path + ' ' + (location.hash || '').toLowerCase()
 
     if (host.indexOf('telegram') !== -1) {
-        if (has('#auth-pages, .auth-form, .page-sign, canvas.qr-canvas, .qr-description') || hasVisible('input[type="tel"]')) return 'out'
-        if (has('.chatlist, .chatlist-container, #folders-container, .sidebar-left, #column-left')) return 'in'
+        // Telegram keeps its login DOM mounted after sign-in. A hidden QR
+        // form or an unrelated phone field in contacts is not a logout.
+        if (hasVisible('.page-signQR, .page-sign, .page-authCode, .page-password, .page-signUp, .page-signImport, .auth-form, canvas.qr-canvas, .qr-description, #auth-pages input[type="tel"]')) return 'out'
+        if (has('.chatlist, .chatlist-container, #folders-container, .sidebar-left, #column-left, #LeftColumn .chat-list')) return 'in'
+        if (hasVisible('#auth-pages, input[type="tel"]')) return 'out'
         return 'unknown'
     }
     if (host.indexOf('whatsapp') !== -1) {

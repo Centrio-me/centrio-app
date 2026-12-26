@@ -6,8 +6,16 @@
 
 /* eslint-disable no-var */
 function telegramSignedOut(doc) {
-    if (doc.querySelector('.chatlist')) return false;
-    if (doc.querySelector('.page-signQR, .page-sign, .page-authCode, .page-password, .page-signUp, .page-signImport')) return true;
+    var selector = '.page-signQR, .page-sign, .page-authCode, .page-password, .page-signUp, .page-signImport, .auth-form, canvas.qr-canvas, .qr-description';
+    var forms = doc.querySelectorAll ? doc.querySelectorAll(selector) : [doc.querySelector(selector)];
+    for (var i = 0; i < forms.length; i++) {
+        var form = forms[i];
+        if (!form) continue;
+        if (form.getClientRects && !form.getClientRects().length) continue;
+        var style = doc.defaultView && doc.defaultView.getComputedStyle(form);
+        if (!style || (style.visibility !== 'hidden' && style.display !== 'none' && style.opacity !== '0')) return true;
+    }
+    if (doc.querySelector('.chatlist, .chatlist-container, #folders-container, .sidebar-left, #column-left, #LeftColumn .chat-list')) return false;
     var text = String((doc.body && doc.body.innerText) || '').slice(0, 3000);
     return /Log in to Telegram|Sign in to Telegram|Вход в Telegram|Войти в Telegram/i.test(text);
 }

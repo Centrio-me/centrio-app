@@ -876,6 +876,8 @@ html[data-fx] .aic-find { background: rgba(14, 18, 30, .88); -webkit-backdrop-fi
 .aic-find-count { flex: none; padding: 0 6px; font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .aic-find.is-empty .aic-find-count { color: #e5484d; }
 .aic-find-btn { display: grid; place-items: center; width: 30px; height: 30px; border: 0; border-radius: 8px; background: transparent; color: var(--text-secondary); cursor: pointer; }
+.aic-find-deeper { width: auto; padding: 0 7px; font-size: 11px; white-space: nowrap; flex-shrink: 0; }
+.aic-find-deeper[hidden] { display: none; }
 .aic-find-btn:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-primary); }
 .aic-find-btn:disabled { opacity: .35; cursor: default; }
 ::highlight(aic-find) { background-color: rgba(255, 196, 0, .35); color: inherit; }
@@ -1500,3 +1502,9 @@ html[data-theme="light"] #allInboxPanel { border-right: 1px solid rgba(0, 0, 0, 
 .aic-card.kind-file .aic-card-icon.tone-pdf svg, .aic-card.kind-file .aic-card-icon.tone-doc svg, .aic-card.kind-file .aic-card-icon.tone-sheet svg,
 .aic-card.kind-file .aic-card-icon.tone-slides svg, .aic-card.kind-file .aic-card-icon.tone-zip svg { transform: translateY(-4px); }
 .aic-row.is-out .aic-card.kind-file .aic-card-icon[class*="tone-"] { color: #fff; }
+
+.aic[data-bg="custom"] { background-position: center; background-size: cover; background-repeat: no-repeat; }
+.aib-custom { display:flex; align-items:center; gap:8px; padding:6px 0; background: left center / 32px 32px no-repeat; }
+.aib-custom[style*="url"] { padding-left:40px; }
+.aib-custom .aib-inherit { flex-shrink:0; }
+.aib-custom [hidden] { display:none !important; }

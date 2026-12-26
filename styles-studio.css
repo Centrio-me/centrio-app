@@ -328,6 +328,7 @@ html[data-studio] body:has(.onb-screen[style*="display: flex"]) .titlebar-drag {
 html[data-studio] body:has(.split-active) #titlebarActiveTab {display:none!important}
 html[data-studio] .titlebar-right {margin-left:auto}
 html[data-studio] .split-handle {background:transparent}
+body.notes-window-open:not(.notes-docked) .split-handle,
 html[data-studio] body:has(#studioPopup:not([hidden]),.st-drop:not([hidden])) .split-handle {visibility:hidden!important}
 html[data-studio] #studioPopup {z-index:99999}
 .st-target[hidden],html:not([data-studio]) .st-undo {display:none}

@@ -490,18 +490,21 @@ function createAllInbox({ state, switchTab, wakeTab, tGet, ipcRenderer, canOpen,
         } else if (open) readAll(id)
     })
 
-    function rowFor(chat) {
+    function rowFor(chat, previous) {
         const row = el('button', `ai-row${chat.unread ? ' is-unread' : ''}${chat.id === activeId ? ' is-active' : ''}${chat.muted ? ' is-muted' : ''}`)
         row.type = 'button'
         row.dataset.id = chat.id
 
-        const ava = el('div', `ai-ava${chat.icon ? ` is-icon is-${chat.icon}` : ''}`)
+        const reusable = !chat.icon && previous?.avatar && chat.avatar && previous.row.querySelector('.ai-ava:not(.is-icon)')
+        const ava = reusable || el('div', `ai-ava${chat.icon ? ` is-icon is-${chat.icon}` : ''}`)
         if (chat.icon && CHAT_ICONS[chat.icon]) {
             ava.innerHTML = CHAT_ICONS[chat.icon]
         } else {
             ava.dataset.tone = toneOf(chat.title)
             contactPhoto(ava, chat.avatar, initials(chat.title))
         }
+        // Keep the decoded photo when only preview, unread count or presence changed.
+        if (reusable) ava.querySelectorAll('.ai-service, .ai-online').forEach(node => node.remove())
         if (chat.messengerIcon) {
             const mark = el('img', 'ai-service')
             mark.src = chat.messengerIcon
@@ -794,7 +797,7 @@ function createAllInbox({ state, switchTab, wakeTab, tGet, ipcRenderer, canOpen,
         const next = new Map()
         shown.forEach((chat, i) => {
             const kept = rowCache.get(chat.id)
-            const row = kept && kept.sig === sigs[i] && kept.avatar === chat.avatar ? kept.row : rowFor(chat)
+            const row = kept && kept.sig === sigs[i] && kept.avatar === chat.avatar ? kept.row : rowFor(chat, kept)
             next.set(chat.id, { sig: sigs[i], row, avatar: chat.avatar })
             if (chat.id === activeId && chat.avatar !== kept?.avatar) chats?.updatePhoto(chat)
             if (!sameOrder) nodes.push(row)

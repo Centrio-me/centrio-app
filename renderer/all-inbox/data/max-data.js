@@ -437,7 +437,7 @@ function maxData({ IMAGE_HELPER }) {
             if (h.msgs && !h.stale && Date.now() - h.at < ${FRESH_MS}) return __mxdBuild(chatId, h);
             if (h.busy && Date.now() - h.busyAt < 12000) return h.msgs ? __mxdBuild(chatId, h) : null;
             h.busy = true; h.busyAt = Date.now(); h.stale = false;
-            return __mxAsk(49, { chatId: __mxdI64(chatId), from: anchor ? anchor + 1 : Date.now() + 60000, forward: 0, backward: h.limit, getMessages: true }, 10000).then(function (r) {
+            return __mxAsk(49, { chatId: __mxdI64(chatId), from: anchor ? anchor + 1 : Date.now() + 60000, forward: anchor ? 20 : 0, backward: h.limit, getMessages: true }, 10000).then(function (r) {
                 h.busy = false;
                 if (!r || r.error || !Array.isArray(r.messages)) { h.stale = true; return h.msgs ? __mxdBuild(chatId, h) : null; }
                 // A cached empty result cannot serve as its own confirmation.
@@ -449,7 +449,7 @@ function maxData({ IMAGE_HELPER }) {
                 h.emptySeen = false;
                 h.msgs = r.messages;
                 h.at = Date.now();
-                h.atStart = h.msgs.length < h.limit;
+                h.atStart = (anchor ? h.msgs.filter(function (m) { return m.time <= anchor; }).length : h.msgs.length) < h.limit;
                 return __mxdBuild(chatId, h);
             });`),
         OLDER: (key) => forChat(key, `

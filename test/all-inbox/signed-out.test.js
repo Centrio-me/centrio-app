@@ -43,3 +43,17 @@ test('signed out only after two reads in a row; one good read clears it; no answ
     assert.equal(nextSignedOut(s.streak, null).signedOut, true)
     assert.deepEqual(nextSignedOut(s.streak, false), { streak: 0, signedOut: false })
 })
+
+test('Telegram hidden login markup does not sign out an active account in either detector', () => {
+    const source = require('node:fs').readFileSync(require.resolve('../../main/bootstrap/registerAppEvents'), 'utf8')
+    const body = source.slice(source.indexOf('function detectLoginStateInPage()'), source.indexOf('const LOGIN_STATE_DETECT_SCRIPT'))
+    const detect = Function('window', 'document', 'location', body + ';return detectLoginStateInPage()')
+    const style = { getComputedStyle: () => ({}) }
+    for (const visible of [false, true]) {
+        const form = { getClientRects: () => visible ? [{}] : [] }
+        const doc = page(['.chatlist', '#auth-pages', '.page-signQR'])
+        doc.querySelectorAll = s => s.includes('.page-signQR') ? [form] : []
+        assert.equal(detect(style, doc, { hostname: 'web.telegram.org' }), visible ? 'out' : 'in')
+        assert.equal(telegramSignedOut(doc), visible)
+    }
+})

@@ -12,8 +12,27 @@ function buildBeat(state, idleSec, deviceKeyId) {
         open: true,
         idleSec: Math.max(0, Math.round(idleSec || 0)),
         frontAssignmentId: front ? assignmentIdOf(front.id) : null,
-        unread: Object.fromEntries(team.map((m) => [assignmentIdOf(m.id), state.rawUnreadCounts[m.id] || 0]))
+        unread: Object.fromEntries(team.map((m) => [assignmentIdOf(m.id), state.rawUnreadCounts?.[m.id] || 0]))
     }
 }
 
-module.exports = { buildBeat }
+// Each accepted active beat adds half a minute to the daily report. The
+// timer, wake-up event and a reconnect must share the same 30-second slot.
+function createPresenceSender(send, now = Date.now) {
+    let last = null
+    return async (orgId, userId) => {
+        if (!orgId || !userId) return
+        const at = now()
+        if (last && last.orgId === orgId && last.userId === userId && at >= last.at &&
+            at - last.at < (last.failed ? 5000 : 29500)) return
+        const attempt = { orgId, userId, at, failed: false }
+        last = attempt
+        try {
+            attempt.failed = !(await send(orgId, userId))
+        } catch {
+            attempt.failed = true
+        }
+    }
+}
+
+module.exports = { buildBeat, createPresenceSender }

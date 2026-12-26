@@ -350,6 +350,7 @@ const validInvokeChannels = new Set([
     'telegram-login-wait',
     'open-popup-window',
     'org-assigned-partition-register',
+    'screenshot:menu',
     'screenshot:capture',
     'eyedropper:capture',
     'security:hash-pin',

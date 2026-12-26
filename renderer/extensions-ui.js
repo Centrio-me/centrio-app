@@ -127,6 +127,42 @@ function createExtensionsUiApi({
     </div>`
     const GEAR_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.400 15a1.700 1.700 0 0 0 .3 1.800l.1.100a2 2 0 1 1-2.800 2.800l-.1-.1a1.700 1.700 0 0 0-1.800-.3 1.700 1.700 0 0 0-1 1.500V21a2 2 0 0 1-4 0v-.1a1.700 1.700 0 0 0-1.100-1.500 1.700 1.700 0 0 0-1.800.3l-.1.100a2 2 0 1 1-2.800-2.800l.1-.1a1.700 1.700 0 0 0 .3-1.800 1.700 1.700 0 0 0-1.500-1H3a2 2 0 0 1 0-4h.1a1.700 1.700 0 0 0 1.500-1.100 1.700 1.700 0 0 0-.3-1.800l-.1-.1a2 2 0 1 1 2.800-2.800l.1.100a1.700 1.700 0 0 0 1.800.3H9a1.700 1.700 0 0 0 1-1.500V3a2 2 0 0 1 4 0v.1a1.700 1.700 0 0 0 1 1.500 1.700 1.700 0 0 0 1.800-.3l.1-.1a2 2 0 1 1 2.800 2.800l-.1.100a1.700 1.700 0 0 0-.3 1.800V9a1.700 1.700 0 0 0 1.500 1H21a2 2 0 0 1 0 4h-.1a1.700 1.700 0 0 0-1.500 1z"/></svg>'
 
+    function bindCamera(button, fromSettings = false) {
+        if (!button || !takeScreenshot) return
+        const run = save => {
+            const prefs = getExtensionState()
+            if (button.disabled || prefs.screenshot !== true) return
+            takeScreenshot(save ? 'menu' : prefs.screenshotSaveFirst ? 'both' : 'copy', prefs.screenshotWholeWindow === true, fromSettings)
+        }
+        button.addEventListener('click', () => run(false))
+        button.addEventListener('contextmenu', event => {
+            event.preventDefault()
+            event.stopPropagation()
+            run(true)
+        })
+    }
+
+    function screenshotSettings(box) {
+        function option(pref, key) {
+            const row = document.createElement('label')
+            row.className = 'screenshot-option'
+            const toggle = document.createElement('span')
+            toggle.className = 'toggle'
+            const input = document.createElement('input')
+            input.type = 'checkbox'
+            input.checked = getExtensionState()[pref] === true
+            input.addEventListener('change', () => {
+                store.set('extensionsState', { ...getExtensionState(), [pref]: input.checked })
+            })
+            const slider = document.createElement('span')
+            slider.className = 'toggle-slider'
+            toggle.append(input, slider)
+            row.append(tGet('extensions.screenshot.' + key), toggle)
+            return row
+        }
+        box.replaceChildren(option('screenshotWholeWindow', 'whole'), option('screenshotSaveFirst', 'saveFirst'))
+    }
+
     function buildCard({ def, on, locked, onChange }) {
         const item = document.createElement('div')
         item.className = 'ext-item'
@@ -160,10 +196,7 @@ function createExtensionsUiApi({
             const sync = () => { action.disabled = !input.checked }
             input.addEventListener('change', sync)
             sync()
-            action.addEventListener('click', () => {
-                document.getElementById('closeSettingsBtn')?.click()
-                takeScreenshot()
-            })
+            bindCamera(action, true)
         }
         item.append(card)
         if (typeof def.renderSettings === 'function') {
@@ -200,7 +233,9 @@ function createExtensionsUiApi({
         const cards = []
 
         NATIVE_EXTENSIONS.filter((e) => e.id !== 'workspaces').forEach((ext) => {
-            const def = ext.id === 'adblock' && extTools ? { ...ext, renderSettings: extTools.adblockSettings } : ext
+            let def = ext
+            if (ext.id === 'adblock' && extTools) def = { ...ext, renderSettings: extTools.adblockSettings }
+            if (ext.id === 'screenshot' && userIsPro) def = { ...ext, renderSettings: screenshotSettings }
             cards.push({ target: container, node: buildCard({
                 def, on: state[ext.id] === true && userIsPro, locked: !userIsPro,
                 onChange: (checked, input) => {
@@ -319,6 +354,7 @@ function createExtensionsUiApi({
     }
 
     return {
+        bindCamera,
         renderExtensionsCatalog,
         openExtensionsSection
     }

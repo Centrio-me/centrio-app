@@ -10,7 +10,7 @@
 // highest-value, lowest-risk field to push live) — forcedSettingsJson on
 // the server already accepts arbitrary keys, so extending coverage later is
 // additive, not a schema change.
-const { buildBeat } = require('./team-presence')
+const { buildBeat, createPresenceSender } = require('./team-presence')
 const { runCommand } = require('./team-commands')
 const { createTeamNotes } = require('./team-notes')
 const { showTeamNotice } = require('./team-toast')
@@ -531,13 +531,21 @@ function createOrgTeamApi({
         if (Array.isArray(list)) notesUi.setNotes([...localNotes, ...list])
     }
 
-    async function pushPresence(orgId) {
-        try {
-            const idle = await invokeIpc('team:idle-seconds')
-            const device = readTeamDevice()
-            const beat = buildBeat(state, idle?.idleSec || 0, device && device.orgId === orgId ? device.deviceKeyId : null)
-            await authorizedInvoke('api-org-push-presence', orgId, beat)
-        } catch {}
+    const sendPresence = createPresenceSender(async (orgId, userId) => {
+        const idle = await invokeIpc('team:idle-seconds')
+        if (getOrgId() !== orgId || cloudStore.getUser()?.id !== userId) return false
+        const device = readTeamDevice()
+        const key = device?.orgId === orgId && device.userId === userId ? device.deviceKeyId : null
+        const beat = buildBeat(state, idle?.idleSec || 0, key)
+        const result = await authorizedInvoke('api-org-push-presence', orgId, beat)
+        return result?.success && result.data?.success
+    })
+
+    function refreshPresence() {
+        const orgId = getOrgId()
+        if (!orgId || !pollTimer) return
+        if (liveOrgId !== orgId) { startLive(orgId); refreshNotes(orgId) }
+        return sendPresence(orgId, cloudStore.getUser()?.id)
     }
 
     // Commands for this device: with the account when it is still the one that joined the team,
@@ -567,7 +575,7 @@ function createOrgTeamApi({
                 await runCommand(cmd, {
                     wipe: (ids) => wipeTeamSessions(ids),
                     reload: (id) => { try { document.getElementById(`webview-${id}`)?.reload() } catch {} },
-                    refresh: async () => { await window.__centrioRefreshAccount?.(); await tick() },
+                    refresh: async () => { await window.__centrioRefreshAccount?.(); refreshPresence(); await tick() },
                     askRelogin: (id) => { try { switchToMessenger(id); document.getElementById(`webview-${id}`)?.reload() } catch {} },
                     confirm: async (commandId) => { await call('api-org-device-command-done', commandId) },
                     notice,
@@ -683,13 +691,9 @@ function createOrgTeamApi({
         // (the live signal can be lost; a person the app does not know as a member yet is caught by the
         // account refresh every 3 minutes in renderer.js, which then brings the team and its commands)
         accountTimer = setInterval(() => { checkAccountChange().finally(() => runPendingCommands()) }, ACCOUNT_CHECK_MS)
-        presenceTimer = setInterval(() => {
-            const orgId = getOrgId()
-            if (!orgId) return
-            if (liveOrgId !== orgId) { startLive(orgId); refreshNotes(orgId) }
-            pushPresence(orgId)
-        }, PRESENCE_MS)
-        ;[2000, 9000].forEach(ms => setTimeout(() => { const orgId = getOrgId(); if (orgId && liveOrgId !== orgId) { startLive(orgId); refreshNotes(orgId); pushPresence(orgId) } }, ms))
+        // The sender gates actual requests. Recheck between slots if the network was down.
+        presenceTimer = setInterval(refreshPresence, PRESENCE_MS / 3)
+        ;[2000, 9000].forEach(ms => setTimeout(refreshPresence, ms))
         statsHeartbeatTimer = setInterval(() => {
             const orgId = getOrgId()
             if (orgId) pushStats(orgId)
@@ -740,7 +744,7 @@ function createOrgTeamApi({
         alertsTimer = null
     }
 
-    return { start, stop, tick, vaultAutoLogin }
+    return { start, stop, tick, vaultAutoLogin, refreshPresence }
 }
 
 module.exports = { createOrgTeamApi }

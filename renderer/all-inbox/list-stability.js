@@ -21,6 +21,14 @@ function acceptChats(prev, next, strikes = 0) {
     if (!Array.isArray(next)) return { chats: before ? prev : null, strikes }
     // an empty answer never wipes a list that had chats (a tab reloading, a page between two screens)
     if (!next.length && before) return { chats: prev, strikes }
+    // Some tabs expose just the open thread for several consecutive polls.
+    // Keep the list briefly only when the thread belongs to that same snapshot.
+    if (before >= 3 && next.length === 1 && strikes < 12) {
+        const key = next[0].key || next[0].id
+        if (key && prev.some(chat => (chat.key || chat.id) === key)) {
+            return { chats: prev.map(chat => (chat.key || chat.id) === key ? next[0] : chat), strikes: strikes + 1 }
+        }
+    }
     if (before >= SHRINK_MIN && next.length < before * SHRINK_RATIO && strikes + 1 < SHRINK_STRIKES) {
         return { chats: prev, strikes: strikes + 1 }
     }
